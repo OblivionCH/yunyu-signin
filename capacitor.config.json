@@ -1,0 +1,12 @@
+{
+  "appId": "club.yunyu.signin",
+  "appName": "云屿签到",
+  "webDir": "web",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#f5f7fb"
+  }
+}

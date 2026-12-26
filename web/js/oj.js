@@ -1,0 +1,326 @@
+/* 云屿签到 · OJ 班级号联动（本机副本 + 原生 WebView 桥） */
+window.OJ = (() => {
+  let BRIDGE = null;
+  let PARSER_SRC = '';
+  const S = () => DB.state;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const cleanBase = () => (S().settings.ojBaseUrl || 'https://st.cpolar.cn').replace(/\/+$/, '');
+  const tpl = (name, vars) => {
+    let s = S().settings[name] || '';
+    Object.keys(vars || {}).forEach(k => { s = s.split('{' + k + '}').join(String(vars[k])); });
+    return cleanBase() + (s.startsWith('/') ? s : '/' + s);
+  };
+  const urlOf = {
+    login: () => cleanBase() + (S().settings.ojLoginTemplate || '/login'),
+    class: id => tpl('ojClassTemplate', { class_id: id }),
+    homeworks: (id, page) => tpl('ojClassHomeworksTemplate', { class_id: id, page: page || 1 }),
+    problem: hwId => tpl('ojProblemTemplate', { hw_id: hwId }),
+    rank: hwId => tpl('ojRankTemplate', { hw_id: hwId })
+  };
+  const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const bridge = () => {
+    if (BRIDGE) return BRIDGE;
+    if (isNative()) {
+      BRIDGE = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OjBridge) ||
+        (window.CapacitorPlugins && window.CapacitorPlugins.OjBridge) || null;
+    }
+    return BRIDGE;
+  };
+  const ensureParser = async () => {
+    if (PARSER_SRC) return PARSER_SRC;
+    const r = await fetch('js/oj-parser.js');
+    PARSER_SRC = await r.text();
+    return PARSER_SRC;
+  };
+
+  async function openLogin() {
+    if (!bridge()) throw new Error('OJ 登录需在 APK 内使用；本页面仅支持离线查看已同步数据');
+    return bridge().openLogin({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser() });
+  }
+  async function detect() {
+    if (!bridge()) return { ok: false, reason: 'web_only', loggedIn: false };
+    return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false });
+  }
+  async function fetchPage(url, mode) {
+    const b = bridge();
+    if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
+    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true });
+    if (r && r.ok === false && (r.isLogin || r.isVerify)) {
+      const e = new Error('需要先在 OJ 登录页完成验证与登录'); e.code = 'NEED_LOGIN'; throw e;
+    }
+    return r;
+  }
+
+  /* ---------- 本地合并：班级成员 ---------- */
+  async function applyMembers(classNo, parsed, localClassId) {
+    const st = S();
+    const binding = st.ojClasses.find(c => c.id === String(classNo));
+    const cid = localClassId || (binding && binding.localClassId) || '';
+    const prev = st.ojMembers.filter(m => m.classNo === String(classNo));
+    const now = new Map((parsed.students || []).map(x => [x.ojUsername, x]));
+    let memberAdded = 0, studentAdded = 0, updated = 0, missing = 0, total = now.size;
+    const diffs = [];
+    const addDiff = (acc, localName, siteName) => {
+      if (!localName || !siteName || localName === siteName) return;
+      if (!diffs.some(d => d.ojUsername === acc)) diffs.push({ key: classNo + ':' + acc, ojUsername: acc, localName, siteName });
+    };
+
+    for (const [acc, row] of now) {
+      const key = classNo + ':' + acc;
+      const old = prev.find(m => m.memberKey === key || m.ojUsername === acc);
+      const rec = Object.assign({}, old || { key, classNo: String(classNo), memberKey: key }, {
+        name: old ? old.name : row.name, ojUsername: acc, userId: row.userId || '',
+        ac: row.ac || '', lastSubmit: row.lastSubmit || '', siteStatus: row.status || '',
+        syncedAt: Date.now(), siteName: row.name
+      });
+      if (!old) { memberAdded++; rec.createdAt = Date.now(); }
+      else { updated++; addDiff(acc, rec.name, row.name); }
+      await DB.put('ojMembers', rec);
+      // 同步到本地学生档案（若已绑定班级）：网站名单作为本地副本，仅新增，不覆盖本地编辑
+      if (cid) {
+        let local = st.students.find(s => s.classId === cid && s.ojAccount === acc);
+        if (!local) local = st.students.find(s => s.classId === cid && s.name === row.name && !s.ojAccount);
+        if (!local) {
+          studentAdded++;
+          await DB.put('students', {
+            id: U.uid('stu'), classId: cid, name: row.name, ojAccount: acc,
+            studentNo: '', gender: '', age: '', grade: '', school: '', phone: '', guardian: '', guardianPhone: '',
+            status: '在读', note: '由 OJ 班级 ' + classNo + ' 同步', source: 'oj_sync',
+            ojUserId: row.userId || '', localEdited: 0, createdAt: Date.now()
+          });
+        } else {
+          addDiff(acc, local.name, row.name);
+          let dirty = false;
+          if (!local.ojAccount && acc) { local.ojAccount = acc; dirty = true; }
+          if (local.ojMissing) { local.ojMissing = 0; dirty = true; }
+          if (dirty) await DB.put('students', local);
+        }
+      }
+    }
+    // 本地有、网站无：保留并标记，不删除
+    for (const old of prev) {
+      if (!now.has(old.ojUsername)) {
+        await DB.put('ojMembers', Object.assign({}, old, { ojMissing: 1 }));
+      }
+    }
+    if (cid) {
+      for (const local of st.students.filter(s => s.classId === cid && s.ojAccount)) {
+        if (!now.has(local.ojAccount)) {
+          missing++;
+          if (!local.ojMissing) { local.ojMissing = 1; await DB.put('students', local); }
+        }
+      }
+    }
+    const added = cid ? studentAdded : memberAdded;
+    const diff = diffs.length;
+    if (binding) {
+      binding.diffs = diffs; binding.memberCount = total; binding.lastSyncAt = Date.now();
+      binding.className = parsed.className || binding.className;
+      binding.lastError = '';
+      await DB.put('ojClasses', binding);
+    }
+    return { added, updated, diff, missing, total, diffs };
+  }
+
+  async function resolveDiff(classNo, ojUsername, useSite) {
+    const st = S();
+    const m = st.ojMembers.find(x => x.classNo === String(classNo) && x.ojUsername === ojUsername);
+    const binding = st.ojClasses.find(c => c.id === String(classNo));
+    if (!m) return;
+    const local = binding && binding.localClassId ?
+      st.students.find(s => s.classId === binding.localClassId && s.ojAccount === ojUsername) : null;
+    if (useSite) {
+      m.name = m.siteName || m.name;
+      await DB.put('ojMembers', m);
+      if (local) { local.name = m.name; local.localEdited = 1; await DB.put('students', local); }
+    } else {
+      if (local) { m.name = local.name; await DB.put('ojMembers', m); }
+    }
+    if (binding && Array.isArray(binding.diffs)) {
+      binding.diffs = binding.diffs.filter(d => d.ojUsername !== ojUsername);
+      await DB.put('ojClasses', binding);
+    }
+    await DB.log('处理 OJ 名单差异', `${classNo} / ${ojUsername} → ${useSite ? '采用网站姓名' : '保留本机姓名'}`);
+  }
+
+  /* ---------- 本地合并：作业列表 ---------- */
+  async function applyHomeworks(classNo, list) {
+    let added = 0, updated = 0;
+    for (const hw of (list || [])) {
+      const old = S().ojHomeworks.find(x => x.hwId === hw.hwId);
+      await DB.put('ojHomeworks', Object.assign({}, old || {}, {
+        id: hw.hwId, hwId: hw.hwId, classNo: String(classNo), name: hw.name,
+        startTime: hw.startTime, endTime: hw.endTime, desc: hw.desc,
+        problems: (old && old.problems) || [], fetchedAt: Date.now(), ojMissing: 0
+      }));
+      if (old) updated++; else added++;
+    }
+    return { added, updated, total: (list || []).length };
+  }
+
+  /* ---------- 本地合并：排行榜快照 ---------- */
+  async function applyRank(parsed, classNo) {
+    const hwId = String(parsed.hwId || '');
+    if (!hwId) throw new Error('排行榜缺少作业编号');
+    const oldRows = S().ojRanks.filter(r => r.hwId === hwId);
+    if (oldRows.length) {
+      await DB.put('ojRankHistory', {
+        id: U.uid('rkh'), hwId, hwName: parsed.hwName, capturedAt: Date.now(), rows: oldRows
+      });
+      for (const r of oldRows) await DB.del('ojRanks', r.key);
+    }
+    const rows = parsed.rows || [];
+    const capturedAt = Date.now();
+    for (const r of rows) {
+      const key = hwId + ':' + (r.ojUsername || r.name);
+      await DB.put('ojRanks', {
+        key, hwId, hwName: parsed.hwName, classNo: String(classNo || ''),
+        rank: r.rank, name: r.name, account: r.ojUsername, userId: r.userId,
+        score: r.score, solved: r.solved || 0, problems: r.problems || {},
+        columns: (parsed.columns || []).map(c => ({ key: c.key, label: c.label })),
+        capturedAt, complete: true
+      });
+    }
+    const hw = S().ojHomeworks.find(x => x.hwId === hwId);
+    if (hw && parsed.columns && parsed.columns.length) {
+      hw.problems = parsed.columns.map(c => ({ index: c.key, label: c.label, title: c.label.replace(/^[A-Z]\./, '') }));
+      await DB.put('ojHomeworks', hw);
+    }
+    const bound = (S().students || []).filter(s => s.ojAccount);
+    const matched = rows.filter(r => bound.some(s => s.ojAccount === r.ojUsername)).length;
+    await DB.log('拉取作业排行榜', `${parsed.hwName}（${hwId}）：${rows.length} 人，匹配本机档案 ${matched} 人`);
+    return { userCount: rows.length, matched, unbound: Math.max(0, rows.length - matched), capturedAt };
+  }
+
+  /* ---------- 同步编排 ---------- */
+  async function syncClass(classNo, opts = {}) {
+    const id = String(classNo || '').trim();
+    if (!/^\d+$/.test(id)) throw new Error('班级号应为纯数字，例如 306');
+    const logs = [];
+    const push = async (mode, r) => {
+      await DB.put('ojSyncLogs', { id: U.uid('sync'), classNo: id, at: Date.now(), mode, ok: !!r.ok, reason: r.reason || '', url: r.url || '' });
+      logs.push({ mode, ok: !!r.ok, reason: r.reason || '' });
+    };
+    // 1. 班级成员
+    const cls = await fetchPage(urlOf.class(id), 'class');
+    await push('class', cls);
+    if (!cls.ok) return { ok: false, stage: 'class', reason: cls.reason, logs };
+    const memberStat = await applyMembers(id, cls, opts.localClassId);
+    // 2. 班级全部作业（分页）
+    let allHw = [], page = 1, totalPages = 1;
+    while (page <= Math.min(totalPages, 10)) {
+      const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks');
+      await push('class_homeworks', h);
+      if (!h.ok || !h.homeworks || !h.homeworks.length) break;
+      allHw = allHw.concat(h.homeworks);
+      totalPages = Math.max(1, Number(h.totalPages) || 1);
+      page++;
+      if (page <= Math.min(totalPages, 10)) await sleep(350);
+    }
+    const hwStat = await applyHomeworks(id, allHw);
+    // 3. 可选：顺带抓最新作业题目与排行榜
+    let rankStat = null, latestHwId = '';
+    if (opts.fetchLatestRank !== false && allHw.length) {
+      latestHwId = allHw[0].hwId;
+      const pr = await fetchPage(urlOf.problem(latestHwId), 'homework_problem');
+      await push('homework_problem', pr);
+      const rk = await fetchPage(urlOf.rank(latestHwId), 'ranklist');
+      await push('ranklist', rk);
+      if (rk.ok) rankStat = await applyRank(rk, id);
+    }
+    const binding = S().ojClasses.find(c => c.id === id);
+    if (binding) {
+      binding.homeworkCount = allHw.length || binding.homeworkCount;
+      binding.lastSyncAt = Date.now(); binding.status = 'ok'; binding.lastError = '';
+      await DB.put('ojClasses', binding);
+    }
+    await DB.log('同步 OJ 班级', `${id} ${cls.className || ''}：成员 ${memberStat.total}（新增 ${memberStat.added}，差异 ${memberStat.diff}，网站已无 ${memberStat.missing}），作业 ${hwStat.total}`);
+    return { ok: true, className: cls.className, memberStat, hwStat, rankStat, latestHwId, logs };
+  }
+
+  async function fetchHomeworkDetail(classNo, hwId) {
+    const pr = await fetchPage(urlOf.problem(hwId), 'homework_problem');
+    if (pr.ok) {
+      const hw = S().ojHomeworks.find(x => x.hwId === String(hwId)) ||
+        { id: String(hwId), hwId: String(hwId), classNo: String(classNo || '') };
+      hw.problems = pr.problems || [];
+      hw.name = pr.hwName || hw.name;
+      hw.fetchedAt = Date.now();
+      await DB.put('ojHomeworks', hw);
+    }
+    const rk = await fetchPage(urlOf.rank(hwId), 'ranklist');
+    if (!rk.ok) return { ok: false, stage: 'ranklist', reason: rk.reason, problem: pr };
+    const rankStat = await applyRank(rk, classNo);
+    return { ok: true, problem: pr, rank: rk, rankStat };
+  }
+
+  /* ---------- 三向汇总（纯本地计算） ---------- */
+  function summary(classNo, localClassId) {
+    const st = S();
+    const cid = localClassId || (st.ojClasses.find(c => c.id === String(classNo)) || {}).localClassId || '';
+    const stus = cid ? DB.classStudents(cid) : [];
+    const bound = stus.filter(s => s.ojAccount);
+    const ranks = st.ojRanks;
+    const hws = st.ojHomeworks.filter(x => !classNo || String(x.classNo) === String(classNo))
+      .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || ''));
+    const rankOf = (hwId, acc) => ranks.find(r => r.hwId === String(hwId) && r.account === acc);
+
+    // 按作业
+    const byHomework = hws.map(h => {
+      const rs = ranks.filter(r => r.hwId === h.hwId);
+      const submitted = rs.filter(r => r.score !== '' || r.solved > 0);
+      const matched = rs.filter(r => bound.some(s => s.ojAccount === r.account));
+      const missing = bound.filter(s => !rankOf(h.hwId, s.ojAccount));
+      const scores = matched.map(r => Number(r.score) || 0);
+      return {
+        hwId: h.hwId, name: h.name, startTime: h.startTime, endTime: h.endTime,
+        rankUsers: rs.length, submitted: submitted.length, bound: bound.length,
+        participateRate: bound.length ? Math.round(matched.length / bound.length * 100) : null,
+        avgScore: scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-',
+        maxScore: scores.length ? Math.max(...scores) : '-',
+        missingNames: missing.map(s => s.name),
+        capturedAt: rs[0]?.capturedAt || 0
+      };
+    });
+
+    // 按学生（交叉出勤）
+    const sessions = cid ? st.sessions.filter(s => s.classId === cid && s.status === 'finished') : [];
+    const byStudent = stus.map(s => {
+      let present = 0, late = 0, leave = 0, absent = 0;
+      sessions.forEach(ses => {
+        const a = DB.attOf(ses.id, s.id); const k = a?.status || 'unmarked';
+        if (k === 'present') present++; else if (k === 'late' || k === 'early') late++;
+        else if (k === 'leave') leave++; else if (k === 'absent') absent++;
+      });
+      const counted = present + late + leave + absent;
+      const mine = s.ojAccount ? ranks.filter(r => r.account === s.ojAccount) : [];
+      const joined = mine.filter(r => r.score !== '' || r.solved > 0);
+      const scores = joined.map(r => Number(r.score) || 0);
+      const avgScore = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-';
+      const rate = counted ? Math.round((present + late) / counted * 100) : null;
+      const hwTotal = byHomework.filter(h => h.capturedAt).length;
+      return {
+        student: s, bound: !!s.ojAccount, attendanceRate: rate, absent,
+        hwJoined: joined.length, hwTotal, avgScore,
+        followUp: (absent >= 2 || (rate != null && rate < 80)) && hwTotal > 0 && joined.length < hwTotal
+      };
+    });
+
+    // 按题目（基于当前选中作业）
+    const hwId = st.ui.ojHwId || (hws[0] && hws[0].hwId) || '';
+    const curHw = hws.find(h => h.hwId === hwId) || hws[0] || null;
+    const curRows = curHw ? ranks.filter(r => r.hwId === curHw.hwId) : [];
+    const byProblem = (curHw?.problems || []).map(p => {
+      const passed = curRows.filter(r => {
+        const v = r.problems && r.problems[p.index];
+        return v && v !== '0' && !/^-?0(\.0+)?$/.test(v);
+      }).length;
+      return { index: p.index, label: p.label, title: p.title || p.label, passed,
+        total: curRows.length, rate: curRows.length ? Math.round(passed / curRows.length * 100) : null };
+    });
+    return { byHomework, byStudent, byProblem, currentHomework: curHw, boundCount: bound.length, studentCount: stus.length };
+  }
+
+  return { urlOf, isNative, bridge, openLogin, detect, fetchPage, syncClass, fetchHomeworkDetail,
+           applyMembers, applyHomeworks, applyRank, resolveDiff, summary, ensureParser };
+})();

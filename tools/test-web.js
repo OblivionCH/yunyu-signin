@@ -1,0 +1,253 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const WEB = path.join(ROOT, 'web');
+const FIX = path.join(__dirname, 'fixtures');
+const PORT = 8700 + Math.floor(Math.random() * 200);
+const CDP = 9350 + Math.floor(Math.random() * 200);
+const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
+  if (p.startsWith('/__fixture/')) {
+    const fp = path.join(FIX, path.basename(p));
+    if (!fs.existsSync(fp)) { res.writeHead(404); res.end('404'); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    fs.createReadStream(fp).pipe(res); return;
+  }
+  const fp = path.join(WEB, p);
+  if (!fp.startsWith(WEB) || !fs.existsSync(fp)) { res.writeHead(404); res.end('404'); return; }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
+  fs.createReadStream(fp).pipe(res);
+});
+
+(async () => {
+  await new Promise(r => server.listen(PORT, '127.0.0.1', r));
+  const profile = path.join(ROOT, '.tmp_chrome_test');
+  const chrome = spawn(CHROME, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    `--remote-debugging-port=${CDP}`, `--user-data-dir=${profile}`,
+    `http://127.0.0.1:${PORT}/`
+  ], { stdio: 'ignore' });
+
+  const assert = (cond, msg) => { if (!cond) throw new Error('断言失败: ' + msg); console.log('  ✓', msg); };
+  try {
+    let targets;
+    for (let i = 0; i < 30; i++) {
+      try { targets = await (await fetch(`http://127.0.0.1:${CDP}/json`)).json(); if (targets.some(t => t.type === 'page' && t.webSocketDebuggerUrl)) break; } catch {}
+      await sleep(500);
+    }
+    const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise(r => ws.onopen = r);
+    let id = 0; const pending = new Map(); const errors = [];
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.text + ' ' + (m.params.exceptionDetails.exception?.description || ''));
+      if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value || a.description).join(' '));
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    };
+    const send = (method, params = {}) => new Promise(res => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+    await send('Runtime.enable');
+    const ev = async expr => {
+      const r = await send('Runtime.evaluate', { expression: `(()=>{${expr}})()`, returnByValue: true, awaitPromise: true });
+      if (r.result.exceptionDetails) throw new Error('JS 异常: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+      return r.result.result.value;
+    };
+    const wait = async (expr, label, tries = 40) => {
+      for (let i = 0; i < tries; i++) { if (await ev(`return !!(${expr})`)) return; await sleep(150); }
+      const dbg = await ev(`return {classes:window.__YS?.DB.state.classes.length, ui:window.__YS?.DB.state.ui, modal:document.querySelector('.modal')?.innerText.slice(0,200), view:document.querySelector('#view')?.innerText.slice(0,200)};`).catch(() => null);
+      throw new Error('等待超时: ' + label + ' 状态=' + JSON.stringify(dbg) + ' 错误=' + JSON.stringify(errors));
+    };
+    await wait('document.querySelector("#su-name")', '首次引导页');
+
+    console.log('1. 老师署名引导');
+    await ev(`document.querySelector('#su-name').value='张明';
+      document.querySelector('#su-subject').value='信息学';
+      document.querySelector('[data-act="setup-save"]').click();`);
+    await wait('document.querySelector("#nav") && !document.querySelector("#nav").classList.contains("hidden")', '主界面');
+    assert((await ev(`return document.querySelector('#teacher-line').textContent`)).includes('张明'), '署名写入顶栏');
+
+    console.log('2. 新建班级');
+    await ev(`document.querySelector('[data-act="new-class"]').click();`);
+    await wait('document.querySelector("#c-name")', '班级弹窗');
+    await ev(`document.querySelector('#c-name').value='高一3班';
+      document.querySelector('#c-oj').value='12345';
+      document.querySelector('.modal [data-ok]').click();`);
+    await wait('document.querySelector(".chip.active")', '班级选中');
+    assert((await ev(`return document.querySelector('.chip.active').textContent`)).includes('高一3班'), '班级创建并选中');
+
+    console.log('3. 新增 4 名学生');
+    for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
+      await ev(`document.querySelector('[data-tab="students"]').click();`);
+      await ev(`document.querySelector('[data-act="new-student"]').click();`);
+      await wait('document.querySelector("#f-name")', '学生弹窗');
+      await ev(`document.querySelector('#f-name').value='${name}';
+        document.querySelector('#f-phone').value='${phone}';
+        document.querySelector('#f-oj').value='${oj}';
+        document.querySelector('.modal [data-ok]').click();`);
+      await sleep(120);
+    }
+    assert(await ev(`return window.__YS.DB.state.students.length === 4`), '4 名学生已入库');
+    assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
+
+    console.log('4. 开始点名与逐个点击');
+    await ev(`document.querySelector('[data-tab="home"]').click();`);
+    await ev(`document.querySelector('#ss-course').value='信息学课'; document.querySelector('[data-act="start-session"]').click();`);
+    await wait('window.__YS.V.sub === "session"', '点名页');
+    assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4`), '一屏显示 4 名学生');
+    if (process.env.SHOT) {
+      fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(ROOT, '.shots', 'session.png'), Buffer.from(shot.result.data, 'base64'));
+    }
+    await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); document.querySelectorAll('[data-act="tap-student"]')[1].click();`);
+    assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>a.status==='present').length === 2`), '2 人记为到课');
+
+    console.log('5. 请假与完成点名（未标记确认）');
+    await ev(`document.querySelectorAll('[data-act="status-menu"]')[2].click();`);
+    await wait('document.querySelector("[data-st=\'leave\']")', '状态菜单');
+    await ev(`document.querySelector('[data-st="leave"]').click();`);
+    await wait('document.querySelector("#lv-type")', '请假弹窗');
+    await ev(`document.querySelector('#lv-reason').value='感冒'; document.querySelector('.modal [data-ok]').click();`);
+    await sleep(150);
+    assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='leave'&&a.leaveReason==='感冒')`), '请假登记成功');
+    await ev(`document.querySelector('[data-act="finish-panel"]').click();`);
+    await wait('document.querySelector("input[name=up]")', '未标记确认弹窗');
+    assert((await ev(`return document.querySelector('.modal').textContent`)).includes('还有 1 人未标记'), '提示未标记人数');
+    await ev(`document.querySelector('.modal [data-ok]').click();`);
+    await sleep(200);
+    assert(await ev(`return window.__YS.DB.state.sessions[0].status === 'finished'`), '点名完成归档');
+    assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='absent')`), '未标记按选择记为旷课');
+
+    console.log('6. 中途补签');
+    await ev(`document.querySelector('[data-act="makeup-panel"]').click();`);
+    await wait('document.querySelector("#mk-list input")', '补签面板');
+    await ev(`const boxes=[...document.querySelectorAll('#mk-list input')]; boxes[boxes.length-1].checked=true;
+      document.querySelector('#mk-min').value='12'; document.querySelector('.modal [data-ok]').click();`);
+    await sleep(200);
+    assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='late'&&a.markType==='makeup'&&String(a.lateMinutes)==='12')`), '补签记为迟到并留时间');
+
+    console.log('7. 课堂表现');
+    await ev(`document.querySelector('[data-act="perf-panel"]').click();`);
+    await wait('document.querySelector("[data-tag]")', '课堂表现面板');
+    await ev(`const box=document.querySelector('[data-perf]'); box.querySelector('[data-tag]').click();
+      box.querySelector('[data-score]').value='95'; document.querySelector('.modal [data-ok]').click();`);
+    await sleep(150);
+    assert(await ev(`return window.__YS.DB.state.performance.some(p=>p.score==='95'&&p.tags.length===1)`), '表现标签与分数保存');
+
+    console.log('8. Excel 导出（带老师署名）');
+    await ev(`window.__captured=[]; XLSX.writeFile=(wb,name)=>{window.__captured.push({wb,name});};`);
+    await ev(`document.querySelector('[data-tab="export"]').click(); document.querySelector('[data-act="export-all"]').click();`);
+    await sleep(200);
+    const book = await ev(`return {n:window.__captured.length, name:window.__captured[0]?.name, sheets:window.__captured[0]?.wb.SheetNames, sig:window.__captured[0]?.wb.Sheets['花名册']?.A2?.v};`);
+    assert(book.n >= 1 && book.sheets.length === 5, '生成 5 个 Sheet 的综合报表');
+    assert(book.name.includes('张明'), '文件名含老师姓名');
+    assert(String(book.sig).includes('授课教师：张明'), '报表页眉含老师署名');
+
+    console.log('9. 备份与恢复');
+    const snap = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
+    assert(JSON.parse(snap).format === 'yunyu-signin-backup' && JSON.parse(snap).students.length === 4, '全量备份包含全部数据');
+    await ev(`(async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap)})); window.__YS.render(); })()`);
+    await sleep(200);
+    assert(await ev(`return window.__YS.DB.state.students.length===4 && window.__YS.DB.state.attendance.length===4`), '备份恢复完整');
+
+    console.log('10. OJ 页面解析器（真实页面 HTML 夹具）');
+    const fixtureSpec = [
+      ['class', 'class.html', '/teamnew/306', 'class'],
+      ['homeworks', 'homeworks.html', '/teamnew/306/homeworks?page=1', 'class_homeworks'],
+      ['problem', 'problem.html', '/homework/4865/problem', 'homework_problem'],
+      ['ranklist', 'ranklist.html', '/homework/4865/ranklist', 'ranklist']
+    ];
+    const FIXTURES = {};
+    for (const [k, file, route, mode] of fixtureSpec) {
+      const html = fs.readFileSync(path.join(FIX, file), 'utf8');
+      const title = (html.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '';
+      const body = ((html.match(/<body[\s>]([\s\S]*?)<\/body>/i) || [])[1] || '').replace(/<script[\s\S]*?<\/script>/gi, '');
+      FIXTURES[k] = { title, body, route, mode };
+    }
+    await send('Runtime.evaluate', { expression: 'window.__FIX=' + JSON.stringify(FIXTURES) });
+    await ev(`return (async()=>{ window.__PARSER_SRC = await (await fetch('js/oj-parser.js')).text(); return window.__PARSER_SRC.length; })()`);
+    const parsed = {};
+    for (const [k] of fixtureSpec) {
+      const r = await ev(`return (async()=>{
+        const f=window.__FIX['${k}'];
+        const ifr=document.createElement('iframe'); ifr.style.cssText='position:absolute;left:-9999px;width:400px;height:400px';
+        document.body.appendChild(ifr);
+        await new Promise(res=>{ ifr.onload=res; ifr.srcdoc='<!doctype html><html><head><title>'+f.title+'</title></head><body>'+f.body+'</body></html>'; });
+        const w=ifr.contentWindow;
+        const fakeLoc={pathname:f.route.split('?')[0],search:f.route.includes('?')?'?'+f.route.split('?')[1]:'',href:'http://127.0.0.1'+f.route};
+        const factory=new Function('window','document','location',window.__PARSER_SRC+'\\nreturn window.YUNYU_OJ_PARSE;');
+        const out=factory(w,w.document,fakeLoc)(f.mode);
+        ifr.remove(); return out;
+      })()`);
+      parsed[k] = r;
+      assert(r.ok === true, `解析 ${k} 成功` + (r.reason ? '（' + r.reason + '）' : ''));
+    }
+    assert(parsed.class.students.length === 3 && parsed.class.students[1].ojUsername === 'wc137', '班级成员姓名/账号解析正确');
+    assert(parsed.homeworks.totalPages === 4 && parsed.homeworks.homeworks.length === 10 && parsed.homeworks.homeworks[0].hwId === '4865', '班级作业列表与分页解析正确');
+    assert(parsed.problem.problems.length === 7 && parsed.problem.problems[0].label === 'A', '作业题目列表解析正确');
+    assert(parsed.ranklist.rows.length === 3 && parsed.ranklist.columns.length === 7 && parsed.ranklist.rows[1].ojUsername === 'wc137', '排行榜姓名/账号/题目列解析正确');
+    await send('Runtime.evaluate', { expression: 'window.__PARSED=' + JSON.stringify(parsed) });
+
+    console.log('11. 班级号绑定与名单差异合并');
+    await ev(`return (async()=>{
+      const c=window.__YS.DB.state.classes[0];
+      await window.__YS.DB.put('ojClasses',{id:'306',alias:'wc2026秋季零基础班',localClassId:c.id,createdAt:Date.now()});
+      const wc=window.__YS.DB.state.students.find(s=>s.ojAccount==='stu_a');
+      if(wc){wc.name='本地改名136';wc.ojAccount='wc136';await window.__YS.DB.put('students',wc);}
+      window.__MC=await window.__YS.OJ.applyMembers('306',window.__PARSED.class,c.id);
+    })()`);
+    const mstat = await ev(`return window.__MC`);
+    assert(mstat.added === 2 && mstat.diff === 1 && mstat.missing >= 3, `成员合并统计：新增 ${mstat.added}、差异 ${mstat.diff}、网站已无 ${mstat.missing}`);
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='本地改名136')`), '姓名差异默认保留本机值');
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='stu_b'&&s.ojMissing===1)`), '网站名单已无的学生保留并标记');
+    await ev(`return (async()=>{ await window.__YS.OJ.resolveDiff('306','wc136',true); })()`);
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='wc136')`), '逐项选择「采用网站」后更新本机姓名');
+
+    console.log('12. 作业列表与排行榜快照');
+    await ev(`return (async()=>{
+      await window.__YS.OJ.applyHomeworks('306',window.__PARSED.homeworks.homeworks);
+      window.__RS1=await window.__YS.OJ.applyRank(window.__PARSED.ranklist,'306');
+      window.__YS.DB.state.ui.ojHwId='4865';
+      window.__RS2=await window.__YS.OJ.applyRank(window.__PARSED.ranklist,'306');
+    })()`);
+    assert(await ev(`return window.__YS.DB.state.ojHomeworks.length===10`), '10 项作业已缓存');
+    assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojRanks[0].account==='novice'`), '排行榜快照含 OJ 账号与得分');
+    assert(await ev(`return window.__YS.DB.state.ojRankHistory.length===1`), '再次拉取时旧排行榜留历史快照');
+
+    console.log('13. 三向汇总、OJ 页渲染与 Excel 导出');
+    const sum = await ev(`return window.__YS.OJ.summary('306', window.__YS.DB.state.classes[0].id)`);
+    assert(sum.byHomework.length === 10 && sum.byStudent.length >= 5 && sum.byProblem.length === 7, '按作业/按学生/按题目三向汇总生成');
+    await ev(`document.querySelector('[data-tab="oj"]').click()`);
+    const ojViewText = await ev(`return document.querySelector('#view').textContent.slice(0,600)`);
+    assert(ojViewText.includes('wc2026秋季零基础班'), 'OJ 联动页正常渲染' + (ojViewText.includes('wc2026') ? '' : ' [view=' + ojViewText.slice(0, 200) + ' errors=' + errors.join(' | ') + ']'));
+    await ev(`window.__captured=[]`);
+    await ev(`document.querySelector('[data-act="oj-export"]').click()`);
+    const ojbook = await ev(`return {n:window.__captured.length,name:window.__captured[0]?.name,sheets:window.__captured[0]?.wb.SheetNames,sig:window.__captured[0]?.wb.Sheets['作业汇总']?.A2?.v};`);
+    assert(ojbook.n === 1 && ojbook.sheets.length === 4, 'OJ 汇总导出 4 个 Sheet');
+    assert(ojbook.name.includes('张明') && String(ojbook.sig).includes('授课教师：张明'), 'OJ 汇总带老师署名');
+
+    console.log('14. 备份恢复包含 OJ 联动数据');
+    const snap2 = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
+    const s2 = JSON.parse(snap2);
+    assert(s2.ojClasses.length === 1 && s2.ojMembers.length === 3 && s2.ojRanks.length === 3, '全量备份包含班级号/成员/排行榜快照');
+    await ev(`(async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap2)})); window.__YS.render(); })()`);
+    await sleep(200);
+    assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojHomeworks.length===10`), '恢复后 OJ 数据完整');
+
+    assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
+    console.log('\n全部回归测试通过 ✅');
+    ws.close();
+  } finally {
+    chrome.kill('SIGKILL');
+    server.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+})().catch(e => { console.error('\n测试失败:', e.message); process.exit(1); });
