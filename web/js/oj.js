@@ -51,51 +51,75 @@ window.OJ = (() => {
     return r;
   }
 
-  /* ---------- 本地合并：班级成员 ---------- */
+  /* ---------- 本地合并：班级成员 ----------
+   * 姓名规则：
+   *   1. 网站没写真实姓名 → 本机姓名留空（显示「未填姓名」），不拿 OJ 账号冒充姓名；
+   *   2. 本机姓名未手改过（localEdited=0）→ 跟随网站：网站补填/改名后重新拉取自动更新；
+   *   3. 老师在本机改过姓名（localEdited=1 且姓名非空）→ 以本机为准，重新拉取不覆盖、不反复提示差异。
+   * 说明：OJ 没有开放写接口，本机改名不会回写网站。 */
   async function applyMembers(classNo, parsed, localClassId) {
     const st = S();
-    const binding = st.ojClasses.find(c => c.id === String(classNo));
+    const no = String(classNo);
+    const binding = st.ojClasses.find(c => c.id === no);
     const cid = localClassId || (binding && binding.localClassId) || '';
-    const prev = st.ojMembers.filter(m => m.classNo === String(classNo));
+    const prev = st.ojMembers.filter(m => m.classNo === no);
     const now = new Map((parsed.students || []).map(x => [x.ojUsername, x]));
-    let memberAdded = 0, studentAdded = 0, updated = 0, missing = 0, total = now.size;
-    const diffs = [];
-    const addDiff = (acc, localName, siteName) => {
-      if (!localName || !siteName || localName === siteName) return;
-      if (!diffs.some(d => d.ojUsername === acc)) diffs.push({ key: classNo + ':' + acc, ojUsername: acc, localName, siteName });
-    };
+    let memberAdded = 0, studentAdded = 0, updated = 0, missing = 0, siteNameUpdated = 0, localNameKept = 0, blankName = 0;
+    const total = now.size;
+    /* 兼容旧版「姓名差异」：老师当时选择保留本机（未解决）的学生，迁移时标为本机手改，避免升级后被网站姓名覆盖 */
+    const legacyDiffs = Array.isArray(binding && binding.diffs) ? binding.diffs : [];
 
     for (const [acc, row] of now) {
-      const key = classNo + ':' + acc;
+      const key = no + ':' + acc;
       const old = prev.find(m => m.memberKey === key || m.ojUsername === acc);
-      const rec = Object.assign({}, old || { key, classNo: String(classNo), memberKey: key }, {
-        name: old ? old.name : row.name, ojUsername: acc, userId: row.userId || '',
-        ac: row.ac || '', lastSubmit: row.lastSubmit || '', siteStatus: row.status || '',
-        syncedAt: Date.now(), siteName: row.name
-      });
-      if (!old) { memberAdded++; rec.createdAt = Date.now(); }
-      else { updated++; addDiff(acc, rec.name, row.name); }
-      await DB.put('ojMembers', rec);
-      // 同步到本地学生档案（若已绑定班级）：网站名单作为本地副本，仅新增，不覆盖本地编辑
-      if (cid) {
-        let local = st.students.find(s => s.classId === cid && s.ojAccount === acc);
-        if (!local) local = st.students.find(s => s.classId === cid && s.name === row.name && !s.ojAccount);
-        if (!local) {
-          studentAdded++;
-          await DB.put('students', {
-            id: U.uid('stu'), classId: cid, name: row.name, ojAccount: acc,
-            studentNo: '', gender: '', age: '', grade: '', school: '', phone: '', guardian: '', guardianPhone: '',
-            status: '在读', note: '由 OJ 班级 ' + classNo + ' 同步', source: 'oj_sync',
-            ojUserId: row.userId || '', localEdited: 0, createdAt: Date.now()
-          });
-        } else {
-          addDiff(acc, local.name, row.name);
-          let dirty = false;
-          if (!local.ojAccount && acc) { local.ojAccount = acc; dirty = true; }
-          if (local.ojMissing) { local.ojMissing = 0; dirty = true; }
-          if (dirty) await DB.put('students', local);
-        }
+      const siteName = String(row.name || '').trim();
+      if (!siteName) blankName++;
+      let local = cid ? st.students.find(s => s.classId === cid && s.ojAccount === acc) : null;
+      if (!local && cid && siteName) {
+        const cand = st.students.find(s => s.classId === cid && !s.ojAccount && s.name === siteName);
+        if (cand) local = cand;
       }
+      if (cid && !local) {
+        studentAdded++;
+        local = {
+          id: U.uid('stu'), classId: cid, name: siteName, ojAccount: acc,
+          studentNo: '', gender: '', age: '', grade: '', school: '', phone: '', guardian: '', guardianPhone: '',
+          status: '在读', note: '由 OJ 班级 ' + no + ' 同步', source: 'oj_sync',
+          ojUserId: row.userId || '', localEdited: 0, createdAt: Date.now()
+        };
+        await DB.put('students', local);
+      } else if (cid && local) {
+        let dirty = false;
+        if (!local.ojAccount) { local.ojAccount = acc; dirty = true; }
+        if (local.ojMissing) { local.ojMissing = 0; dirty = true; }
+        if (!local.ojUserId && row.userId) { local.ojUserId = row.userId; dirty = true; }
+        if (!local.localEdited && legacyDiffs.some(d => d.ojUsername === acc && d.localName === local.name && d.localName !== d.siteName)) {
+          local.localEdited = 1; dirty = true;
+        }
+        /* 旧版曾把账号当姓名写入（name === ojAccount 且非手改），这里清成空，后续可被网站姓名补齐 */
+        if (!local.localEdited && !siteName && local.name === acc && local.source === 'oj_sync') {
+          local.name = ''; dirty = true;
+        }
+        const keepLocalName = !!local.localEdited && !!String(local.name || '').trim();
+        if (!keepLocalName) {
+          if (siteName && siteName !== (local.name || '')) {
+            local.name = siteName; dirty = true; siteNameUpdated++;
+          } else if (!siteName && String(local.name || '').trim() && local.source === 'oj_sync' && !local.localEdited) {
+            /* 网站把姓名清空：保留本机已有姓名，避免误清 */
+          }
+        } else if (siteName !== String(local.name || '')) {
+          localNameKept++;
+        }
+        if (dirty) await DB.put('students', local);
+      }
+      const effectiveName = local ? (local.name || '') : siteName;
+      const rec = Object.assign({}, old || { key, classNo: no, memberKey: key, createdAt: Date.now() }, {
+        name: effectiveName, ojUsername: acc, userId: row.userId || (old && old.userId) || '',
+        ac: row.ac || '', lastSubmit: row.lastSubmit || '', siteStatus: row.status || '',
+        siteName, ojMissing: 0, syncedAt: Date.now()
+      });
+      if (!old) memberAdded++; else updated++;
+      await DB.put('ojMembers', rec);
     }
     // 本地有、网站无：保留并标记，不删除
     for (const old of prev) {
@@ -112,14 +136,15 @@ window.OJ = (() => {
       }
     }
     const added = cid ? studentAdded : memberAdded;
-    const diff = diffs.length;
+    const diff = 0;
     if (binding) {
-      binding.diffs = diffs; binding.memberCount = total; binding.lastSyncAt = Date.now();
+      binding.diffs = [];
+      binding.memberCount = total; binding.lastSyncAt = Date.now();
       binding.className = parsed.className || binding.className;
       binding.lastError = '';
       await DB.put('ojClasses', binding);
     }
-    return { added, updated, diff, missing, total, diffs };
+    return { added, updated, diff, missing, total, diffs: [], siteNameUpdated, localNameKept, blankName };
   }
 
   async function resolveDiff(classNo, ojUsername, useSite) {
@@ -206,35 +231,47 @@ window.OJ = (() => {
     await push('class', cls);
     if (!cls.ok) return { ok: false, stage: 'class', reason: cls.reason, logs };
     const memberStat = await applyMembers(id, cls, opts.localClassId);
-    // 2. 班级全部作业（分页）
-    let allHw = [], page = 1, totalPages = 1;
-    while (page <= Math.min(totalPages, 10)) {
-      const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks');
-      await push('class_homeworks', h);
-      if (!h.ok || !h.homeworks || !h.homeworks.length) break;
-      allHw = allHw.concat(h.homeworks);
-      totalPages = Math.max(1, Number(h.totalPages) || 1);
-      page++;
-      if (page <= Math.min(totalPages, 10)) await sleep(350);
+    /* 新建班级时未手填名称（nameAuto=1）或仍是默认“班级 306”，跟随 OJ 网站班级名 */
+    const b0 = S().ojClasses.find(c => c.id === id);
+    if (b0 && b0.localClassId && cls.className) {
+      const lc = S().classes.find(x => x.id === b0.localClassId);
+      if (lc && (lc.nameAuto || lc.name === '班级 ' + id)) {
+        lc.name = cls.className; lc.nameAuto = 0; await DB.put('classes', lc);
+      }
+      if (!b0.alias || b0.alias === '班级 ' + id) { b0.alias = cls.className; await DB.put('ojClasses', b0); }
     }
-    const hwStat = await applyHomeworks(id, allHw);
-    // 3. 可选：顺带抓最新作业题目与排行榜
-    let rankStat = null, latestHwId = '';
-    if (opts.fetchLatestRank !== false && allHw.length) {
-      latestHwId = allHw[0].hwId;
-      const pr = await fetchPage(urlOf.problem(latestHwId), 'homework_problem');
-      await push('homework_problem', pr);
-      const rk = await fetchPage(urlOf.rank(latestHwId), 'ranklist');
-      await push('ranklist', rk);
-      if (rk.ok) rankStat = await applyRank(rk, id);
+    let allHw = [], hwStat = { added: 0, updated: 0, total: 0 }, rankStat = null, latestHwId = '';
+    if (!opts.membersOnly) {
+      // 2. 班级全部作业（分页）
+      let page = 1, totalPages = 1;
+      while (page <= Math.min(totalPages, 10)) {
+        const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks');
+        await push('class_homeworks', h);
+        if (!h.ok || !h.homeworks || !h.homeworks.length) break;
+        allHw = allHw.concat(h.homeworks);
+        totalPages = Math.max(1, Number(h.totalPages) || 1);
+        page++;
+        if (page <= Math.min(totalPages, 10)) await sleep(350);
+      }
+      hwStat = await applyHomeworks(id, allHw);
+      // 3. 可选：顺带抓最新作业题目与排行榜
+      if (opts.fetchLatestRank !== false && allHw.length) {
+        latestHwId = allHw[0].hwId;
+        const pr = await fetchPage(urlOf.problem(latestHwId), 'homework_problem');
+        await push('homework_problem', pr);
+        const rk = await fetchPage(urlOf.rank(latestHwId), 'ranklist');
+        await push('ranklist', rk);
+        if (rk.ok) rankStat = await applyRank(rk, id);
+      }
     }
     const binding = S().ojClasses.find(c => c.id === id);
     if (binding) {
-      binding.homeworkCount = allHw.length || binding.homeworkCount;
+      if (!opts.membersOnly) binding.homeworkCount = allHw.length || binding.homeworkCount;
       binding.lastSyncAt = Date.now(); binding.status = 'ok'; binding.lastError = '';
       await DB.put('ojClasses', binding);
     }
-    await DB.log('同步 OJ 班级', `${id} ${cls.className || ''}：成员 ${memberStat.total}（新增 ${memberStat.added}，差异 ${memberStat.diff}，网站已无 ${memberStat.missing}），作业 ${hwStat.total}`);
+    await DB.log('同步 OJ 班级', `${id} ${cls.className || ''}：成员 ${memberStat.total}（新增 ${memberStat.added}，姓名跟随网站 ${memberStat.siteNameUpdated}，保留本机姓名 ${memberStat.localNameKept}，网站已无 ${memberStat.missing}）`
+      + (opts.membersOnly ? '' : `，作业 ${hwStat.total}`));
     return { ok: true, className: cls.className, memberStat, hwStat, rankStat, latestHwId, logs };
   }
 

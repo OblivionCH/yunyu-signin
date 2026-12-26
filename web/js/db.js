@@ -8,7 +8,7 @@ window.DB = (() => {
   const DATA_STORES = ['classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
     'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs'];
   const DEFAULT_SETTINGS = {
-    teacherName: '', subject: '', site: '', semester: '',
+    teacherName: '', subject: '', site: '',
     defaultMode: 'single', maskPhone: true, lastBackupAt: '',
     ojBaseUrl: 'https://st.cpolar.cn',
     ojClassTemplate: '/teamnew/{class_id}',

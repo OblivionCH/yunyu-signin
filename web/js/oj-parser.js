@@ -50,11 +50,13 @@
     const iAc = colOf(hs, ['全站 AC', 'AC']), iLast = colOf(hs, ['最近提交']), iStatus = colOf(hs, ['状态']);
     const rows = Array.from(table.querySelectorAll('tbody tr')).map(tr => {
       const tds = Array.from(tr.querySelectorAll('td,th'));
-      const name = txt(tds[iName]);
+      const rawName = txt(tds[iName]);
       const ojUsername = txt(tds[iUser]);
-      if (!name && !ojUsername) return null;
+      if (!rawName && !ojUsername) return null;
+      /* 网站没写真实姓名时，姓名列会直接显示用户名；这种情况按「未填姓名」处理，留空由老师后补 */
+      const realName = rawName && rawName !== ojUsername ? rawName : '';
       return {
-        name: name || ojUsername, ojUsername,
+        name: realName, nameMissing: !realName, ojUsername, rawName,
         userId: idFromHref(tds[iName]) || idFromHref(tds[iUser]),
         ac: iAc >= 0 ? txt(tds[iAc]) : '',
         lastSubmit: iLast >= 0 ? txt(tds[iLast]) : '',

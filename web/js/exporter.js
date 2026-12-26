@@ -4,7 +4,7 @@ window.EX = (() => {
   const fname = (title, extra = '') => `${U.today()}_${safe(teacher())}${extra ? '_' + safe(extra) : ''}_${safe(title)}.xlsx`;
 
   function makeSheet(title, subtitle, headers, rows, widths) {
-    const sig = `授课教师：${teacher()}${DB.state.settings.site ? '｜教学点：' + DB.state.settings.site : ''}${DB.state.settings.semester ? '｜学期：' + DB.state.settings.semester : ''}｜导出时间：${U.today()} ${U.nowTime()}`;
+    const sig = `授课教师：${teacher()}${DB.state.settings.site ? '｜教学点：' + DB.state.settings.site : ''}｜导出时间：${U.today()} ${U.nowTime()}`;
     const aoa = [[title], [sig], [subtitle || ''], [], headers, ...rows];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(headers.length - 1, 1) } },

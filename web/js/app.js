@@ -1,15 +1,16 @@
 (() => {
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', makeup: new Set(), makeupQ: '', from: '', to: '', perfQ: '',
-    ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false };
+    ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '' };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
+  let draftPromise = null;
 
   function render() {
     if (!S.settings.teacherName) { renderSetup(); return; }
     $('#topbar').classList.remove('hidden');
     $('#nav').classList.remove('hidden');
-    $('#teacher-line').textContent = [S.settings.teacherName, S.settings.subject, S.settings.semester].filter(Boolean).join(' · ');
+    $('#teacher-line').textContent = [S.settings.teacherName, S.settings.subject].filter(Boolean).join(' · ');
     $('#btn-back').classList.toggle('hidden', !V.sub);
     renderClassBar();
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === V.tab));
@@ -44,38 +45,35 @@
       <h3 class="card-t">先设置老师署名</h3>
       <p class="muted small">署名会出现在每一节课、每次导出报表的页眉和文件名中，方便区分不同老师的数据。</p>
       <label class="label">老师姓名 *</label><input class="input" id="su-name" placeholder="例如：张明">
-      <div class="form-grid">
-        <div><label class="label">任教科目</label><input class="input" id="su-subject" placeholder="例如：信息学"></div>
-        <div><label class="label">教学点 / 学校</label><input class="input" id="su-site" placeholder="可选"></div>
-      </div>
-      <label class="label">当前学期</label><input class="input" id="su-semester" placeholder="例如：2026 秋季">
       <button class="btn block" style="margin-top:16px" data-act="setup-save">进入云屿签到</button>
     </div>`;
     bindView();
   }
 
-  /* ---------- 首页 / 点名入口 ---------- */
+  /* ---------- 首页：进入班级即显示学生列表，可直接签到 ---------- */
   function renderHome() {
     const c = DB.activeClass();
     if (!c) return `<div class="card empty"><span class="big">＋</span>还没有班级<br><button class="btn" style="margin-top:14px" data-act="new-class">新建第一个班级</button></div>`;
     const stus = DB.classStudents(c.id);
-    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a,b) => b.startedAt - a.startedAt);
+    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
+    V.sid = running ? running.id : null;
+    const bind = c.ojClassNo ? S.ojClasses.find(b => b.id === String(c.ojClassNo)) : null;
     const recent = S.sessions.filter(s => s.classId === c.id).sort((a,b) => (b.date + (b.startTime||'')).localeCompare(a.date + (a.startTime||''))).slice(0, 12);
     return `
-      ${running.map(s => `<div class="banner"><b>有进行中的点名</b><div class="small">${U.esc(s.course)} · ${s.date} ${U.esc(s.startTime||'')}｜已点 ${countOf(s.id).present + countOf(s.id).late} / ${s.rosterSnapshot.length}</div>
-        <button class="btn sm amber" data-act="open-session" data-id="${s.id}">继续点名</button></div>`).join('')}
       <div class="card">
-        <h3 class="card-t">开始点名 <span class="muted small">${U.esc(c.name)} · ${stus.length} 人</span></h3>
-        <div class="form-grid">
-          <div class="full"><label class="label">课程名称</label><input class="input" id="ss-course" value="${U.esc(c.name)}课堂" placeholder="例如：信息学入门"></div>
-          <div><label class="label">日期</label><input class="input" id="ss-date" type="date" value="${U.today()}"></div>
-          <div><label class="label">开始时间</label><input class="input" id="ss-start" type="time" value="${U.nowTime()}"></div>
-          <div><label class="label">结束时间</label><input class="input" id="ss-end" type="time"></div>
-          <div><label class="label">教室 / 备注</label><input class="input" id="ss-room" placeholder="可选"></div>
+        <div class="row-between">
+          <div><h3 class="card-t" style="margin:0">${U.esc(c.name)} <span class="muted small">${stus.length} 人</span></h3>
+            <div class="muted small">${[c.ojClassNo ? 'OJ 班号 ' + U.esc(c.ojClassNo) : '', bind && bind.lastSyncAt ? '名单同步 ' + new Date(bind.lastSyncAt).toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ')}</div></div>
+          ${running ? '<span class="badge late">点名进行中</span>' : ''}
         </div>
-        <button class="btn block" style="margin-top:12px" data-act="start-session" ${stus.length ? '' : 'disabled'}>开始点名</button>
-        ${stus.length ? '' : '<p class="muted small">请先在「学生」页添加或从 OJ 导入学生</p>'}
+        ${V.homeMsg ? `<div class="banner" style="margin:10px 0 0">${U.esc(V.homeMsg)}</div>` : ''}
+        ${c.ojClassNo ? `<div class="row wrap" style="margin-top:10px">
+          <button class="btn sm secondary" data-act="pull-class" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '正在拉取…' : (stus.length ? '重新拉取名单' : '拉取学生名单')}</button>
+          <button class="btn sm outline" data-act="oj-login">OJ 登录</button>
+          <span class="muted small">从 OJ 拉取学生账号和姓名</span>
+        </div>` : ''}
       </div>
+      ${running ? sessionPanel(running, { embedded: true }) : renderDraftSession(c, stus)}
       <div class="card">
         <h3 class="card-t">最近课次</h3>
         ${recent.length ? `<div class="student-list">${recent.map(s => {
@@ -88,6 +86,67 @@
         }).join('')}</div>` : '<div class="empty">暂无课次记录</div>'}
       </div>`;
   }
+
+  function renderDraftSession(c, stus) {
+    if (!stus.length) {
+      return `<div class="card empty"><span class="big">☺</span>还没有学生
+        <p class="muted small">创建班级时输入班号会自动从 OJ 拉取学生账号和姓名；也可以手动添加。</p>
+        <div class="btn-grid" style="margin-top:12px">
+          ${c.ojClassNo ? '<button class="btn" data-act="pull-class">拉取学生名单</button>' : ''}
+          <button class="btn secondary" data-act="new-student">手动添加学生</button>
+        </div></div>`;
+    }
+    return `<div class="card">
+      <h3 class="card-t">课堂签到 <span class="muted small">${U.esc(c.name)} · ${stus.length} 人</span></h3>
+      <details class="upd-adv" style="margin-top:0;border-top:0;padding-top:0">
+        <summary>课次设置（默认今天开始，可不改）</summary>
+        <div class="form-grid">
+          <div class="full"><label class="label">课程名称</label><input class="input" id="ss-course" value="${U.esc(c.name)}课堂" placeholder="例如：信息学入门"></div>
+          <div><label class="label">日期</label><input class="input" id="ss-date" type="date" value="${U.today()}"></div>
+          <div><label class="label">开始时间</label><input class="input" id="ss-start" type="time" value="${U.nowTime()}"></div>
+          <div><label class="label">结束时间</label><input class="input" id="ss-end" type="time"></div>
+          <div><label class="label">教室 / 备注</label><input class="input" id="ss-room" placeholder="可选"></div>
+        </div>
+      </details>
+      <p class="muted small" style="margin:8px 0 10px">点学生姓名 = 到课；第一次点击会自动生成本次课次。点右侧「⋯」可改请假、迟到、旷课等状态。</p>
+      <div class="student-list">${stus.map(st => `<div class="stu-row">
+        <button class="grow" style="text-align:left" data-act="tap-student" data-id="${st.id}">
+          <div class="stu-name">${U.stuNameHtml(st)}</div>
+          <div class="stu-meta">${U.esc(st.studentNo || (st.ojAccount ? 'OJ:' + st.ojAccount : ''))}</div>
+        </button>
+        ${U.statusBadge('unmarked')}
+        <button class="status-btn" data-act="status-menu" data-id="${st.id}" title="更多状态">⋯</button>
+      </div>`).join('')}</div>
+    </div>`;
+  }
+
+  /* 懒创建课次：首次签到/改状态时自动生成今天的课次（默认课程=班级名+课堂） */
+  async function ensureDraftSession() {
+    const c = DB.activeClass();
+    if (!c) return null;
+    const stus = DB.classStudents(c.id);
+    if (!stus.length) { U.toast('请先拉取或添加学生'); return null; }
+    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (running) { V.sid = running.id; return running.id; }
+    if (draftPromise) return draftPromise;
+    const course = ($('#ss-course') && $('#ss-course').value || '').trim() || c.name + '课堂';
+    const date = ($('#ss-date') && $('#ss-date').value) || U.today();
+    const startTime = ($('#ss-start') && $('#ss-start').value) || U.nowTime();
+    const endTime = ($('#ss-end') && $('#ss-end').value) || '';
+    const room = ($('#ss-room') && $('#ss-room').value || '').trim();
+    draftPromise = (async () => {
+      const s = { id: U.uid('ses'), classId: c.id, course, date, startTime, endTime, room,
+        teacherName: S.settings.teacherName, status: 'in_progress',
+        startedAt: Date.now(), finishedAt: 0, rosterSnapshot: stus.map(x => x.id), unmarkedPolicy: '' };
+      await DB.put('sessions', s); await DB.log('开始点名', `${s.course} ${s.date}`);
+      V.sid = s.id;
+      if (S.settings.defaultMode === 'allPresent') {
+        for (const stuid of s.rosterSnapshot) await setStatus(s.id, stuid, 'present', { markType: 'normal' });
+      }
+      return s.id;
+    })();
+    try { return await draftPromise; } finally { draftPromise = null; }
+  }
   function countOf(sid) {
     const s = DB.sessionOf(sid); if (!s) return { present:0, late:0, leave:0, absent:0, unmarked:0 };
     const k = { present:0, late:0, leave:0, absent:0, unmarked:0, early:0, exempt:0 };
@@ -98,16 +157,20 @@
     return k;
   }
 
-  /* ---------- 点名页 ---------- */
+  /* ---------- 点名面板（进行中的课次直接嵌入首页，历史课次走 V.sub='session'） ---------- */
   function renderSession(sid) {
     const s = DB.sessionOf(sid);
     if (!s) V.sub = null;
     if (!s) return '<div class="empty">课次不存在</div>';
+    return sessionPanel(s);
+  }
+  function sessionPanel(s, opts = {}) {
+    const sid = s.id;
     const c = DB.state.classes.find(x => x.id === s.classId);
     const k = countOf(sid);
     const marked = s.rosterSnapshot.length - k.unmarked;
     let rows = s.rosterSnapshot.map(id => S.students.find(st => st.id === id)).filter(Boolean);
-    if (V.q) rows = rows.filter(st => (st.name + (st.studentNo||'') + (st.ojAccount||'')).toLowerCase().includes(V.q.toLowerCase()));
+    if (V.q) rows = rows.filter(st => (U.stuName(st) + (st.studentNo||'') + (st.ojAccount||'')).toLowerCase().includes(V.q.toLowerCase()));
     if (V.filter === 'unmarked') rows = rows.filter(st => (DB.attOf(sid, st.id)?.status || 'unmarked') === 'unmarked');
     else if (V.filter === 'present') rows = rows.filter(st => ['present','late'].includes(DB.attOf(sid, st.id)?.status));
     else if (V.filter === 'abnormal') rows = rows.filter(st => ['leave','absent','early'].includes(DB.attOf(sid, st.id)?.status));
@@ -140,7 +203,7 @@
               : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : (st.studentNo || st.ojAccount || '');
             return `<div class="stu-row ${cls}">
               <button class="grow" style="text-align:left" data-act="tap-student" data-id="${st.id}">
-                <div class="stu-name">${U.esc(st.name)}</div><div class="stu-meta">${U.esc(note)}</div>
+                <div class="stu-name">${U.stuNameHtml(st)}</div><div class="stu-meta">${U.esc(note)}</div>
               </button>
               ${U.statusBadge(stt)}
               <button class="status-btn" data-act="status-menu" data-id="${st.id}" title="更多状态">⋯</button>
@@ -167,7 +230,7 @@
     if (status === 'unmarked' || status === 'exempt') { rec.status = status; }
     DB.put('attendance', rec);
     const st = S.students.find(x => x.id === stuid);
-    DB.log('修改签到', `${s.course} ${s.date}：${st?.name || stuid} ${U.STATUS[prev?.status || 'unmarked'].label} → ${U.STATUS[status].label}${status === 'late' ? '（补签）' : ''}`);
+    DB.log('修改签到', `${s.course} ${s.date}：${U.stuName(st)} ${U.STATUS[prev?.status || 'unmarked'].label} → ${U.STATUS[status].label}${status === 'late' ? '（补签）' : ''}`);
     render();
   }
 
@@ -177,7 +240,7 @@
     const cur = DB.attOf(sid, stuid)?.status || 'unmarked';
     const opts = [['present','到课'],['late','迟到（补签）'],['early','早退'],['leave','请假'],['absent','旷课'],['exempt','免考勤']];
     if (s.status === 'in_progress') opts.push(['unmarked','清除为未标记']);
-    U.modal(`<h3>${U.esc(st?.name || '')} · 设置状态</h3>
+    U.modal(`<h3>${U.esc(U.stuName(st))} · 设置状态</h3>
       <div class="opt-list">${opts.map(([k,l]) => `<button class="opt ${cur===k?'active':''}" data-st="${k}">${l}</button>`).join('')}</div>
       <div class="modal-foot"><button class="btn secondary" data-close>取消</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
@@ -203,11 +266,11 @@
   function openMakeupPanel(sid) {
     const s = DB.sessionOf(sid);
     const stus = s.rosterSnapshot.map(id => S.students.find(x => x.id === id)).filter(Boolean)
-      .filter(st => !V.makeupQ || st.name.includes(V.makeupQ));
+      .filter(st => !V.makeupQ || U.stuName(st).includes(V.makeupQ));
     V.makeup.clear();
     const renderList = container => {
       container.innerHTML = stus.map(st => `<label class="check-line">
-        <input type="checkbox" value="${st.id}"><span class="grow">${U.esc(st.name)}</span>${U.statusBadge(DB.attOf(sid, st.id)?.status || 'unmarked')}
+        <input type="checkbox" value="${st.id}"><span class="grow">${U.stuNameHtml(st)}${st.ojAccount && !st.name ? ' <small class="muted">' + U.esc(st.ojAccount) + '</small>' : ''}</span>${U.statusBadge(DB.attOf(sid, st.id)?.status || 'unmarked')}
       </label>`).join('') || '<div class="empty">没有学生</div>';
     };
     U.modal(`<h3>中途补签（记为迟到）</h3>
@@ -269,14 +332,14 @@
   function openPerfPanel(sid) {
     const s = DB.sessionOf(sid);
     const stus = s.rosterSnapshot.map(id => S.students.find(x => x.id === id)).filter(Boolean)
-      .filter(st => !V.perfQ || st.name.includes(V.perfQ));
+      .filter(st => !V.perfQ || U.stuName(st).includes(V.perfQ));
     U.modal(`<h3>课堂表现 · ${U.esc(s.course)}</h3>
       <input class="input" id="pf-q" placeholder="搜索姓名" value="${U.esc(V.perfQ)}">
       <div style="max-height:60vh;overflow:auto;margin-top:10px">
       ${stus.map(st => {
         const p = DB.perfOf(sid, st.id) || { tags: [], score: '', comment: '' };
         return `<div class="card" style="padding:10px;margin-bottom:8px" data-perf="${st.id}">
-          <div class="row-between"><b>${U.esc(st.name)}</b><span class="muted small">${(p.tags||[]).join('、')}</span></div>
+          <div class="row-between"><b>${U.stuNameHtml(st)}</b><span class="muted small">${(p.tags||[]).join('、')}</span></div>
           <div class="row wrap" style="margin-top:6px">${PRESET_TAGS.map(t => `<button class="chip ${(p.tags||[]).includes(t)?'active':''}" data-tag="${U.esc(t)}">${t}</button>`).join('')}</div>
           <div class="row" style="margin-top:8px"><input class="input" style="flex:1" data-score placeholder="表现分" value="${p.score ?? ''}">
             <input class="input" style="flex:2" data-comment placeholder="评语" value="${U.esc(p.comment||'')}"></div>
@@ -315,7 +378,7 @@
     const s = stu || {};
     U.modal(`<h3>${stu ? '编辑学生' : '新增学生'}</h3>
       <div class="form-grid">
-        <div><label class="label">姓名 *</label><input class="input" id="f-name" value="${U.esc(s.name||'')}"></div>
+        <div><label class="label">姓名（可留空）</label><input class="input" id="f-name" value="${U.esc(s.name||'')}" placeholder="可留空，用 OJ 账号识别"></div>
         <div><label class="label">学号</label><input class="input" id="f-no" value="${U.esc(s.studentNo||'')}"></div>
         <div><label class="label">性别</label><select class="input" id="f-gender"><option value="">未填</option><option ${s.gender==='男'?'selected':''}>男</option><option ${s.gender==='女'?'selected':''}>女</option></select></div>
         <div><label class="label">年龄</label><input class="input" id="f-age" type="number" value="${U.esc(s.age||'')}"></div>
@@ -328,21 +391,39 @@
         <div><label class="label">学籍状态</label><select class="input" id="f-status">${['在读','休学','退学','转班'].map(x => `<option ${(s.status||'在读')===x?'selected':''}>${x}</option>`).join('')}</select></div>
         <div class="full"><label class="label">备注</label><input class="input" id="f-note" value="${U.esc(s.note||'')}"></div>
       </div>
+      ${s.ojAccount ? '<p class="muted small">姓名可以留空。在软件里修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站没有开放写接口，不会自动回写网站。</p>' : ''}
       <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelector('[data-ok]').onclick = () => {
+      m.querySelector('[data-ok]').onclick = async () => {
         const name = m.querySelector('#f-name').value.trim();
-        if (!name) { U.toast('请填写姓名'); return; }
+        const ojAccount = m.querySelector('#f-oj').value.trim();
+        if (!name && !ojAccount) { U.toast('姓名和 OJ 账号至少填一项'); return; }
+        const prevName = String(s.name || '');
+        const nameChanged = name !== prevName;
         const rec = Object.assign({}, s, {
-          id: s.id || U.uid('stu'), classId: (DB.activeClass() || {}).id, name,
+          id: s.id || U.uid('stu'), classId: s.classId || (DB.activeClass() || {}).id, name,
           studentNo: m.querySelector('#f-no').value.trim(), gender: m.querySelector('#f-gender').value,
           age: m.querySelector('#f-age').value.trim(), grade: m.querySelector('#f-grade').value.trim(),
           school: m.querySelector('#f-school').value.trim(), phone: m.querySelector('#f-phone').value.trim(),
           guardian: m.querySelector('#f-guardian').value.trim(), guardianPhone: m.querySelector('#f-gphone').value.trim(),
-          ojAccount: m.querySelector('#f-oj').value.trim(), status: m.querySelector('#f-status').value,
-          note: m.querySelector('#f-note').value.trim(), localEdited: 1, createdAt: s.createdAt || Date.now()
+          ojAccount, status: m.querySelector('#f-status').value,
+          note: m.querySelector('#f-note').value.trim(),
+          localEdited: name ? (nameChanged ? 1 : (s.localEdited || 0)) : (s.localEdited || 0),
+          createdAt: s.createdAt || Date.now()
         });
-        DB.put('students', rec); DB.log(stu ? '编辑学生' : '新增学生', `${rec.name}（${(DB.activeClass()||{}).name||''}）`);
+        await DB.put('students', rec);
+        /* 同步本机 OJ 成员副本里的姓名，避免名单页显示旧名 */
+        const c = DB.state.classes.find(x => x.id === rec.classId);
+        if (c && c.ojClassNo && rec.ojAccount) {
+          const no = String(c.ojClassNo);
+          const mrec = S.ojMembers.find(x => x.classNo === no && x.ojUsername === rec.ojAccount);
+          if (mrec) { mrec.name = rec.name || ''; await DB.put('ojMembers', mrec); }
+          const b = S.ojClasses.find(x => x.id === no);
+          if (b && Array.isArray(b.diffs) && b.diffs.length) {
+            b.diffs = b.diffs.filter(d => d.ojUsername !== rec.ojAccount); await DB.put('ojClasses', b);
+          }
+        }
+        DB.log(stu ? '编辑学生' : '新增学生', `${U.stuName(rec)}${rec.studentNo ? '（' + rec.studentNo + '）' : ''}（${(DB.state.classes.find(x => x.id === rec.classId) || {}).name || ''}）`);
         U.closeModal(); U.toast('已保存'); render();
       };
     });
@@ -351,7 +432,7 @@
     const c = DB.activeClass();
     if (!c) return `<div class="card empty">请先新建班级</div>`;
     let stus = DB.classStudents(c.id);
-    if (V.q) stus = stus.filter(s => (s.name + (s.studentNo||'') + (s.phone||'') + (s.ojAccount||'')).toLowerCase().includes(V.q.toLowerCase()));
+    if (V.q) stus = stus.filter(s => (U.stuName(s) + (s.studentNo||'') + (s.phone||'') + (s.ojAccount||'')).toLowerCase().includes(V.q.toLowerCase()));
     return `<div class="card">
       <h3 class="card-t">${U.esc(c.name)} · 学生档案 <span class="muted small">${stus.length} 人</span></h3>
       <div class="toolbar"><input class="input" id="stu-q" placeholder="搜索姓名 / 学号 / 电话 / OJ账号" value="${U.esc(V.q)}"></div>
@@ -363,12 +444,12 @@
       </div>
       <div class="student-list">${stus.map(st => `<div class="stu-row">
         <button class="grow" style="text-align:left" data-act="edit-student" data-id="${st.id}">
-          <div class="stu-name">${U.esc(st.name)} ${st.status!=='在读'?`<span class="badge">${U.esc(st.status)}</span>`:''}</div>
+          <div class="stu-name">${U.stuNameHtml(st)} ${st.status!=='在读'?`<span class="badge">${U.esc(st.status)}</span>`:''}</div>
           <div class="stu-meta">${[st.studentNo, st.grade, st.school, S.settings.maskPhone ? U.maskPhone(st.phone) : st.phone, st.ojAccount ? 'OJ:'+st.ojAccount : ''].filter(Boolean).map(U.esc).join(' · ') || '点击补全档案'}</div>
         </button>
         <button class="status-btn" data-act="del-student" data-id="${st.id}" title="删除">×</button>
-      </div>`).join('') || '<div class="empty">暂无学生，可新增或导入 Excel</div>'}</div>
-      <p class="muted small">提示：从 OJ 班级号拉取的学生信息属于本机副本，可自由编辑，不会修改网站数据。</p>
+      </div>`).join('') || '<div class="empty">暂无学生，可从首页拉取 OJ 名单或手动新增</div>'}</div>
+      <p class="muted small">提示：姓名留空的学生会显示「未填姓名」。在软件里修改姓名只保存本机，重新拉取时以本机已改姓名为准，不会修改 OJ 网站。</p>
     </div>`;
   }
 
@@ -399,10 +480,10 @@
         <span class="stat-pill">需关注 <b>${warn.length}</b></span></div>
     </div>
     ${warn.length ? `<div class="card"><h3 class="card-t">重点关注</h3>${warn.map(x => `<div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--line)">
-      <span>${U.esc(x.st.name)}</span><span class="muted small">${x.streak>=2?'连续缺勤 '+x.streak+' 次；':''}${x.rate!=null?'到课率 '+x.rate+'%':''}</span></div>`).join('')}</div>` : ''}
+      <span>${U.esc(U.stuName(x.st))}</span><span class="muted small">${x.streak>=2?'连续缺勤 '+x.streak+' 次；':''}${x.rate!=null?'到课率 '+x.rate+'%':''}</span></div>`).join('')}</div>` : ''}
     <div class="card"><h3 class="card-t">学生明细</h3>
       <div class="scroll-x"><table><thead><tr><th>姓名</th><th>到课率</th><th>到课</th><th>迟到</th><th>请假</th><th>旷课</th><th>表现分</th></tr></thead>
-      <tbody>${rows.map(x => `<tr><td>${U.esc(x.st.name)}</td><td>${x.rate==null?'-':x.rate+'%'}</td><td>${x.present}</td><td>${x.late}</td><td>${x.leave}</td><td>${x.absent}</td><td>${x.avg}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">暂无数据</td></tr>'}</tbody></table></div>
+      <tbody>${rows.map(x => `<tr><td>${U.stuNameHtml(x.st)}</td><td>${x.rate==null?'-':x.rate+'%'}</td><td>${x.present}</td><td>${x.late}</td><td>${x.leave}</td><td>${x.absent}</td><td>${x.avg}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">暂无数据</td></tr>'}</tbody></table></div>
     </div>`;
   }
 
@@ -497,7 +578,7 @@
         ${(st.ui.ojSummary || 'homework') === 'student' ? `
           <div class="scroll-x"><table><thead><tr><th>姓名</th><th>OJ账号</th><th>出勤率</th><th>作业参与</th><th>均分</th><th>关注</th></tr></thead>
           <tbody>${sum.byStudent.length ? sum.byStudent.map(x => `<tr>
-            <td>${U.esc(x.student.name)}</td><td>${U.esc(x.student.ojAccount || '未关联')}</td>
+            <td>${U.stuNameHtml(x.student)}</td><td>${U.esc(x.student.ojAccount || '未关联')}</td>
             <td>${x.attendanceRate == null ? '-' : x.attendanceRate + '%'}</td><td>${x.hwJoined}/${x.hwTotal}</td><td>${U.esc(x.avgScore)}</td>
             <td>${x.followUp ? '<span class="badge absent">缺勤+作业落后</span>' : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">暂无本机学生</td></tr>'}</tbody></table></div>` : ''}
         ${(st.ui.ojSummary || 'homework') === 'problem' ? `
@@ -547,7 +628,7 @@
       const r = await OJ.syncClass(classNo, { localClassId: binding && binding.localClassId });
       if (!r.ok) V.ojMsg = `拉取失败（${r.stage || '未知'}）：${r.reason || '请先在 OJ 登录'}`;
       else {
-        V.ojMsg = `同步完成：成员 ${r.memberStat.total}（新增 ${r.memberStat.added}、差异 ${r.memberStat.diff}、网站已无 ${r.memberStat.missing}），作业 ${r.hwStat.total} 项`
+        V.ojMsg = `同步完成：成员 ${r.memberStat.total}（新增 ${r.memberStat.added}、按网站更新姓名 ${r.memberStat.siteNameUpdated || 0}、保留本机姓名 ${r.memberStat.localNameKept || 0}、未填姓名 ${r.memberStat.blankName || 0}、网站已无 ${r.memberStat.missing}），作业 ${r.hwStat.total} 项`
           + (r.rankStat ? `；最新作业排行榜 ${r.rankStat.userCount} 人` : '');
         if (r.latestHwId) S.ui.ojHwId = r.latestHwId;
         await DB.saveUi();
@@ -597,7 +678,6 @@
         <div><label class="label">任教科目</label><input class="input" id="se-subject" value="${U.esc(s.subject)}"></div>
         <div><label class="label">教学点 / 学校</label><input class="input" id="se-site" value="${U.esc(s.site)}"></div>
       </div>
-      <label class="label">当前学期</label><input class="input" id="se-semester" value="${U.esc(s.semester)}">
       <label class="label">默认点名模式</label><select class="input" id="se-mode">
         <option value="single" ${s.defaultMode==='single'?'selected':''}>逐个点名（点姓名表示已到）</option>
         <option value="allPresent" ${s.defaultMode==='allPresent'?'selected':''}>一键全到 + 只标例外</option>
@@ -631,31 +711,68 @@
       <p class="muted small">版本清单与安装包托管在 GitHub Release，下载走内置 GitHub 镜像并校验 SHA-256。</p>
       <div id="updater-body"><p class="muted small">正在初始化…</p></div>
     </div>
-    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 ${(window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '2.1.0'} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 ${(window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '2.2.0'} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+  }
+
+  async function syncClassFromHome(classRec) {
+    const c = classRec || DB.activeClass();
+    if (!c || !c.ojClassNo) { U.toast('该班级没有填写 OJ 班号'); return; }
+    if (!OJ.isNative()) {
+      V.homeMsg = '当前是浏览器预览，实际拉取名单需在 APK 内登录 OJ 后进行；这里可查看本机已有学生。';
+      render(); return;
+    }
+    const no = String(c.ojClassNo);
+    V.ojBusy = true; V.homeMsg = `正在从 OJ 拉取班级 ${no} 的学生名单…`; render();
+    try {
+      const r = await OJ.syncClass(no, { localClassId: c.id, membersOnly: true });
+      if (!r.ok) V.homeMsg = `拉取名单失败（${r.stage || '未知'}）：${r.reason || '请先完成 OJ 登录'}`;
+      else {
+        const s = r.memberStat;
+        V.homeMsg = `已从 OJ 拉取 ${s.total} 名学生：新增 ${s.added}，按网站更新姓名 ${s.siteNameUpdated || 0}，保留本机姓名 ${s.localNameKept || 0}，未填姓名 ${s.blankName || 0}`
+          + (s.missing ? `，网站已无 ${s.missing}` : '') + (r.className ? ` · ${r.className}` : '');
+      }
+    } catch (e) {
+      V.homeMsg = e.code === 'NEED_LOGIN'
+        ? '需要先在 OJ 登录页完成人机验证与登录，然后点「重新拉取名单」。'
+        : ('拉取名单失败：' + e.message);
+    } finally { V.ojBusy = false; render(); }
   }
 
   /* ---------- 班级弹窗 ---------- */
   function classForm(c) {
     const s = c || {};
-    U.modal(`<h3>${c ? '编辑班级' : '新建班级'}</h3>
-      <label class="label">班级名称 *</label><input class="input" id="c-name" value="${U.esc(s.name||'')}" placeholder="例如：高一 3 班">
-      <div class="form-grid">
-        <div><label class="label">年级</label><input class="input" id="c-grade" value="${U.esc(s.grade||'')}"></div>
-        <div><label class="label">学期</label><input class="input" id="c-sem" value="${U.esc(s.semester||'')}"></div>
-      </div>
-      <label class="label">OJ 班级号（可选，二期联动用）</label><input class="input" id="c-oj" value="${U.esc(s.ojClassNo||'')}">
-      <label class="label">备注</label><input class="input" id="c-note" value="${U.esc(s.note||'')}">
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>保存</button></div>`, m => {
+    const isNew = !c;
+    U.modal(`<h3>${isNew ? '新建班级' : '编辑班级'}</h3>
+      <label class="label">OJ 班级号 *</label>
+      <input class="input" id="c-oj" inputmode="numeric" placeholder="例如：306（输入班号后自动从 OJ 拉取学生账号和姓名）" value="${U.esc(s.ojClassNo||'')}">
+      <p class="muted small">学生名单来自 OJ 班级页；网站没写真实姓名的学生会先显示「未填姓名」，可稍后在软件里补，或网站补填后重新拉取。</p>
+      <label class="label">班级名称（可留空）</label><input class="input" id="c-name" value="${U.esc(s.name||'')}" placeholder="留空则使用 OJ 网站上的班级名">
+      <label class="label">年级（可选）</label><input class="input" id="c-grade" value="${U.esc(s.grade||'')}">
+      <label class="label">备注（可选）</label><input class="input" id="c-note" value="${U.esc(s.note||'')}">
+      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>${isNew ? '创建并拉取名单' : '保存'}</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       m.querySelector('[data-ok]').onclick = async () => {
-        const name = m.querySelector('#c-name').value.trim(); if (!name) { U.toast('请填写班级名称'); return; }
-        const rec = Object.assign({}, s, { id: s.id || U.uid('cls'), name,
-          grade: m.querySelector('#c-grade').value.trim(), semester: m.querySelector('#c-sem').value.trim(),
-          ojClassNo: m.querySelector('#c-oj').value.trim(), note: m.querySelector('#c-note').value.trim(), createdAt: s.createdAt || Date.now() });
+        const no = m.querySelector('#c-oj').value.trim();
+        if (!/^\d+$/.test(no)) { U.toast('请输入纯数字班号，例如 306'); return; }
+        const dup = S.classes.find(x => String(x.ojClassNo || '') === no && x.id !== (s.id || ''));
+        if (dup) { U.toast(`班号 ${no} 已属于班级「${dup.name}」，请直接进入该班级`); return; }
+        const customName = m.querySelector('#c-name').value.trim();
+        const rec = Object.assign({}, s, {
+          id: s.id || U.uid('cls'), name: customName || `班级 ${no}`, nameAuto: customName ? 0 : 1,
+          grade: m.querySelector('#c-grade').value.trim(),
+          ojClassNo: no, note: m.querySelector('#c-note').value.trim(), createdAt: s.createdAt || Date.now()
+        });
         await DB.put('classes', rec);
-        if (!DB.activeClass()) S.ui.activeClassId = rec.id;
-        DB.saveUi(); DB.log(c ? '编辑班级' : '新建班级', rec.name);
-        U.closeModal(); U.toast('已保存'); render();
+        const oldB = S.ojClasses.find(x => x.id === no);
+        await DB.put('ojClasses', Object.assign({}, oldB || { id: no, createdAt: Date.now() }, {
+          id: no, alias: (oldB && oldB.alias) || customName || '', localClassId: rec.id, updatedAt: Date.now()
+        }));
+        S.ui.activeClassId = rec.id; S.ui.ojClassNo = no; await DB.saveUi();
+        V.ojClassNo = no; V.ojAlias = (oldB && oldB.alias) || customName || ''; V.ojLocalClassId = rec.id;
+        V.homeMsg = ''; V.ojMsg = ''; V.sub = null; V.tab = 'home';
+        DB.log(isNew ? '新建班级' : '编辑班级', `${rec.name}（OJ 班号 ${no}）`);
+        U.closeModal(); U.toast('班级已保存'); render();
+        if (isNew || !s.lastPulled) await syncClassFromHome(rec);
       };
     });
   }
@@ -666,11 +783,12 @@
       const a = el.dataset.act, id = el.dataset.id;
       if (a === 'setup-save') {
         const name = $('#su-name').value.trim(); if (!name) { U.toast('请填写老师姓名'); return; }
-        Object.assign(S.settings, { teacherName: name, subject: $('#su-subject').value.trim(), site: $('#su-site').value.trim(), semester: $('#su-semester').value.trim() });
+        Object.assign(S.settings, { teacherName: name });
         await DB.saveSettings(); await DB.log('初始化', `老师署名：${name}`); render();
       }
-      else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); render(); }
+      else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.homeMsg = ''; render(); }
       else if (a === 'new-class') classForm(null);
+      else if (a === 'pull-class') { const c = DB.activeClass(); if (c) await syncClassFromHome(c); }
       else if (a === 'start-session') {
         const c = DB.activeClass(); const stus = DB.classStudents(c.id);
         if (!stus.length) { U.toast('请先添加学生'); return; }
@@ -686,12 +804,18 @@
       }
       else if (a === 'open-session') { V.sub = 'session'; V.sid = id; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
-        const cur = DB.attOf(V.sid, id)?.status || 'unmarked';
-        if (cur === 'unmarked') setStatus(V.sid, id, 'present', { markType: 'normal' });
-        else if (cur === 'present') setStatus(V.sid, id, 'unmarked', { markType: 'undo' });
-        else openStatusMenu(V.sid, id);
+        const sid = V.sid || await ensureDraftSession();
+        if (!sid) return;
+        const cur = DB.attOf(sid, id)?.status || 'unmarked';
+        if (cur === 'unmarked') setStatus(sid, id, 'present', { markType: 'normal' });
+        else if (cur === 'present') setStatus(sid, id, 'unmarked', { markType: 'undo' });
+        else openStatusMenu(sid, id);
       }
-      else if (a === 'status-menu') openStatusMenu(V.sid, id);
+      else if (a === 'status-menu') {
+        const sid = V.sid || await ensureDraftSession();
+        if (!sid) return;
+        openStatusMenu(sid, id);
+      }
       else if (a === 'session-filter') { V.filter = el.dataset.key; render(); }
       else if (a === 'all-present') {
         U.confirm('一键全到', '将未标记的学生全部记为「到课」，已标记异常状态的学生不变。', async () => {
@@ -708,8 +832,8 @@
       else if (a === 'edit-student') studentForm(S.students.find(x => x.id === id));
       else if (a === 'del-student') {
         const st = S.students.find(x => x.id === id);
-        U.confirm('删除学生', `确定删除「${st?.name}」？其历史签到记录仍会保留。`,
-          async () => { await DB.del('students', id); await DB.log('删除学生', st?.name || ''); render(); }, '删除');
+        U.confirm('删除学生', `确定删除「${U.stuName(st)}」？其历史签到记录仍会保留。`,
+          async () => { await DB.del('students', id); await DB.log('删除学生', U.stuName(st)); render(); }, '删除');
       }
       else if (a === 'download-template') EX.exportTemplate();
       else if (a === 'export-roster') { const c = DB.activeClass(); EX.writeBook([{ name: '花名册', ws: EX.rosterSheet(c.id) }], EX.fname('花名册', c.name)); }
@@ -736,7 +860,7 @@
       else if (a === 'save-settings') {
         const name = $('#se-name').value.trim(); if (!name) { U.toast('老师姓名必填'); return; }
         Object.assign(S.settings, { teacherName: name, subject: $('#se-subject').value.trim(), site: $('#se-site').value.trim(),
-          semester: $('#se-semester').value.trim(), defaultMode: $('#se-mode').value, maskPhone: $('#se-mask').checked });
+          defaultMode: $('#se-mode').value, maskPhone: $('#se-mask').checked });
         await DB.saveSettings(); await DB.log('修改设置', '老师署名与点名偏好'); U.toast('设置已保存'); render();
       }
       else if (a === 'save-oj') {
@@ -774,8 +898,12 @@
         }, '继续');
       }
       else if (a === 'oj-login') {
-        try { await OJ.openLogin(); V.ojMsg = '已打开 OJ 登录页，请人工完成验证与登录；密码不会保存在 APK 里。'; }
-        catch (e) { V.ojMsg = e.message; }
+        try {
+          await OJ.openLogin();
+          const msg = '已打开 OJ 登录页，请人工完成验证与登录；密码不会保存在 APK 里。登录后返回点「重新拉取名单/重新拉取班级数据」。';
+          V.ojMsg = msg; if (V.tab === 'home') V.homeMsg = msg;
+        }
+        catch (e) { V.ojMsg = e.message; if (V.tab === 'home') V.homeMsg = e.message; }
         render();
       }
       else if (a === 'oj-bind') {
@@ -787,6 +915,8 @@
         await DB.put('ojClasses', Object.assign({}, old || { id: no, createdAt: Date.now() }, {
           id: no, alias, localClassId: localId, updatedAt: Date.now()
         }));
+        const lc = S.classes.find(c => c.id === localId);
+        if (lc) { lc.ojClassNo = no; await DB.put('classes', lc); }
         V.ojClassNo = no; V.ojAlias = alias; V.ojLocalClassId = localId;
         S.ui.ojClassNo = no; S.ui.ojHwId = ''; await DB.saveUi();
         await runOjSync(no);

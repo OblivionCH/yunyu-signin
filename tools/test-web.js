@@ -21,17 +21,17 @@ const server = http.createServer((req, res) => {
     fs.createReadStream(fp).pipe(res); return;
   }
   if (p === '/__mock/version.json') {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.2.0');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.3.0');
     const sha = require('crypto').createHash('sha256').update(payload).digest('hex');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      version: '2.2.0', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
-      apk: { name: 'yunyu-signin-2.2.0.apk', size: payload.length, sha256: sha }
+      version: '2.3.0', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
+      apk: { name: 'yunyu-signin-2.3.0.apk', size: payload.length, sha256: sha }
     }));
     return;
   }
   if (p.startsWith('/__mock/download/')) {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.2.0');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.3.0');
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
     res.end(payload); return;
   }
@@ -88,21 +88,27 @@ const server = http.createServer((req, res) => {
     };
     await wait('document.querySelector("#su-name")', '首次引导页');
 
-    console.log('1. 老师署名引导');
+    console.log('1. 老师署名引导（已去掉学期）');
+    assert(await ev(`return typeof U.semesterOf === 'undefined' && typeof U.semesterOptions === 'undefined' && typeof U.semesterLabel === 'undefined'`), '学期工具函数已移除');
+    assert(await ev(`return !document.querySelector('#su-semester') && !document.querySelector('#view').textContent.includes('学期')`), '首次引导不再出现学期选项');
     await ev(`document.querySelector('#su-name').value='张明';
-      document.querySelector('#su-subject').value='信息学';
       document.querySelector('[data-act="setup-save"]').click();`);
     await wait('document.querySelector("#nav") && !document.querySelector("#nav").classList.contains("hidden")', '主界面');
-    assert((await ev(`return document.querySelector('#teacher-line').textContent`)).includes('张明'), '署名写入顶栏');
+    const tline = await ev(`return document.querySelector('#teacher-line').textContent`);
+    assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
+    assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
 
-    console.log('2. 新建班级');
+    console.log('2. 新建班级（输入班号自动绑定 OJ）');
     await ev(`document.querySelector('[data-act="new-class"]').click();`);
-    await wait('document.querySelector("#c-name")', '班级弹窗');
+    await wait('document.querySelector("#c-oj")', '班级弹窗');
+    assert(await ev(`return !document.querySelector('#c-sem') && !document.querySelector('.modal').textContent.includes('学期')`), '新建班级弹窗不再包含学期选项');
     await ev(`document.querySelector('#c-name').value='高一3班';
-      document.querySelector('#c-oj').value='12345';
+      document.querySelector('#c-oj').value='306';
       document.querySelector('.modal [data-ok]').click();`);
     await wait('document.querySelector(".chip.active")', '班级选中');
+    await sleep(120);
     assert((await ev(`return document.querySelector('.chip.active').textContent`)).includes('高一3班'), '班级创建并选中');
+    assert(await ev(`return window.__YS.DB.state.classes.length===1 && window.__YS.DB.state.classes[0].ojClassNo==='306' && window.__YS.DB.state.ojClasses.some(b=>b.id==='306'&&b.localClassId===window.__YS.DB.state.classes[0].id)`), '班号自动绑定 OJ 班级并关联本机班级');
 
     console.log('3. 新增 4 名学生');
     for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
@@ -118,18 +124,19 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.students.length === 4`), '4 名学生已入库');
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
 
-    console.log('4. 开始点名与逐个点击');
+    console.log('4. 进入班级直接显示学生并签到（首次点击自动建课次）');
     await ev(`document.querySelector('[data-tab="home"]').click();`);
-    await ev(`document.querySelector('#ss-course').value='信息学课'; document.querySelector('[data-act="start-session"]').click();`);
-    await wait('window.__YS.V.sub === "session"', '点名页');
-    assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4`), '一屏显示 4 名学生');
+    await sleep(120);
+    assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
     if (process.env.SHOT) {
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(ROOT, '.shots', 'session.png'), Buffer.from(shot.result.data, 'base64'));
     }
-    await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); document.querySelectorAll('[data-act="tap-student"]')[1].click();`);
+    await ev(`const bs=[...document.querySelectorAll('[data-act="tap-student"]')]; bs[0].click(); bs[1].click();`);
+    await sleep(350);
+    assert(await ev(`return window.__YS.DB.state.sessions.length===1 && window.__YS.DB.state.sessions[0].status==='in_progress' && window.__YS.DB.state.sessions[0].rosterSnapshot.length===4`), '首次点击自动生成进行中的课次');
     assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>a.status==='present').length === 2`), '2 人记为到课');
 
     console.log('5. 请假与完成点名（未标记确认）');
@@ -148,7 +155,12 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.sessions[0].status === 'finished'`), '点名完成归档');
     assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='absent')`), '未标记按选择记为旷课');
 
-    console.log('6. 中途补签');
+    console.log('6. 中途补签（从首页最近课次回看已完成的点名）');
+    await ev(`document.querySelector('[data-tab="home"]').click();`);
+    await sleep(120);
+    assert(await ev(`return !!document.querySelector('[data-act="open-session"]')`), '首页最近课次可回看已完成点名');
+    await ev(`document.querySelector('[data-act="open-session"]').click();`);
+    await sleep(150);
     await ev(`document.querySelector('[data-act="makeup-panel"]').click();`);
     await wait('document.querySelector("#mk-list input")', '补签面板');
     await ev(`const boxes=[...document.querySelectorAll('#mk-list input')]; boxes[boxes.length-1].checked=true;
@@ -171,7 +183,7 @@ const server = http.createServer((req, res) => {
     const book = await ev(`return {n:window.__captured.length, name:window.__captured[0]?.name, sheets:window.__captured[0]?.wb.SheetNames, sig:window.__captured[0]?.wb.Sheets['花名册']?.A2?.v};`);
     assert(book.n >= 1 && book.sheets.length === 5, '生成 5 个 Sheet 的综合报表');
     assert(book.name.includes('张明'), '文件名含老师姓名');
-    assert(String(book.sig).includes('授课教师：张明'), '报表页眉含老师署名');
+    assert(String(book.sig).includes('授课教师：张明') && !String(book.sig).includes('学期'), '报表页眉含老师署名且不再含学期');
 
     console.log('9. 备份与恢复');
     const snap = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
@@ -212,7 +224,8 @@ const server = http.createServer((req, res) => {
       parsed[k] = r;
       assert(r.ok === true, `解析 ${k} 成功` + (r.reason ? '（' + r.reason + '）' : ''));
     }
-    assert(parsed.class.students.length === 3 && parsed.class.students[1].ojUsername === 'wc137', '班级成员姓名/账号解析正确');
+    assert(parsed.class.students.length === 3 && parsed.class.students[0].ojUsername === 'wc136' && parsed.class.students[0].name === '', '网站没写真实姓名（姓名=账号）解析为空');
+    assert(parsed.class.students[1].ojUsername === 'wc137' && parsed.class.students[1].name === '刘柯羽', '有真实姓名的成员正常解析');
     assert(parsed.homeworks.totalPages === 4 && parsed.homeworks.homeworks.length === 10 && parsed.homeworks.homeworks[0].hwId === '4865', '班级作业列表与分页解析正确');
     assert(parsed.problem.problems.length === 7 && parsed.problem.problems[0].label === 'A', '作业题目列表解析正确');
     assert(parsed.ranklist.rows.length === 3 && parsed.ranklist.columns.length === 7 && parsed.ranklist.rows[1].ojUsername === 'wc137', '排行榜姓名/账号/题目列解析正确');
@@ -227,11 +240,18 @@ const server = http.createServer((req, res) => {
       window.__MC=await window.__YS.OJ.applyMembers('306',window.__PARSED.class,c.id);
     })()`);
     const mstat = await ev(`return window.__MC`);
-    assert(mstat.added === 2 && mstat.diff === 1 && mstat.missing >= 3, `成员合并统计：新增 ${mstat.added}、差异 ${mstat.diff}、网站已无 ${mstat.missing}`);
-    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='本地改名136')`), '姓名差异默认保留本机值');
+    assert(mstat.added === 2 && mstat.diff === 0 && mstat.missing === 3 && mstat.localNameKept === 1, `成员合并统计：新增 ${mstat.added}、手改保留 ${mstat.localNameKept}、网站已无 ${mstat.missing}`);
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='本地改名136'&&s.localEdited===1)`), '软件内手改过的姓名重新拉取时保留本机值');
     assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='stu_b'&&s.ojMissing===1)`), '网站名单已无的学生保留并标记');
-    await ev(`return (async()=>{ await window.__YS.OJ.resolveDiff('306','wc136',true); })()`);
-    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='wc136')`), '逐项选择「采用网站」后更新本机姓名');
+    await ev(`return (async()=>{
+      const c=window.__YS.DB.state.classes[0];
+      const p2=JSON.parse(JSON.stringify(window.__PARSED.class));
+      p2.students.find(x=>x.ojUsername==='wc137').name='刘柯羽改名';
+      p2.students.find(x=>x.ojUsername==='wc136').name='网站名136';
+      window.__MC2=await window.__YS.OJ.applyMembers('306',p2,c.id);
+    })()`);
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc137'&&s.name==='刘柯羽改名'&&s.localEdited===0)`), '未手改姓名的学生跟随网站改名自动更新');
+    assert(await ev(`return window.__YS.DB.state.students.some(s=>s.ojAccount==='wc136'&&s.name==='本地改名136')`), '手改姓名不被网站改名覆盖');
 
     console.log('12. 作业列表与排行榜快照');
     await ev(`return (async()=>{
@@ -268,8 +288,9 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-tab="settings"]').click()`);
     await sleep(150);
     assert(await ev(`return !!document.querySelector('#updater-body')`), '设置页含检查更新面板');
+    assert(await ev(`return !document.querySelector('#se-semester') && !document.querySelector('#view').textContent.includes('学期')`), '设置页不再出现学期输入项');
     const mf = await ev(`return window.__YS.Updater.check(true)`);
-    assert(mf && mf.version === '2.2.0' && mf.code === 99, '从版本清单识别新版本');
+    assert(mf && mf.version === '2.3.0' && mf.code === 99, '从版本清单识别新版本');
     assert(await ev(`return window.__YS.Updater.hasUpdate() && !!document.querySelector('.upd-banner')`), '发现新版本显示顶部更新横幅');
     if (process.env.SHOT) {
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
@@ -279,29 +300,29 @@ const server = http.createServer((req, res) => {
     }
     await ev(`return window.__YS.Updater.download(false)`);
     await sleep(200);
-    assert(await ev(`return window.__dl.includes('yunyu-signin-2.2.0.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
+    assert(await ev(`return window.__dl.includes('yunyu-signin-2.3.0.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
     const bad = await ev(`return (async()=>{
       const u=window.__YS.Updater;
       u._debugSet({state:'available',mirror:'',percent:0,message:''},
-        {version:'2.2.0',code:99,notes:'',apk:{name:'yunyu-signin-2.2.0.apk',size:33,sha256:'deadbeef'}});
+        {version:'2.3.0',code:99,notes:'',apk:{name:'yunyu-signin-2.3.0.apk',size:33,sha256:'deadbeef'}});
       await u.download(false);
       return u.getStatus();
     })()`);
     assert(bad.state === 'error' && /校验失败|所有镜像均失败/.test(bad.message), 'SHA-256 不符时拒绝安装' + ' [status=' + JSON.stringify(bad) + ']');
 
     console.log('16. 更新体验（2.1.0：按版本忽略 / 并发去重 / 授权返回自动续装 / 旧标记迁移）');
-    const mBase = { version: '2.2.0', code: 99, notes: '', apk: { name: 'yunyu-signin-2.2.0.apk', size: 1, sha256: 'ab' } };
+    const mBase = { version: '2.3.0', code: 99, notes: '', apk: { name: 'yunyu-signin-2.3.0.apk', size: 1, sha256: 'ab' } };
     await ev(`localStorage.removeItem('signin_update_dismiss');
       window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)});
       return true;`);
     assert(await ev(`return !!document.querySelector('.upd-banner')`), '重置后显示新版本横幅');
     await ev(`document.querySelector('#update-banner [data-upd="close"]').click(); return true;`);
-    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === '2.2.0' && document.querySelector('#update-banner').innerHTML === ''`), '忽略后按版本号记录且横幅消失');
+    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === '2.3.0' && document.querySelector('#update-banner').innerHTML === ''`), '忽略后按版本号记录且横幅消失');
     await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)}); return true;`);
     assert(await ev(`return document.querySelector('#update-banner').innerHTML === ''`), '同一版本再次出现仍保持忽略');
-    const mNext = { version: '2.3.0', code: 100, notes: '', apk: { name: 'yunyu-signin-2.3.0.apk', size: 1, sha256: 'cd' } };
+    const mNext = { version: '2.4.0', code: 100, notes: '', apk: { name: 'yunyu-signin-2.4.0.apk', size: 1, sha256: 'cd' } };
     await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mNext)}); return true;`);
-    assert(await ev(`return (document.querySelector('#update-banner').innerHTML||'').includes('2.3.0')`), '出现更高版本时横幅重新提示');
+    assert(await ev(`return (document.querySelector('#update-banner').innerHTML||'').includes('2.4.0')`), '出现更高版本时横幅重新提示');
 
     await ev(`window.__mfReq=0; const __of=window.fetch;
       window.fetch=(...a)=>{ if(String(a[0]).includes('/__mock/version.json')) window.__mfReq++; return __of.call(window,...a); };
@@ -333,6 +354,50 @@ const server = http.createServer((req, res) => {
     await ev(`localStorage.setItem('signin_update_dismiss','1'); window.UPDATER_CONFIG.checkOnStart=false; return window.__YS.Updater.init();`);
     assert(await ev(`return localStorage.getItem('signin_update_dismiss') === ''`), '旧版忽略标记在启动时清除');
     assert(await ev(`return !!document.querySelector('#update-banner .upd-banner')`), '清除旧标记后新版本横幅正常提示');
+
+    console.log('17. 按班号建班自动拉取、姓名留空/网站补名/本机改名');
+    await ev(`window.__OJ_MEMBERS=[{name:'',ojUsername:'wc201',userId:'201'},{name:'',ojUsername:'wc202',userId:'202'}];
+      window.__OJ_CLASS_NAME='周末提高班 307';
+      window.Capacitor={ isNativePlatform:()=>true, Plugins:{ OjBridge:{
+        fetch: async ({mode})=>{
+          if(mode==='class') return { ok:true, mode:'class', className:window.__OJ_CLASS_NAME, classNo:'307',
+            students: window.__OJ_MEMBERS.map(x=>Object.assign({},x)) };
+          return { ok:false, reason:'unexpected mode '+mode };
+        },
+        openLogin: async()=>({ok:true})
+      }}};
+      document.querySelector('[data-tab="home"]').click();
+      return true;`);
+    await ev(`document.querySelector('[data-act="new-class"]').click();`);
+    await wait('document.querySelector("#c-oj")', '新建班级弹窗');
+    await ev(`document.querySelector('#c-oj').value='307';
+      document.querySelector('#c-name').value='';
+      document.querySelector('.modal [data-ok]').click();`);
+    await wait(`(()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); return c && window.__YS.DB.classStudents(c.id).length===2 && !window.__YS.V.ojBusy && (window.__YS.V.homeMsg||'').includes('已从 OJ 拉取');})()`, '建班自动拉取名单', 80);
+    const cls307 = await ev(`return (()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); const st=window.__YS.DB.classStudents(c.id); return {id:c.id,name:c.name,hasSem:Object.prototype.hasOwnProperty.call(c,'semester'),count:st.length,names:st.map(x=>x.name),accounts:st.map(x=>x.ojAccount),bound:window.__YS.DB.state.ojClasses.find(b=>b.id==='307').localClassId===c.id};})()`);
+    assert(cls307.name === '周末提高班 307' && cls307.count === 2 && cls307.bound && !cls307.hasSem, '输入班号建班后自动拉取学生并采用 OJ 班级名（无学期字段）');
+    assert(cls307.names.every(n => n === '') && cls307.accounts.includes('wc201') && cls307.accounts.includes('wc202'), '网站没写真实姓名时姓名留空，保留 OJ 账号');
+    assert(await ev(`return document.querySelectorAll('.stu-name .muted').length >= 2 && document.querySelector('#view').textContent.includes('未填姓名') && document.querySelector('#view').textContent.includes('OJ:wc201')`), '进入新班级首页直接显示学生列表，留空显示「未填姓名」');
+    await ev(`window.__OJ_MEMBERS=[{name:'张三',ojUsername:'wc201',userId:'201'},{name:'李四',ojUsername:'wc202',userId:'202'}];
+      document.querySelector('[data-act="pull-class"]').click(); return true;`);
+    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc201'&&s.name==='张三') && st.some(s=>s.ojAccount==='wc202'&&s.name==='李四') && !window.__YS.V.ojBusy;})()`, '网站补齐姓名后重新拉取');
+    assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2`), '网站后续补填/修改姓名，重新拉取自动更新本机姓名');
+    await ev(`document.querySelector('[data-tab="students"]').click();`);
+    await sleep(150);
+    await ev(`const rows=[...document.querySelectorAll('[data-act="edit-student"]')]; const r=rows.find(x=>x.closest('.stu-row').textContent.includes('wc201')); r.click(); return true;`);
+    await wait('document.querySelector("#f-name")', '编辑学生弹窗');
+    await ev(`document.querySelector('#f-name').value='张三丰'; document.querySelector('.modal [data-ok]').click();`);
+    await sleep(300);
+    assert(await ev(`return (()=>{const s=window.__YS.DB.state.students.find(x=>x.ojAccount==='wc201'); return s.name==='张三丰' && s.localEdited===1;})()`), '软件内可修改学生姓名并记为手改');
+    await ev(`document.querySelector('[data-tab="home"]').click();`);
+    await sleep(150);
+    await ev(`window.__OJ_MEMBERS=[{name:'网站新名',ojUsername:'wc201',userId:'201'},{name:'李四改',ojUsername:'wc202',userId:'202'}];
+      document.querySelector('[data-act="pull-class"]').click(); return true;`);
+    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc202'&&s.name==='李四改') && !window.__YS.V.ojBusy;})()`, '网站改名后重新拉取');
+    assert(await ev(`return (()=>{const a=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc201'); const b=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc202'); return a.name==='张三丰' && b.name==='李四改' && (window.__YS.V.homeMsg||'').includes('保留本机姓名 1');})()`), '本机手改姓名不被覆盖，未手改学生跟随网站改名');
+    await ev(`const rows=[...document.querySelectorAll('[data-act="tap-student"]')]; rows[0].click();`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.status==='in_progress')`, '新班级点击学生直接签到');
+    assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>{const s=window.__YS.DB.sessionOf(a.sessionId); return s && s.classId===window.__YS.DB.state.ui.activeClassId && a.status==='present';}).length===1`), '新班级点学生姓名即记到课（自动建课次）');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

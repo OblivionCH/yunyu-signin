@@ -40,5 +40,8 @@ window.U = (() => {
     const now = new Date(); const cur = now.getHours() * 60 + now.getMinutes();
     return Math.max(0, cur - start);
   };
-  return { uid, today, nowTime, stamp, esc, maskPhone, toast, modal, closeModal, confirm, STATUS, statusBadge, minutesBetween };
+  const stuName = st => (st && String(st.name || '').trim()) ? st.name : '未填姓名';
+  const stuNameHtml = st => (st && String(st.name || '').trim()) ? esc(st.name) : '<span class="muted">未填姓名</span>';
+  return { uid, today, nowTime, stamp, esc, maskPhone, toast, modal, closeModal, confirm, STATUS, statusBadge, minutesBetween,
+    stuName, stuNameHtml };
 })();
