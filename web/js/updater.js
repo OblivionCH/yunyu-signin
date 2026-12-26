@@ -1,7 +1,8 @@
 /* 应用内检查更新：GitHub 维护版本清单与 Release 资产，APK 只走 GitHub 镜像站。
- * - 清单来源：自定义清单 > 各镜像的 releases/latest/download/version.json > raw 兜底
- * - 下载：原生多镜像自动切换 + SHA-256 校验 + 进度 + 未授权安装后续装；Web 端校验后保存 APK
+ * - 清单来源：自定义清单 > 各镜像 raw / releases/latest 并行竞速 > jsDelivr > GitHub raw；全部失败时回退上次缓存
+ * - 下载：先对每个镜像做首字节测速（按实际出数据的速度排序，探测失败也保留为兜底），原生多镜像自动切换 + SHA-256 校验
  * - 2.1.0：忽略提示按版本记忆、并发检查去重、从系统授权页返回后自动续装
+ * - 2.5.0：清单并行竞速（修复 releases/latest 429）、镜像实测排序与兜底（修复 HEAD 超时后全部被冷却屏蔽）
  */
 (function (global) {
   const CFG = global.UPDATER_CONFIG || { appVersion: '2.0.0', githubRepo: '', mirrors: [], checkOnStart: false };
@@ -10,9 +11,17 @@
   const LS_MANIFEST = 'signin_manifest_url';
   const LS_AUTO = 'signin_auto_update';
   const LS_DISMISS = 'signin_update_dismiss';
+  const LS_CACHE = 'signin_manifest_cache';
   const TIMEOUT = 8000;
-  const MANIFEST_TIMEOUT = 4500;
-  const COOLDOWN = 10 * 60 * 1000;
+  const MANIFEST_TIMEOUT = 6000;
+  const PROBE_TIMEOUT = 6000;
+  const COOLDOWN = 3 * 60 * 1000;
+  /* 2.3.0/2.4.0 的内置镜像列表；老设备如果存的仍是这一组（没手动改过），迁移到新列表 */
+  const OLD_DEFAULT_MIRROR_URLS = [
+    'https://gh-proxy.com/https://github.com/{repo}/releases/download/v{version}/{file}',
+    'https://ghproxy.net/https://github.com/{repo}/releases/download/v{version}/{file}',
+    'https://cdn.gh-proxy.com/https://github.com/{repo}/releases/download/v{version}/{file}'
+  ];
 
   let current = null;
   let localVersion = CFG.appVersion || '2.0.0';
@@ -59,22 +68,68 @@
     return t.replace(/\{repo\}/g, repo()).replace(/\{version\}/g, v)
       .replace(/\{tag\}/g, 'v' + v).replace(/\{file\}/g, file);
   }
+  function mirrorBase(tpl) {
+    const t = String(tpl || '').trim();
+    const i = t.indexOf('https://github.com');
+    return i > 0 ? t.slice(0, i) : '';
+  }
+  function explicitManifest() {
+    const explicit = store.get(LS_MANIFEST, '');
+    return explicit && explicit !== rawManifest() ? explicit : '';
+  }
   function manifestSources() {
     const out = [];
-    const explicit = store.get(LS_MANIFEST, '');
-    if (explicit && explicit !== rawManifest()) out.push(explicit);
-    const releaseJson = `https://github.com/${repo()}/releases/latest/download/version.json`;
+    const add = u => { if (u && !out.includes(u)) out.push(u); };
+    const rawGh = `https://raw.githubusercontent.com/${repo()}/main/releases/version.json`;
+    const releaseLatest = `https://github.com/${repo()}/releases/latest/download/version.json`;
     for (const m of [...(CFG.mirrors || []), ...getMirrors()]) {
-      const tpl = String((m && m.url) || '');
-      const idx = tpl.indexOf('https://github.com');
-      if (idx > 0) {
-        const u = tpl.slice(0, idx) + releaseJson;
-        if (!out.includes(u)) out.push(u);
-      }
+      const base = mirrorBase(m && m.url);
+      if (!base) continue;
+      add(base + rawGh);
+      add(base + releaseLatest);
     }
-    const raw = rawManifest();
-    if (!out.includes(raw)) out.push(raw);
+    add(`https://cdn.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
+    add(`https://fastly.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
+    add(rawGh);
     return out;
+  }
+  function saveManifestCache(data) {
+    try { store.setJSON(LS_CACHE, { at: Date.now(), data }); } catch (_) {}
+  }
+  function readManifestCache() {
+    const c = store.getJSON(LS_CACHE, null);
+    if (!c || !c.data || !validManifest(c.data)) return null;
+    if (Date.now() - Number(c.at || 0) > 7 * 24 * 3600 * 1000) return null;
+    return c.data;
+  }
+  /* 版本清单统一并行竞速（单源超时 + 总截止时间）：某个镜像 429/超时不会拖死整次检查。
+   * 自定义清单地址优先单独尝试；成功结果缓存 7 天，全部来源不可用时若缓存里有更新版本仍可提示升级。 */
+  async function fetchManifest() {
+    const explicit = explicitManifest();
+    if (explicit) {
+      try {
+        const data = JSON.parse(await fetchText(explicit, Number(CFG.manifestTimeout) > 0 ? Number(CFG.manifestTimeout) : MANIFEST_TIMEOUT));
+        if (validManifest(data)) return { manifest: data, source: explicit };
+      } catch (_) {}
+    }
+    const sources = manifestSources();
+    if (!sources.length) return null;
+    const perTimeout = Number(CFG.manifestTimeout) > 0 ? Number(CFG.manifestTimeout) : MANIFEST_TIMEOUT;
+    const deadline = Number(CFG.manifestDeadline) > 0 ? Number(CFG.manifestDeadline) : MANIFEST_TIMEOUT + 2500;
+    return await new Promise(resolve => {
+      let done = false, pending = sources.length;
+      const finish = r => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+      const timer = setTimeout(() => finish(null), deadline);
+      for (const src of sources) {
+        (async () => {
+          try {
+            const data = JSON.parse(await fetchText(src, perTimeout));
+            if (validManifest(data)) { finish({ manifest: data, source: src }); return; }
+          } catch (_) {}
+          if (--pending === 0) finish(null);
+        })();
+      }
+    });
   }
   function isMirrorAvailable(m) {
     const f = failures.get(m.url);
@@ -83,7 +138,7 @@
   function markFailure(url) {
     const f = failures.get(url) || { count: 0, until: 0 };
     f.count++;
-    if (f.count >= 2) f.until = Date.now() + COOLDOWN;
+    f.until = Date.now() + COOLDOWN;   /* 仅用于设置页红点提示；不再阻止该镜像被尝试 */
     failures.set(url, f);
   }
   function markSuccess(url) { failures.delete(url); }
@@ -111,12 +166,29 @@
       return await res.text();
     } finally { clearTimeout(timer); }
   }
-  async function head(url, timeout) {
+  /* 实测镜像是否真的能出数据：GET 读首块后立即取消。
+   * 有的镜像会很快回 200/206 头但正文卡住（HEAD 查不出来），所以必须读到第一块字节才算可用。 */
+  async function probeMirror(url) {
+    const timeout = Number(CFG.probeTimeout) > 0 ? Number(CFG.probeTimeout) : PROBE_TIMEOUT;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeout || TIMEOUT);
-    try { const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, cache: 'no-store' }); return res.ok; }
-    catch (_) { return false; }
-    finally { clearTimeout(timer); }
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    const t0 = Date.now();
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const { value } = await reader.read();
+        try { reader.cancel(); } catch (_) {}
+        if (!value || !value.length) throw new Error('无数据');
+      } else {
+        const buf = await res.arrayBuffer();
+        if (!buf || !buf.byteLength) throw new Error('无数据');
+      }
+      return { ok: true, ms: Date.now() - t0 };
+    } catch (e) {
+      return { ok: false, ms: Date.now() - t0, error: (e && e.message) || String(e) };
+    } finally { clearTimeout(timer); }
   }
   function validManifest(data) {
     return data && data.version && data.apk && data.apk.name && data.apk.sha256;
@@ -143,12 +215,16 @@
     }
     status = { state: 'checking', mirror: '', percent: 0, message: '正在通过 GitHub 镜像检查版本…' };
     render();
-    let manifest = null, used = '';
-    for (const src of manifestSources()) {
-      try {
-        const data = JSON.parse(await fetchText(src, MANIFEST_TIMEOUT));
-        if (validManifest(data)) { manifest = data; used = src; break; }
-      } catch (_) {}
+    let got = null;
+    try { got = await fetchManifest(); } catch (_) {}
+    let manifest = got && got.manifest ? got.manifest : null;
+    let used = got && got.source ? got.source : '';
+    let fromCache = false;
+    if (manifest) {
+      saveManifestCache(manifest);
+    } else {
+      const cached = readManifestCache();
+      if (cached && isNewer(cached)) { manifest = cached; used = '本地缓存'; fromCache = true; }
     }
     if (!manifest) {
       status = { state: 'error', mirror: '', percent: 0, message: '暂时无法获取版本清单（离线或镜像不可用）' };
@@ -161,7 +237,7 @@
     const newer = isNewer(manifest);
     status = {
       state: newer ? 'available' : 'latest', mirror: '', percent: 0,
-      message: newer ? `发现新版本 v${manifest.version}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}`
+      message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}`
     };
     render();
     if (newer && (silent ? autoEnabled() : true)) {
@@ -173,15 +249,18 @@
   }
 
   async function orderedMirrors() {
-    const list = getMirrors().filter(m => m.url && isMirrorAvailable(m));
-    const checks = await Promise.all(list.map(async m => {
+    const list = getMirrors().filter(m => m && m.url);
+    if (!list.length) return [];
+    const results = await Promise.all(list.map(async m => {
       const url = expand(m.url, current);
-      const ok = await head(url, 4500);
-      if (!ok) markFailure(m.url);
-      return { name: m.name, url, ok };
+      const p = await probeMirror(url);
+      if (p.ok) markSuccess(m.url); else markFailure(m.url);
+      return { name: m.name, url, ok: p.ok, ms: p.ms };
     }));
-    const okList = checks.filter(x => x.ok);
-    return (okList.length ? okList : checks).map(x => ({ name: x.name, url: x.url }));
+    const good = results.filter(x => x.ok).sort((a, b) => a.ms - b.ms);
+    const bad = results.filter(x => !x.ok);
+    /* 探测失败的镜像不剔除，排在后面仍作为兜底尝试，避免全部探测慢时直接报「没有可用镜像」 */
+    return [...good, ...bad].map(x => ({ name: x.name, url: x.url }));
   }
   async function sha256(buffer) {
     const digest = await crypto.subtle.digest('SHA-256', buffer);
@@ -362,6 +441,12 @@
     async init() {
       /* 迁移旧版「忽略」标记（'1' 不区分版本），避免它继续屏蔽后续新版本提示 */
       if (store.get(LS_DISMISS, '') === '1') store.set(LS_DISMISS, '');
+      /* 内置镜像列表升级：老设备若保存的仍是旧默认三镜像（未手动改过），改用新默认列表 */
+      const savedMirrors = store.getJSON(LS_MIRRORS, null);
+      if (Array.isArray(savedMirrors) && savedMirrors.length === OLD_DEFAULT_MIRROR_URLS.length &&
+          savedMirrors.every((m, i) => m && m.url === OLD_DEFAULT_MIRROR_URLS[i])) {
+        try { localStorage.removeItem(LS_MIRRORS); } catch (_) {}
+      }
       const np = native();
       if (np && typeof np.getVersion === 'function') {
         try {

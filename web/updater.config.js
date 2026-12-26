@@ -4,13 +4,15 @@
  * GitHub Actions 自动签名构建、生成 version.json 并发布 Release。
  */
 window.UPDATER_CONFIG = {
-  appVersion: '2.4.0',
+  appVersion: '2.5.0',
   githubRepo: 'OblivionCH/yunyu-signin',
-  /* 占位符：{repo} {version} {tag} {file} */
+  /* 占位符：{repo} {version} {tag} {file}；应用内会先测速再挑最快的可用镜像 */
   mirrors: [
     { name: 'gh-proxy 镜像', url: 'https://gh-proxy.com/https://github.com/{repo}/releases/download/v{version}/{file}' },
     { name: 'ghproxy 镜像', url: 'https://ghproxy.net/https://github.com/{repo}/releases/download/v{version}/{file}' },
-    { name: 'CDN 镜像', url: 'https://cdn.gh-proxy.com/https://github.com/{repo}/releases/download/v{version}/{file}' }
+    { name: 'gh-proxy.cn 镜像', url: 'https://gh-proxy.cn/https://github.com/{repo}/releases/download/v{version}/{file}' },
+    { name: 'CDN 镜像', url: 'https://cdn.gh-proxy.com/https://github.com/{repo}/releases/download/v{version}/{file}' },
+    { name: 'gh-proxy.org 镜像', url: 'https://gh-proxy.org/https://github.com/{repo}/releases/download/v{version}/{file}' }
   ],
   checkOnStart: true
 };

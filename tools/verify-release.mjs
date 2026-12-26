@@ -75,12 +75,20 @@ const expand = (tpl, m) => {
 };
 function manifestSources() {
   const out = [];
+  const raw = `https://raw.githubusercontent.com/${repo}/main/releases/version.json`;
   const releaseJson = `https://github.com/${repo}/releases/latest/download/version.json`;
   for (const tpl of mirrorTpls) {
     const i = tpl.indexOf('https://github.com');
-    if (i > 0) { const u = tpl.slice(0, i) + releaseJson; if (!out.includes(u)) out.push(u); }
+    if (i > 0) {
+      const base = tpl.slice(0, i);
+      const viaRaw = base + raw;
+      if (!out.includes(viaRaw)) out.push(viaRaw);
+      const viaRel = base + releaseJson;
+      if (!out.includes(viaRel)) out.push(viaRel);
+    }
   }
-  const raw = `https://raw.githubusercontent.com/${repo}/main/releases/version.json`;
+  const jsd = `https://cdn.jsdelivr.net/gh/${repo}@main/releases/version.json`;
+  if (!out.includes(jsd)) out.push(jsd);
   if (!out.includes(raw)) out.push(raw);
   return out;
 }
@@ -89,25 +97,50 @@ async function fetchJson(url, ms) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return await res.json();
 }
+async function probeMirror(url, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const { value } = await reader.read();
+      try { reader.cancel(); } catch (_) {}
+      if (!value || !value.length) throw new Error('无数据');
+    } else {
+      const ab = await res.arrayBuffer();
+      if (!ab.byteLength) throw new Error('无数据');
+    }
+    return { ok: true, ms: Date.now() - t0 };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: (e && e.message) || String(e) };
+  } finally { clearTimeout(timer); }
+}
 
 let manifest = null, manifestSrc = '';
 if (!has('no-github')) {
-  const failures = [];
-  for (const src of manifestSources()) {
-    const host = src.replace(/^https?:\/\//, '').split('/')[0];
-    let err = '';
-    for (let attempt = 0; attempt < 2 && !manifest; attempt++) {   /* 镜像偶发慢/握手抖动，重试一次 */
-      try {
-        const data = await fetchJson(src, timeout);
-        if (data && data.version && data.apk && data.apk.sha256) { manifest = data; manifestSrc = src; break; }
-        err = '返回内容缺字段';
-      } catch (e) { err = (e && e.message) || String(e); }
+  const sources = manifestSources();
+  const hit = await new Promise(resolve => {
+    let pending = sources.length, done = false;
+    const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => finish(null), Math.min(timeout, 8000) + 1000);
+    for (const src of sources) {
+      (async () => {
+        for (let attempt = 0; attempt < 2 && !done; attempt++) {   /* 镜像偶发慢/429，重试一次 */
+          try {
+            const data = await fetchJson(src, Math.min(timeout, 7000));
+            if (data && data.version && data.apk && data.apk.sha256) { finish({ src, data }); return; }
+          } catch (_) {}
+        }
+        if (--pending === 0) finish(null);
+      })();
     }
-    if (manifest) break;
-    failures.push(`${host}: ${err}`);
-  }
+  });
+  if (hit) { manifest = hit.data; manifestSrc = hit.src; }
   if (!manifest) {
-    bad('GitHub 版本清单', `所有来源均无法读取 version.json（${failures.join('；')}）`, '确认 tag 已触发 CI、Release 含 version.json，且镜像可用');
+    bad('GitHub 版本清单', `所有来源（${sources.map(s => s.replace(/^https?:\/\//, '').split('/')[0]).join('、')}）均无法读取 version.json`, '确认 tag 已触发 CI、Release 含 version.json，且镜像可用');
   } else {
     ok('GitHub 版本清单', `v${manifest.version}（code ${manifest.code}）← ${manifestSrc.replace(/^https?:\/\//, '').split('/')[0]}`);
     if (manifest.version !== version) bad('清单版本', `v${manifest.version} ≠ 本地 v${version}`, 'CI 未跑完/未推送本次 tag？');
@@ -126,19 +159,14 @@ if (!has('no-github')) {
   }
 }
 
-/* ---------- 4. 各镜像可达性（HEAD，不下载） ---------- */
+/* ---------- 4. 各镜像可达性（GET 读首块，真实模拟应用内测速；HEAD 会漏掉「回头卡正文」的镜像） ---------- */
 if (!has('no-mirrors') && mirrorTpls.length && manifest) {
   await Promise.all(mirrorTpls.map(async tpl => {
     const url = expand(tpl, manifest);
     const host = url.replace(/^https?:\/\//, '').split('/')[0];
-    const t0 = Date.now();
-    try {
-      const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(Math.min(timeout, 6000)) });
-      if (res.ok) ok(`镜像 ${host}`, `APK 可达（${Date.now() - t0}ms）`);
-      else warn(`镜像 ${host}`, `APK HEAD HTTP ${res.status}（应用内会自动切换下一镜像）`);
-    } catch (e) {
-      warn(`镜像 ${host}`, `APK HEAD 失败：${(e && e.message) || e}`);
-    }
+    const p = await probeMirror(url, Math.min(timeout, 7000));
+    if (p.ok) ok(`镜像 ${host}`, `APK 可取数据（${p.ms}ms）`);
+    else warn(`镜像 ${host}`, `APK 探测失败：${p.error}（应用内会自动切换下一镜像）`);
   }));
 }
 

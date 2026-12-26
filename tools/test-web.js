@@ -35,6 +35,22 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
     res.end(payload); return;
   }
+  /* 2.5.0 镜像探测测试：bad=403；stall=回 200 头但正文卡住；good=正常出数据 */
+  if (p.startsWith('/__mock/bad/')) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('403'); return;
+  }
+  if (p.startsWith('/__mock/stall/')) {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': 33 });
+    const t = setTimeout(() => { try { res.end(); } catch (_) {} }, 5000);
+    res.on('close', () => clearTimeout(t));
+    return;
+  }
+  if (p.startsWith('/__mock/good/')) {
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_9.9.9');
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
+    res.end(payload); return;
+  }
   const fp = path.join(WEB, p);
   if (!fp.startsWith(WEB) || !fs.existsSync(fp)) { res.writeHead(404); res.end('404'); return; }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
@@ -533,6 +549,37 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
     await sleep(120);
     assert(await ev(`return !!document.querySelector('.hw-list') && !!document.querySelector('.hw-detail') && !!document.querySelector('.sum-table')`), '切回作业完成后视图保持');
+
+    console.log('20. 更新链路自检（清单并行回退 / 镜像实测排序与卡死兜底 / 新图标）');
+    await ev(`localStorage.setItem('signin_mirrors', JSON.stringify([
+        { name:'坏镜像', url:'http://127.0.0.1:${PORT}/__mock/bad/v{version}/{file}' },
+        { name:'卡死镜像', url:'http://127.0.0.1:${PORT}/__mock/stall/v{version}/{file}' },
+        { name:'好镜像', url:'http://127.0.0.1:${PORT}/__mock/good/v{version}/{file}' }
+      ]));
+      window.UPDATER_CONFIG.probeTimeout = 350;
+      window.UPDATER_CONFIG.manifestTimeout = 2000;
+      window.UPDATER_CONFIG.manifestDeadline = 2500;
+      localStorage.setItem('signin_auto_update','0');
+      window.__netLog = [];
+      const __probeOldFetch = window.fetch;
+      window.fetch = (...a) => { window.__netLog.push(String(a[0])); return __probeOldFetch.call(window, ...a); };
+      window.__dl = [];
+      window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''});
+      return true;`);
+    const mf20 = await ev(`return window.__YS.Updater.check(true)`);
+    assert(mf20 && mf20.version === '9.9.9', '自定义清单成功时优先使用，不额外请求公网镜像');
+    const net20 = await ev(`return window.__netLog.slice()`);
+    assert(net20.length === 1 && net20[0].includes('/__mock/version.json'), '清单只请求 1 次（未并发请求内置公网镜像）' + ' [net=' + JSON.stringify(net20) + ']');
+    await ev(`return window.__YS.Updater.download(false)`);
+    await sleep(1200);
+    const st20 = await ev(`return {st:window.__YS.Updater.getStatus(), dl:window.__dl.slice(), last:window.__netLog[window.__netLog.length-1], probes:window.__netLog.filter(u=>u.includes('/__mock/')).length}`);
+    assert(st20.st.state === 'done' && st20.st.mirror === '好镜像' && st20.dl.includes('yunyu-signin-9.9.9.apk'), '镜像实测后优先走能出数据的好镜像（跳过 403 与卡死镜像）' + ' [status=' + JSON.stringify(st20.st) + ']');
+    assert(st20.last.includes('/__mock/good/'), '校验下载最终落到好镜像');
+    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await sleep(150);
+    assert(await ev(`return document.querySelectorAll('.mirror-item i.bad').length === 2`), '设置页把 403 与卡死镜像标红，好镜像保持正常');
+    const iconFiles = ['android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 'web/img/app-icon.png'];
+    assert(iconFiles.every(f => fs.existsSync(path.join(ROOT, f)) && fs.statSync(path.join(ROOT, f)).size > 2000), '新「签」字图标已生成到 Android 与网页端');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

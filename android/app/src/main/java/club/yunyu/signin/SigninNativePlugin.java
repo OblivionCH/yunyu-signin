@@ -62,6 +62,7 @@ public class SigninNativePlugin extends Plugin {
         }
         EXECUTOR.execute(() -> {
             String lastError = "所有镜像均下载失败";
+            StringBuilder errors = new StringBuilder();
             try {
                 for (int i = 0; i < urls.length(); i++) {
                     String url = urls.getString(i);
@@ -74,10 +75,13 @@ public class SigninNativePlugin extends Plugin {
                         runOnUi(() -> call.reject("INSTALL_BLOCKED::" + e.getMessage()));
                         return;
                     } catch (Exception e) {
-                        lastError = e.getMessage() == null ? e.toString() : e.getMessage();
+                        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+                        lastError = msg;
+                        if (errors.length() > 0) errors.append("；");
+                        errors.append(hostOf(url)).append("：").append(msg);
                     }
                 }
-                String err = lastError;
+                String err = errors.length() > 0 ? "所有镜像均下载失败（" + errors + "）" : lastError;
                 runOnUi(() -> call.reject(err));
             } catch (Exception e) {
                 runOnUi(() -> call.reject(e.getMessage() == null ? e.toString() : e.getMessage()));
@@ -125,12 +129,15 @@ public class SigninNativePlugin extends Plugin {
 
     private File download(String url, String sha256, long expectedSize) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(20000);
+        /* 连接 12s、读 12s：镜像回 200 后正文卡住（不出数据）时不要死等，尽快换下一个镜像 */
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(12000);
         conn.setInstanceFollowRedirects(true);
         conn.setRequestMethod("GET");
+        conn.setRequestProperty("User-Agent", "YunyuSignin/Android");
+        conn.setRequestProperty("Accept", "application/octet-stream");
         int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("HTTP " + code + " · " + url);
+        if (code != 200) throw new Exception("HTTP " + code);
         File tmp = new File(getContext().getCacheDir(), APK_NAME);
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         long total = 0;
@@ -159,13 +166,22 @@ public class SigninNativePlugin extends Plugin {
         String hash = hex(md.digest());
         if (!hash.equalsIgnoreCase(sha256)) {
             tmp.delete();
-            throw new Exception("SHA-256 校验失败 · " + url);
+            throw new Exception("SHA-256 校验失败");
         }
         if (expectedSize > 0 && total != expectedSize) {
             tmp.delete();
-            throw new Exception("文件大小不符 · " + url);
+            throw new Exception("文件大小不符");
         }
         return tmp;
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String h = new URL(url).getHost();
+            return h == null ? url : h;
+        } catch (Exception e) {
+            return url;
+        }
     }
 
     private void install(File apk) throws Exception {
