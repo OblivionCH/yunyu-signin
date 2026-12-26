@@ -89,7 +89,7 @@ def draw_badge(canvas, cx, cy, r):
 
 
 def render_icon(size, shape='rounded'):
-    """返回 size×size RGBA 图标。
+    """返回 size×size RGBA 图标（参考云屿弈趣：印章式内框 + 留白充足的居中大字）。
     shape: rounded | circle | none(透明底，仅前景，自适应图标安全区)
     """
     R = size * (SS if size <= 220 else 2)
@@ -97,9 +97,9 @@ def render_icon(size, shape='rounded'):
 
     if shape == 'none':
         # 前景层：无背景，内容收进安全区（可见区约 72/108）
-        ink_h = R * 0.455
-        gcx, gcy = R * 0.478, R * 0.468
-        br, bcx, bcy = R * 0.095, R * 0.668, R * 0.668
+        ink_h = R * 0.40
+        gcx, gcy = R * 0.474, R * 0.456
+        br, bcx, bcy = R * 0.08, R * 0.652, R * 0.652
     else:
         bg = gradient(R, BLUE_TOP, BLUE_BOTTOM).convert('RGBA')
         glow = Image.new('RGBA', (R, R), (0, 0, 0, 0))
@@ -107,20 +107,28 @@ def render_icon(size, shape='rounded'):
         gd.ellipse((-R * 0.35, -R * 0.45, R * 0.72, R * 0.62), fill=(255, 255, 255, 46))
         glow = glow.filter(ImageFilter.GaussianBlur(R * 0.10))
         bg = Image.alpha_composite(bg, glow)
+        # 印章式内框（细白色圆角描边，呼应云屿弈趣图标）
+        bd0 = ImageDraw.Draw(bg)
+        if shape == 'circle':
+            bd0.ellipse((R * 0.075, R * 0.075, R * 0.925, R * 0.925),
+                        outline=(255, 255, 255, 130), width=max(2, int(round(R * 0.013))))
+        else:
+            bd0.rounded_rectangle((R * 0.13, R * 0.13, R * 0.87, R * 0.87), radius=int(R * 0.115),
+                                  outline=(255, 255, 255, 120), width=max(2, int(round(R * 0.012))))
 
         mask = Image.new('L', (R, R), 0)
         md = ImageDraw.Draw(mask)
         if shape == 'circle':
             md.ellipse((0, 0, R - 1, R - 1), fill=255)
-            ink_h = R * 0.555
-            gcx, gcy = R * 0.482, R * 0.478
-            br, bcx, bcy = R * 0.132, R * 0.735, R * 0.735
+            ink_h = R * 0.455
+            gcx, gcy = R * 0.474, R * 0.456
+            br, bcx, bcy = R * 0.115, R * 0.735, R * 0.735
         else:
             rad = int(R * 0.225)
             md.rounded_rectangle((0, 0, R - 1, R - 1), radius=rad, fill=255)
-            ink_h = R * 0.575
-            gcx, gcy = R * 0.462, R * 0.455
-            br, bcx, bcy = R * 0.145, R * 0.757, R * 0.757
+            ink_h = R * 0.445
+            gcx, gcy = R * 0.472, R * 0.452
+            br, bcx, bcy = R * 0.115, R * 0.748, R * 0.748
         img.paste(bg, (0, 0), mask)
 
     # 「签」字 + 轻投影

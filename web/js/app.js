@@ -566,19 +566,36 @@
       const streak = (() => { let c2 = 0; for (const s of sessions) { if (DB.attOf(s.id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
       return { st, present, late, leave, absent, unmarked, rate: counted ? Math.round((present + late) / counted * 100) : null, avg: n ? (sum / n).toFixed(1) : '-', streak };
     });
-    const avgRate = (() => { const r = rows.filter(x => x.rate != null); return r.length ? Math.round(r.reduce((a, b) => a + b.rate, 0) / r.length) : '-'; })();
+    const avgRate = (() => { const r = rows.filter(x => x.rate != null); return r.length ? Math.round(r.reduce((a, b) => a + b.rate, 0) / r.length) : null; })();
     const warn = rows.filter(x => x.streak >= 2 || (x.rate != null && x.rate < 80));
     return `<div class="card">
       <h3 class="card-t">出勤概览 <span class="muted small">${sessions.length} 次已完成课次</span></h3>
-      <div class="stats-line"><div class="stat-pill"><b>${sessions.length}</b><span>已完成课次</span></div>
-        <div class="stat-pill"><b>${stus.length}</b><span>学生</span></div><div class="stat-pill s-ok"><b>${avgRate}${avgRate === '-' ? '' : '%'}</b><span>平均到课率</span></div>
-        <div class="stat-pill s-absent"><b>${warn.length}</b><span>需关注</span></div></div>
+      <div class="stats-line">
+        <div class="stat-pill s-ok"><b>${avgRate == null ? '-' : avgRate + '%'}</b><span>平均到课率</span></div>
+        <div class="stat-pill s-leave"><b>${sessions.length}</b><span>已完成课次</span></div>
+        <div class="stat-pill s-none"><b>${stus.length}</b><span>学生</span></div>
+        <div class="stat-pill s-absent"><b>${warn.length}</b><span>需关注</span></div>
+      </div>
+      ${!sessions.length ? '<p class="stats-note" style="margin-top:0">完成第一次点名后，这里会汇总每位学生的到课率、请假与旷课情况。</p>' : ''}
     </div>
-    ${warn.length ? `<div class="card"><h3 class="card-t">重点关注</h3>${warn.map(x => `<div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--line)">
-      <span>${U.esc(U.stuName(x.st))}</span><span class="muted small">${x.streak >= 2 ? '连续缺勤 ' + x.streak + ' 次；' : ''}${x.rate != null ? '到课率 ' + x.rate + '%' : ''}</span></div>`).join('')}</div>` : ''}
-    <div class="card"><h3 class="card-t">学生出勤明细</h3>
-      <div class="scroll-x"><table><thead><tr><th>姓名</th><th>到课率</th><th>到课</th><th>迟到</th><th>请假</th><th>旷课</th><th>表现分</th></tr></thead>
-      <tbody>${rows.map(x => `<tr><td>${U.stuNameHtml(x.st)}</td><td>${x.rate == null ? '-' : x.rate + '%'}</td><td>${x.present}</td><td>${x.late}</td><td>${x.leave}</td><td>${x.absent}</td><td>${x.avg}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">暂无数据</td></tr>'}</tbody></table></div>
+    ${warn.length ? `<div class="card"><h3 class="card-t">重点关注 <span class="muted small">${warn.length} 人</span></h3>
+      <div class="att-list">${warn.map(x => `<div class="att-row">
+        <div class="att-main"><div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.st)}</span>
+          ${x.rate != null ? `<span class="rate ${x.rate < 80 ? 'low' : ''}">${x.rate}%</span>` : ''}
+          ${x.streak >= 2 ? `<span class="badge absent">连续缺勤 ${x.streak} 次</span>` : ''}</div>
+          <div class="sum-meta">到课 <b>${x.present}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b>${x.avg !== '-' ? ' · 表现均分 <b>' + U.esc(x.avg) + '</b>' : ''}</div>
+        </div>
+      </div>`).join('')}</div>
+    </div>` : ''}
+    <div class="card"><h3 class="card-t">学生出勤明细 <span class="muted small">${stus.length} 人 · 到课率 =（到课+迟到）/ 已标记</span></h3>
+      <div class="att-list">${rows.length ? rows.map(x => `<div class="att-row">
+        <div class="att-main">
+          <div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.st)}</span>
+            ${x.rate != null ? `<span class="rate ${x.rate < 80 ? 'low' : (x.rate >= 95 ? '' : 'mid')}">${x.rate}%</span>` : '<span class="rate">—</span>'}
+            ${x.streak >= 2 ? `<span class="badge absent">连续缺勤 ${x.streak} 次</span>` : ''}</div>
+          <div class="sum-meta">到课 <b>${x.present}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b> · 未标记 <b>${x.unmarked}</b> · 表现均分 <b>${U.esc(x.avg)}</b></div>
+        </div>
+      </div>`).join('') : '<div class="empty">暂无学生</div>'}</div>
     </div>`;
   }
 
@@ -594,9 +611,7 @@
     }
     const report = OJ.homeworkReport(classNo, c.id, V.hwSel);
     if (V.hwSel && !report.homeworks.some(h => h.hwId === V.hwSel)) V.hwSel = '';
-    if (!V.hwSel && report.selected) V.hwSel = report.selected.hwId;
     const hws = report.homeworks;
-    const sel = report.selected;
     const pct = n => n == null ? '-' : n + '%';
     const lastSync = binding && (binding.lastRanksAt || binding.lastSyncAt);
     const native = OJ.isNative();
@@ -604,11 +619,31 @@
     const allSynced = hws.length > 0 && missing === 0;
     const primaryMode = allSynced ? 'list' : 'missing';
     const primaryLabel = allSynced ? '刷新作业列表' : (hws.length ? `同步未拉取（${missing} 项）` : '同步作业与完成情况');
+    const hwHtml = hws.map(h => {
+      const st = h.stats;
+      const open = h.hwId === V.hwSel;
+      const rate = st.completionRate;
+      const range = `${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}`;
+      return `<div class="hw-item${open ? ' open' : ''}" data-hw="${h.hwId}">
+        <button class="hw-row${open ? ' active' : ''}" data-act="hw-select" data-id="${h.hwId}" aria-expanded="${open}">
+          <div class="hw-row-main">
+            <div class="hw-name">${U.esc(h.name)}</div>
+            <div class="hw-meta">${range}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}${h.hasSnapshot ? '' : ' · 未拉取'}</div>
+          </div>
+          <div class="hw-row-stat">${h.hasSnapshot
+            ? `<b>${st.done}<span>/${st.bound}</span></b><span>完成 ${pct(rate)}</span>`
+            : '<span class="badge unmarked">未拉取</span>'}</div>
+          <span class="hw-arrow" aria-hidden="true"></span>
+        </button>
+        ${h.hasSnapshot && rate != null ? `<div class="hw-bar"><i style="width:${rate}%"></i></div>` : ''}
+        ${open ? renderHwDetail(h) : ''}
+      </div>`;
+    }).join('');
     return `<div class="card sync-card">
       <div class="row-between" style="align-items:flex-start">
         <div class="grow">
-          <h3 class="card-t" style="margin:0">作业与完成情况</h3>
-          <div class="muted small" style="margin-top:3px">OJ 班级 ${U.esc(classNo)} · 作业 ${hws.length} 项 · 已缓存完成情况 ${report.snapCount}/${hws.length}${lastSync ? ' · 最近同步 ' + shortTime(lastSync) : ''}</div>
+          <h3 class="card-t">作业与完成情况</h3>
+          <div class="muted small" style="margin-top:3px">OJ 班 ${U.esc(classNo)} · 作业 ${hws.length} 项 · 已缓存 ${report.snapCount}/${hws.length}${lastSync ? ' · 同步 ' + shortTime(lastSync) : ''}</div>
         </div>
       </div>
       <div class="sync-actions">
@@ -617,53 +652,25 @@
       </div>
       ${V.statsBusy ? `<div class="sync-progress"><div class="sync-label">${U.esc(V.statsMsg || '准备同步…')}</div><div class="progress" style="margin:6px 0 0"><i style="width:${V.statsPct || 0}%"></i></div></div>` : ''}
       ${!V.statsBusy && V.statsMsg ? `<div class="banner${V.statsMsgOk === false ? '' : ' info'} sign-banner">${U.esc(V.statsMsg)}</div>` : ''}
-      <p class="muted small" style="margin:8px 0 0">每次作业的完整完成情况（题目编号/标题 + 每人每题通过情况）按表保存在本机，离线可看；已拉取过的不再重复下载。全量重拉耗时较长，会先弹窗确认；只更新某次作业请点该作业里的「重拉本次」。</p>
-      ${!native ? '<p class="muted small" style="margin:6px 0 0">当前是浏览器预览，可查看本机已缓存的作业快照；实际同步需在 APK 内进行。</p>' : ''}
+      <p class="stats-note">按次存本机，离线可看；已缓存的不重复拉取。</p>
+      ${!native ? '<p class="stats-note">当前是浏览器预览，可查看本机已缓存的作业快照；实际同步需在 APK 内进行。</p>' : ''}
     </div>
     ${!hws.length ? `<div class="card empty">
         <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有作业数据</p>
-        <p class="muted small">${native ? '点上方「同步作业与完成情况」，读取该班作业列表，并逐项保存每次作业的题目编号与标题、每名学生的完成情况表。' : '在 APK 内同步后，这里会列出该班全部作业及每次作业的完成情况。'}</p>
+        <p class="muted small">${native ? '点上方「同步作业与完成情况」，读取该班作业列表，并逐项保存题目编号/标题与每名学生的完成情况。' : '在 APK 内同步后，这里会列出该班全部作业及每次作业的完成情况。'}</p>
       </div>` : `
-    <div class="card">
-      <h3 class="card-t">全部作业 <span class="muted small">${hws.length} 项 · 已缓存 ${report.snapCount} 项 · 已关联 ${report.boundCount}/${report.studentCount} 人</span></h3>
-      <div class="hw-list">${hws.map(h => {
-        const st = h.stats;
-        return `<button class="hw-row${h.hwId === (sel && sel.hwId) ? ' active' : ''}" data-act="hw-select" data-id="${h.hwId}">
-          <div class="hw-row-main">
-            <div class="hw-name">${U.esc(h.name)}</div>
-            <div class="hw-meta">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}${h.hasSnapshot ? ' · 已缓存' : ' · 未拉取'}</div>
-          </div>
-          <div class="hw-row-stat">${h.hasSnapshot
-            ? `<b>${st.done}<span>/${st.bound}</span></b><span>完成 ${pct(st.completionRate)}</span>`
-            : '<span class="badge unmarked">未拉取</span>'}</div>
-        </button>`;
-      }).join('')}</div>
+    <div class="card hw-card">
+      <h3 class="card-t">全部作业 <span class="muted small">${hws.length} 项 · 点条目展开完成情况</span></h3>
+      <div class="hw-list">${hwHtml}</div>
     </div>
-    ${sel ? renderHwDetail(sel) : ''}
+    ${renderHwSummary(report)}
     ${renderHwMatrix(report)}
-    <div class="card">
-      <h3 class="card-t">学生作业汇总 <span class="muted small">基于已缓存 ${report.snapCount}/${report.totalHw} 项作业 · 共 ${report.totals.problems} 道题</span></h3>
-      <div class="stats-line">
-        <div class="stat-pill s-ok"><b>${report.snapCount}/${report.totalHw}</b><span>已缓存作业</span></div>
-        <div class="stat-pill s-leave"><b>${report.totals.problems}</b><span>全部题目数</span></div>
-        <div class="stat-pill s-none"><b>${U.esc(report.totals.avgSolved)}</b><span>人均完成题数</span></div>
-        <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
-      </div>
-      <div class="scroll-x"><table class="sum-table"><thead><tr><th>姓名</th><th>完成作业</th><th>完成题数/总题数</th><th>完成率</th><th>明细</th></tr></thead>
-      <tbody>${report.overall.length ? report.overall.map(x => `<tr>
-        <td>${U.stuNameHtml(x.student)}${x.bound ? '' : ' <small class="muted">未关联</small>'}</td>
-        <td>${x.bound && x.totalHw ? x.doneHw + '/' + x.totalHw + (x.partialHw ? ' <small class="muted">+' + x.partialHw + '部分</small>' : '') : '—'}</td>
-        <td>${x.bound && x.totalProblems ? x.solved + '/' + x.totalProblems : '—'}</td>
-        <td>${x.bound && x.rate != null ? `<span class="rate${x.rate < 50 ? ' low' : ''}">${x.rate}%</span>` : '—'}</td>
-        <td>${x.bound ? `<button class="link-btn sm" data-act="stu-hw" data-id="${x.student.id}">查看</button>` : '—'}</td>
-      </tr>`).join('') : '<tr><td colspan="5" class="muted">暂无学生</td></tr>'}</tbody></table></div>
-      <p class="muted small" style="margin:8px 0 0">「完成」指该次作业全部题目均已通过；部分完成不计入完成作业数，但计入完成题数。点「查看」可看单个学生每次作业的完成情况与未通过题目。</p>
-    </div>
     ${report.problemStats.length ? `<details class="section-fold prob-overview">
       <summary><span class="sf-main"><b>题目通过率总览</b><span class="muted small" style="font-weight:400">${report.problemStats.length} 道题 · 按通过率从低到高</span></span></summary>
-      <div class="fold-body">${report.problemStats.map((p, i) => `<div class="pstat-row">
+      <div class="fold-body">${report.problemStats.map(p => `<div class="pstat-row${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
         <span class="prob-tag${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">${U.esc(p.short)}</span>
-        <span class="pstat-main"><span class="pstat-title">${U.esc(p.title)}</span><span class="hw-meta">${U.esc(p.hwName)} · 编号 ${U.esc(p.index)}</span></span>
+        <span class="pstat-main"><span class="pstat-title">${U.esc(p.title)}</span><span class="hw-meta">${U.esc(p.hwName)} · 编号 ${U.esc(p.index)}</span>
+          <span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
         <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
       </div>`).join('')}</div>
     </details>` : ''}`}`;
@@ -671,28 +678,28 @@
 
   function renderHwDetail(h) {
     const st = h.stats;
-    return `<div class="card hw-detail">
-      <div class="row-between" style="align-items:flex-start">
-        <div class="grow"><h3 class="card-t" style="margin:0">${U.esc(h.name)}</h3>
-          <div class="muted small" style="margin-top:3px">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.capturedAt ? ' · 本机快照 ' + shortTime(h.capturedAt) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}</div></div>
+    const range = `${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}`;
+    return `<div class="hw-detail">
+      <div class="row-between hw-detail-head">
+        <div class="grow muted small">${range}${h.capturedAt ? ' · 本机快照 ' + shortTime(h.capturedAt) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}</div>
         <button class="btn sm ${h.hasSnapshot ? 'outline' : ''}" data-act="hw-sync-one" data-id="${h.hwId}" ${V.statsBusy ? 'disabled' : ''}>${h.hasSnapshot ? '重拉本次' : '拉取本次'}</button>
       </div>
-      ${!h.hasSnapshot ? '<p class="muted small" style="margin:10px 0 0">本次作业尚未拉取，点右上角「拉取本次」读取题目编号/标题与完整排行榜。</p>' : ''}
+      ${!h.hasSnapshot ? '<p class="muted small" style="margin:4px 0 0">本次作业尚未拉取，点右上角「拉取本次」读取题目编号/标题与完整排行榜。</p>' : ''}
       <div class="stats-line">
         <div class="stat-pill s-ok"><b>${st.done}</b><span>全部完成</span></div>
         <div class="stat-pill s-leave"><b>${st.partial}</b><span>部分完成</span></div>
         <div class="stat-pill s-absent"><b>${st.none}</b><span>未完成</span></div>
         <div class="stat-pill s-none"><b>${U.esc(st.avgSolved)}</b><span>人均题数/${h.problems.length || '-'}</span></div>
       </div>
-      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">题号 · 题目 · 通过人数</span></div>
+      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">题号 · 题目 · 通过人数/通过率</span></div>
         <div class="prob-list">${st.problemRates.map(p => `<div class="prob-item${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
           <span class="prob-tag">${U.esc(p.short)}</span>
-          <span class="prob-title">${U.esc(p.title)}</span>
+          <span class="prob-main"><span class="prob-title">${U.esc(p.title)}</span><span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
           <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
         </div>`).join('')}</div>` : `<p class="muted small" style="margin:4px 0 0">${h.hasSnapshot ? '本次作业还没有题目编号与标题，点右上角「重拉本次」重新读取题目列表。' : ''}</p>`}
       <div class="sub-title" style="margin-top:12px">学生完成情况 <span class="muted small" style="font-weight:400">绿=已通过，灰=未通过（格内为题号）</span></div>
       <div class="hw-stu-list">
-        ${h.rows.length ? h.rows.map(r => `<div class="hw-stu-row">
+        ${h.rows.length ? `<div class="hw-stu-head"><span class="hw-stu-name">学生</span><span class="prob-dots">题目</span><span class="hw-stu-num">题数</span><span class="hw-stu-score">得分</span></div>` + h.rows.map(r => `<div class="hw-stu-row">
           <span class="hw-stu-name">${U.stuNameHtml(r.student)}</span>
           <span class="prob-dots">${h.problems.length ? h.problems.map((p, i) => `<i class="${r.cells[i] ? 'ok' : ''}" title="${U.esc(p.short)} ${U.esc(p.title)}：${r.cells[i] ? '已通过' : '未通过'}">${U.esc(p.short)}</i>`).join('') : '<span class="muted small">无题目信息</span>'}</span>
           <span class="hw-stu-num">${r.solved}/${r.total}</span>
@@ -703,31 +710,53 @@
     </div>`;
   }
 
+  /* 学生作业汇总（全部基于本机已缓存的作业快照） */
+  function renderHwSummary(report) {
+    const pct = n => n == null ? '-' : n + '%';
+    return `<div class="card sum-card">
+      <h3 class="card-t">学生作业汇总 <span class="muted small">基于已缓存 ${report.snapCount}/${report.totalHw} 项 · 共 ${report.totals.problems} 题</span></h3>
+      <div class="stats-line">
+        <div class="stat-pill s-ok"><b>${report.snapCount}/${report.totalHw}</b><span>已缓存作业</span></div>
+        <div class="stat-pill s-leave"><b>${report.totals.problems}</b><span>总题数</span></div>
+        <div class="stat-pill s-none"><b>${U.esc(report.totals.avgSolved)}</b><span>人均完成题</span></div>
+        <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
+      </div>
+      <div class="sum-list">${report.overall.length ? report.overall.map(x => {
+        const rate = x.rate;
+        const cls = rate == null ? '' : (rate < 50 ? ' low' : (rate >= 80 ? '' : ' mid'));
+        return `<div class="sum-row">
+          <div class="sum-main">
+            <div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.student)}</span>
+              ${x.bound ? (rate == null ? '<span class="rate">—</span>' : `<span class="rate${cls}">${rate}%</span>`) : '<span class="badge unmarked">未关联</span>'}</div>
+            <div class="sum-meta">完成作业 <b>${x.bound && x.totalHw ? x.doneHw + '/' + x.totalHw : '—'}</b>${x.bound && x.partialHw ? ` <small>（含部分 ${x.partialHw}）</small>` : ''} · 完成题数 <b>${x.bound && x.totalProblems ? x.solved + '/' + x.totalProblems : '—'}</b></div>
+          </div>
+          ${x.bound ? `<button class="link-btn sm" data-act="stu-hw" data-id="${x.student.id}">明细</button>` : ''}
+        </div>`;
+      }).join('') : '<div class="empty">暂无学生</div>'}</div>
+      <p class="stats-note">「完成作业」按全部题目通过计；部分完成计入完成题数，但不计入完成作业数。</p>
+    </div>`;
+  }
+
   /* 学生 × 作业 完成矩阵：每格 = 该次作业完成题数 / 该次作业总题数 */
   function renderHwMatrix(report) {
     const snapped = report.homeworks.filter(h => h.hasSnapshot);
     if (!snapped.length) return '';
     const order = snapped.map(h => h.hwId);
-    const hwMeta = {};
-    snapped.forEach(h => { hwMeta[h.hwId] = h; });
     return `<div class="card matrix-card">
       <h3 class="card-t">学生 × 作业 完成矩阵</h3>
-      <div class="muted small" style="margin:-4px 0 8px">${snapped.length} 项已缓存作业 · 格内为完成题数 / 总题数</div>
+      <div class="muted small" style="margin:-4px 0 8px">格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细</div>
       <div class="scroll-x"><table class="matrix-table">
-        <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === (report.selected && report.selected.hwId) ? ' active' : ''}" data-act="hw-select" data-id="${h.hwId}" title="${U.esc(h.name)} · 点击查看本次作业">${U.esc(h.name || '')}</button></th>`).join('')}<th>完成作业</th><th>完成题数</th><th>完成率</th></tr></thead>
+        <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
         <tbody>${report.overall.map(x => `<tr>
-          <td class="mx-name"><button class="mx-stu" data-act="stu-hw" data-id="${x.student.id}" title="点击查看该学生每次作业明细">${U.stuNameHtml(x.student)}</button></td>
-          ${order.map((hid, i) => {
-            const y = x.byHw.find(b => b.hwId === hid) || { status: 'none', solved: 0, total: (hwMeta[hid] || {}).problems ? hwMeta[hid].problems.length : 0 };
-            if (!x.bound) return '<td><span class="mx-cell none">—</span></td>';
-            return `<td><span class="mx-cell ${y.status}${y.status === 'none' ? '' : ''}" title="${U.esc(x.student.name || '未填姓名')} · ${U.esc((hwMeta[hid] || {}).name || '')}：${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</span></td>`;
+          <td class="mx-name"><button class="mx-stu" data-act="stu-hw" data-id="${x.student.id}" title="查看该学生每次作业明细">${U.stuNameHtml(x.student)}</button></td>
+          ${order.map(hid => {
+            const y = x.byHw.find(b => b.hwId === hid);
+            if (!x.bound || !y) return '<td><span class="mx-cell">—</span></td>';
+            return `<td><button class="mx-cell ${y.status}" data-act="hw-jump" data-id="${hid}" title="${U.esc(x.student.name || '未填姓名')} · ${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</button></td>`;
           }).join('')}
-          <td>${x.bound ? x.doneHw + '/' + x.totalHw + (x.partialHw ? ' <small class="muted">+' + x.partialHw + '</small>' : '') : '—'}</td>
-          <td>${x.bound ? x.solved + '/' + x.totalProblems : '—'}</td>
-          <td>${x.bound && x.rate != null ? `<span class="rate${x.rate < 50 ? ' low' : ''}">${x.rate}%</span>` : '—'}</td>
         </tr>`).join('')}</tbody>
       </table></div>
-      <p class="muted small" style="margin:8px 0 0">点表头作业名切换下方「该作业完成情况」；点学生姓名查看其每次作业的完成明细与未通过题目。</p>
+      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>全部完成</span><span><i class="mx-dot partial"></i>部分完成</span><span><i class="mx-dot none"></i>未完成</span></div>
     </div>`;
   }
 
@@ -1297,7 +1326,22 @@
       }
       else if (a === 'stats-sub') { V.statsSub = el.dataset.key; V.statsMsg = ''; render(); }
       else if (a === 'goto-oj') { V.tab = 'oj'; V.sub = null; render(); }
-      else if (a === 'hw-select') { V.hwSel = id; V.statsMsg = ''; render(); }
+      else if (a === 'hw-select') {
+        V.hwSel = V.hwSel === id ? '' : id;
+        V.statsMsg = '';
+        render();
+        if (V.hwSel) {
+          const item = document.querySelector(`.hw-item[data-hw="${V.hwSel}"]`);
+          if (item) item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+      else if (a === 'hw-jump') {
+        V.hwSel = String(id);
+        V.statsMsg = '';
+        render();
+        const item = document.querySelector(`.hw-item[data-hw="${id}"]`);
+        if (item) item.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
       else if (a === 'stu-hw') { openStudentHwDetail(id); }
       else if (a === 'hw-sync' || a === 'hw-sync-one') {
         const c = DB.activeClass();
