@@ -1,7 +1,7 @@
 (() => {
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '', makeup: new Set(), makeupQ: '',
-    from: '', to: '', perfQ: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
+    from: '', to: '', exCat: 'all', exSid: '', perfQ: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
     statsSub: 'homework', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
@@ -128,13 +128,21 @@
     </div>`;
     const stus = DB.classStudents(c.id);
     const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
-    V.sid = running ? running.id : null;
-    if (running) return sessionPanel(running, { embedded: true });
+    /* 一天只点名一次：当天已有记录（即使已完成）时首页直接显示当天记录，不再生成新草稿 */
+    const today = running || findSessionOn(c.id, U.today());
+    V.sid = today ? today.id : null;
+    if (today) return `${sessionPanel(today, { embedded: true })}${renderRecentSessions(c, today.id)}`;
     return `${renderDraftSession(c, stus)}${renderRecentSessions(c)}`;
   }
 
-  function renderRecentSessions(c) {
-    const recent = S.sessions.filter(s => s.classId === c.id).sort((a, b) => (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || ''))).slice(0, 12);
+  function findSessionOn(classId, date) {
+    const list = S.sessions.filter(s => s.classId === classId && s.date === date)
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    return list.find(s => s.status === 'in_progress') || list[0] || null;
+  }
+
+  function renderRecentSessions(c, excludeId) {
+    const recent = S.sessions.filter(s => s.classId === c.id && s.id !== excludeId).sort((a, b) => (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || ''))).slice(0, 12);
     if (!recent.length) return '';
     return `<details class="section-fold" ${recent.length <= 4 ? 'open' : ''}>
       <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
@@ -187,7 +195,8 @@
     </div>`;
   }
 
-  /* 懒创建课次：首次签到/改状态时自动生成今天的课次（默认课程=班级名+课堂） */
+  /* 懒创建课次：首次签到/改状态时自动生成当天的课次（默认课程=班级名+课堂）。
+   * 同一班级同一天只保留一条签到记录：该日期已有记录时直接复用，不再新建。 */
   async function ensureDraftSession() {
     const c = DB.activeClass();
     if (!c) return null;
@@ -195,9 +204,15 @@
     if (!stus.length) { U.toast('请先拉取或添加学生'); return null; }
     const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0];
     if (running) { V.sid = running.id; return running.id; }
+    const date = ($('#ss-date') && $('#ss-date').value) || U.today();
+    const existing = findSessionOn(c.id, date);
+    if (existing) {
+      V.sid = existing.id;
+      if (existing.status !== 'in_progress') U.toast(`该日期已有签到记录（${existing.course}），一天只签到一次`);
+      return existing.id;
+    }
     if (draftPromise) return draftPromise;
     const course = ($('#ss-course') && $('#ss-course').value || '').trim() || c.name + '课堂';
-    const date = ($('#ss-date') && $('#ss-date').value) || U.today();
     const startTime = ($('#ss-start') && $('#ss-start').value) || U.nowTime();
     const endTime = ($('#ss-end') && $('#ss-end').value) || '';
     const room = ($('#ss-room') && $('#ss-room').value || '').trim();
@@ -243,6 +258,9 @@
     else if (V.filter === 'present') rows = rows.filter(st => ['present', 'late'].includes(DB.attOf(sid, st.id)?.status));
     else if (V.filter === 'abnormal') rows = rows.filter(st => ['leave', 'absent', 'early'].includes(DB.attOf(sid, st.id)?.status));
     const filters = [['all', '全部'], ['unmarked', '未标记'], ['present', '已到'], ['abnormal', '异常']];
+    const hint = finished
+      ? '今日点名已完成（一天只记录一次）；点卡片或右上角「⋯」可改签状态'
+      : '点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课';
     return `<div class="card sign-card ${finished ? 'is-finished' : ''}">
       ${signTopHtml(c, DB.classStudents(c.id))}${homeBanner()}
       <div class="session-bar">
@@ -267,7 +285,7 @@
         <button class="btn sm outline" data-act="perf-panel">课堂表现</button>
         ${finished ? '<button class="btn sm secondary" data-act="finish-panel">改签 / 说明</button>' : '<button class="btn sm" data-act="finish-panel">完成点名</button>'}
       </div>
-      <p class="sign-hint">点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课</p>
+      <p class="sign-hint">${hint}</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => {
           const a = DB.attOf(sid, st.id); const stt = a?.status || 'unmarked';
@@ -771,6 +789,7 @@
         <h3 class="card-t">OJ 联动 <span class="badge ${native ? 'present' : ''}">${native ? 'APK 已就绪' : '仅查看本机快照'}</span></h3>
         <p class="muted small">站点：${U.esc(st.settings.ojBaseUrl)}｜班级链接：${U.esc(OJ.urlOf.class(curNo || '{class_id}'))}</p>
         <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜。默认使用 OJ 账号 <b>${U.esc(st.settings.ojDefaultAccount || 'novice')}</b>，首次验证后保持登录；只读网站数据，不修改网站。</p>
+        <p class="muted small">每次作业的题目完成情况与排行榜快照已在「统计 → 作业完成」中统一查看和同步。</p>
         <div class="btn-grid" style="margin-top:10px">
           <button class="btn" data-act="oj-sync" data-id="${U.esc(curNo)}" ${curNo ? '' : 'disabled'}>重新拉取班级数据</button>
           <button class="btn secondary" data-act="oj-login">切换 OJ 账号</button>
@@ -798,19 +817,6 @@
           </div>`).join('')}</div>` : '<div class="empty">还没有绑定班级号</div>'}
         ${binding && binding.diffs && binding.diffs.length ? `<p class="muted small">⚠ 有 ${binding.diffs.length} 处「网站姓名 ≠ 本机姓名」，默认保留本机值，点上方「差异」逐项选择。</p>` : ''}
       </div>
-
-      ${binding ? `<div class="card">
-        <h3 class="card-t">${U.esc(binding.alias || binding.className || '班级 ' + binding.id)} · 班级作业 <span class="muted small">${hws.length} 项</span></h3>
-        <p class="muted small">点击作业刷新并查看排行榜（完成情况）；排行榜按时间留本机快照，离线可回看。</p>
-        <div class="student-list" style="margin-top:8px">${hws.length ? hws.map(h => {
-          const rs = st.ojRanks.filter(r => r.hwId === h.hwId);
-          return `<button class="stu-row" data-act="oj-open-hw" data-id="${U.esc(h.hwId)}">
-            <div class="grow"><div class="stu-name">${U.esc(h.name)}</div>
-              <div class="stu-meta">${U.esc(h.startTime || '')}${h.endTime ? ' ~ ' + U.esc(h.endTime) : ''}${h.desc ? ' · ' + U.esc(h.desc) : ''}</div></div>
-            ${rs.length ? '<span class="badge present">已缓存 ' + rs.length + ' 人</span>' : '<span class="badge">点此拉取排行</span>'}
-          </button>`;
-        }).join('') : '<div class="empty">暂无作业，点上方「重新拉取班级数据」</div>'}</div>
-      </div>` : ''}
 
       ${curHw ? `<div class="card">
         <h3 class="card-t">排行榜 · ${U.esc(curHw.name)} <span class="muted small">${ranks.length} 人</span></h3>
@@ -900,31 +906,44 @@
   }
 
   /* ---------- 导出 ---------- */
+  const EXPORT_CATS = [
+    ['all', '综合报表', '多 Sheet 合集：花名册、出勤统计、课堂表现、作业完成情况、综合学情'],
+    ['roster', '花名册', '学生档案与联系方式（按上方脱敏选项）'],
+    ['matrix', '出勤统计', '按课次列出每名学生的签到状态、到课率与异常次数'],
+    ['perf', '课堂表现', '每次课的表现标签、表现分与评语'],
+    ['homework', '作业完成情况', '当前 OJ 作业的得分、通过题数与排名'],
+    ['comp', '综合学情', '出勤、表现分与作业情况合并的一张表'],
+    ['session', '单次课签到表', '选择某一次课次，导出该次课完整签到表']
+  ];
+  function exCatLabel(key) { const c = EXPORT_CATS.find(x => x[0] === key); return c ? c[1] : '报表'; }
   function renderExport() {
     const c = DB.activeClass();
     if (!c) return '<div class="card empty">请先新建班级</div>';
-    const sessions = S.sessions.filter(s => s.classId === c.id).sort((a, b) => b.date.localeCompare(a.date));
+    const sessions = S.sessions.filter(s => s.classId === c.id).sort((a, b) => b.date.localeCompare(a.date) || (b.startTime || '').localeCompare(a.startTime || ''));
+    const cat = EXPORT_CATS.some(x => x[0] === V.exCat) ? V.exCat : 'all';
+    if (!V.exSid && sessions[0]) V.exSid = sessions[0].id;
+    const picked = sessions.find(s => s.id === V.exSid) || sessions[0] || null;
     return `<div class="card">
       <h3 class="card-t">导出 Excel 报表</h3>
-      <p class="muted small">所有报表自动带「授课教师：${U.esc(S.settings.teacherName)}」页眉，文件名含老师姓名。</p>
+      <p class="muted small">所有报表自动带「授课教师：${U.esc(S.settings.teacherName)}」页眉，文件名含老师姓名。先选分类，再点底部按钮并确认后才会下载。</p>
       <div class="form-grid">
         <div><label class="label">开始日期</label><input class="input" type="date" id="ex-from" value="${V.from}"></div>
         <div><label class="label">结束日期</label><input class="input" type="date" id="ex-to" value="${V.to}"></div>
       </div>
       <label class="check-line"><input type="checkbox" id="ex-mask" ${S.settings.maskPhone ? 'checked' : ''}><span>联系方式脱敏显示</span></label>
-      <button class="btn block" style="margin-top:10px" data-act="export-all">导出综合报表（多 Sheet）</button>
-      <div class="btn-grid" style="margin-top:10px">
-        <button class="btn secondary" data-act="ex-roster">花名册</button>
-        <button class="btn secondary" data-act="ex-matrix">出勤统计</button>
-        <button class="btn secondary" data-act="ex-perf">课堂表现</button>
-        <button class="btn secondary" data-act="ex-homework">作业完成情况</button>
-        <button class="btn secondary" data-act="ex-comp">综合学情</button>
-        <button class="btn outline" data-act="ex-session">单次课签到表</button>
-      </div>
-    </div>
-    <div class="card"><h3 class="card-t">选择单次课导出</h3>
-      ${sessions.length ? `<select class="input" id="ex-session-id">${sessions.map(s => `<option value="${s.id}">${s.date} ${U.esc(s.course)}</option>`).join('')}</select>
-        <button class="btn secondary block" style="margin-top:10px" data-act="ex-session-go">导出选中课次签到表</button>` : '<div class="empty">暂无课次</div>'}
+      <div class="label" style="margin-top:12px">导出分类（点选只切换，不会直接下载）</div>
+      <div class="ex-cat-list">${EXPORT_CATS.map(([k, name, desc]) => `<button class="ex-cat${cat === k ? ' active' : ''}" data-act="ex-cat" data-key="${k}">
+        <span class="ex-cat-main"><b>${U.esc(name)}</b><small>${U.esc(desc)}</small></span>
+        <span class="ex-check">${cat === k ? '✓' : ''}</span>
+      </button>`).join('')}</div>
+      ${cat === 'session' ? `<div class="ex-sub">
+        <label class="label">选择课次</label>
+        ${sessions.length ? `<select class="input" id="ex-session-id">${sessions.map(s => `<option value="${s.id}" ${picked && picked.id === s.id ? 'selected' : ''}>${s.date} ${U.esc(s.course)}（${s.status === 'finished' ? '已完成' : '进行中'}）</option>`).join('')}</select>`
+          : '<div class="empty">暂无课次，请先点名</div>'}
+      </div>` : ''}
+      <div class="ex-picked">当前选择：<b>${U.esc(exCatLabel(cat))}</b>${cat === 'session' && picked ? ` · ${U.esc(picked.date + ' ' + picked.course)}` : ''}</div>
+      <button class="btn block" style="margin-top:10px" data-act="ex-download">下载所选报表</button>
+      <p class="muted small" style="margin:8px 0 0">点击「下载所选报表」会先弹出确认框，确认后才生成并下载 Excel 文件。</p>
     </div>`;
   }
 
@@ -1200,8 +1219,15 @@
       else if (a === 'start-session') {
         const c = DB.activeClass(); const stus = DB.classStudents(c.id);
         if (!stus.length) { U.toast('请先添加学生'); return; }
+        const date = $('#ss-date').value || U.today();
+        const existing = findSessionOn(c.id, date);
+        if (existing) {
+          V.tab = 'home'; V.sub = existing.date === U.today() ? null : 'session'; V.sid = existing.id; V.filter = 'all'; V.q = '';
+          if (existing.status !== 'in_progress') U.toast('该日期已有签到记录，一天只签到一次');
+          render(); return;
+        }
         const s = { id: U.uid('ses'), classId: c.id, course: $('#ss-course').value.trim() || c.name + '课堂',
-          date: $('#ss-date').value || U.today(), startTime: $('#ss-start').value || U.nowTime(), endTime: $('#ss-end').value || '',
+          date, startTime: $('#ss-start').value || U.nowTime(), endTime: $('#ss-end').value || '',
           room: $('#ss-room').value.trim(), teacherName: S.settings.teacherName, status: 'in_progress',
           startedAt: Date.now(), finishedAt: 0, rosterSnapshot: stus.map(x => x.id), unmarkedPolicy: '' };
         await DB.put('sessions', s); await DB.log('开始点名', `${s.course} ${s.date}`);
@@ -1214,6 +1240,10 @@
       else if (a === 'tap-student') {
         const sid = V.sid || await ensureDraftSession();
         if (!sid) return;
+        const s = DB.sessionOf(sid);
+        if (!s) return;
+        /* 已完成（如当天已点名）的课次：点卡片只打开改签菜单，不会新建记录或误撤销 */
+        if (s.status !== 'in_progress') { openStatusMenu(sid, id); return; }
         const cur = DB.attOf(sid, id)?.status || 'unmarked';
         if (cur === 'unmarked') setStatus(sid, id, 'present', { markType: 'normal' });
         else if (cur === 'present') setStatus(sid, id, 'unmarked', { markType: 'undo' });
@@ -1384,27 +1414,57 @@
       }
       else if (a === 'oj-sum-tab') { S.ui.ojSummary = el.dataset.key; await DB.saveUi(); render(); }
       else if (a === 'oj-export') EX.ojExport(id || V.ojClassNo);
-      else if (a === 'export-all') {
-        V.from = $('#ex-from').value; V.to = $('#ex-to').value; S.settings.maskPhone = $('#ex-mask').checked; await DB.saveSettings();
-        EX.exportAll(DB.activeClass().id, V.from, V.to);
-      }
-      else if (a.startsWith('ex-')) {
-        const c = DB.activeClass(); V.from = $('#ex-from')?.value || ''; V.to = $('#ex-to')?.value || '';
-        S.settings.maskPhone = $('#ex-mask')?.checked ?? S.settings.maskPhone; await DB.saveSettings();
-        if (a === 'ex-roster') EX.writeBook([{ name: '花名册', ws: EX.rosterSheet(c.id) }], EX.fname('花名册', c.name));
-        else if (a === 'ex-matrix') EX.writeBook([{ name: '出勤统计', ws: EX.matrixSheet(c.id, V.from, V.to) }], EX.fname('出勤统计', c.name));
-        else if (a === 'ex-perf') EX.writeBook([{ name: '课堂表现', ws: EX.performanceSheet(c.id, V.from, V.to) }], EX.fname('课堂表现', c.name));
-        else if (a === 'ex-homework') EX.writeBook([{ name: '作业完成情况', ws: EX.homeworkSheet(c.id) }], EX.fname('作业完成情况', c.name));
-        else if (a === 'ex-comp') EX.writeBook([{ name: '综合学情', ws: EX.comprehensiveSheet(c.id, V.from, V.to) }], EX.fname('综合学情', c.name));
-        else if (a === 'ex-session' || a === 'ex-session-go') {
-          const sid = $('#ex-session-id')?.value; if (sid) EX.writeBook([{ name: '签到表', ws: EX.sessionSheet(sid) }], EX.fname('签到表', DB.sessionOf(sid)?.course));
-        }
+      else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; render(); }
+      else if (a === 'ex-download') {
+        const c = DB.activeClass(); if (!c) return;
+        const cat = V.exCat || 'all';
+        const from = $('#ex-from')?.value || ''; const to = $('#ex-to')?.value || '';
+        const mask = !!$('#ex-mask')?.checked;
+        V.from = from; V.to = to;
+        if (from && to && from > to) { U.toast('开始日期不能晚于结束日期'); return; }
+        const sid = cat === 'session' ? ($('#ex-session-id')?.value || V.exSid || '') : '';
+        const s = sid ? DB.sessionOf(sid) : null;
+        if (cat === 'session' && !s) { U.toast('请选择要导出的课次'); return; }
+        const rangeTxt = cat === 'session' ? '' : ((from || to) ? `，日期范围 ${from || '最早'} ~ ${to || '最新'}` : '，全部日期');
+        const desc = cat === 'session'
+          ? `将导出「单次课签到表」：${s.date} ${s.course}`
+          : `将导出「${exCatLabel(cat)}」${rangeTxt}`;
+        U.confirm('确认下载报表', `${desc}，文件名含老师署名${mask ? '，联系方式脱敏' : ''}。确认生成并下载 Excel 文件？`, async () => {
+          S.settings.maskPhone = mask; await DB.saveSettings();
+          if (cat === 'all') EX.exportAll(c.id, from, to);
+          else if (cat === 'roster') EX.writeBook([{ name: '花名册', ws: EX.rosterSheet(c.id) }], EX.fname('花名册', c.name));
+          else if (cat === 'matrix') EX.writeBook([{ name: '出勤统计', ws: EX.matrixSheet(c.id, from, to) }], EX.fname('出勤统计', c.name));
+          else if (cat === 'perf') EX.writeBook([{ name: '课堂表现', ws: EX.performanceSheet(c.id, from, to) }], EX.fname('课堂表现', c.name));
+          else if (cat === 'homework') EX.writeBook([{ name: '作业完成情况', ws: EX.homeworkSheet(c.id) }], EX.fname('作业完成情况', c.name));
+          else if (cat === 'comp') EX.writeBook([{ name: '综合学情', ws: EX.comprehensiveSheet(c.id, from, to) }], EX.fname('综合学情', c.name));
+          else if (cat === 'session') EX.writeBook([{ name: '签到表', ws: EX.sessionSheet(sid) }], EX.fname('签到表', s.course));
+        }, '确认下载');
       }
     };
     document.querySelectorAll('#view [data-act], #class-bar [data-act]').forEach(el => el.onclick = () => act(el));
     const q = $('#ss-q'); if (q) q.oninput = e => { V.q = e.target.value.trim(); render(); const nq = $('#ss-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const stuq = $('#stu-q'); if (stuq) stuq.oninput = e => { V.stuQ = e.target.value.trim(); render(); const nq = $('#stu-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
+    const exSel = $('#ex-session-id'); if (exSel) exSel.onchange = e => { V.exSid = e.target.value; render(); };
   }
+
+  /* 系统返回键（由 MainActivity 调用）：弹窗 → 子页 → 非首页 tab 回首页；首页需连续按两次才退出 */
+  let lastBackAt = 0;
+  function handleBack() {
+    try {
+      const mroot = document.getElementById('modal-root');
+      if (mroot && mroot.children.length) { U.closeModal(); return 'handled'; }
+      if (S.settings.teacherName) {
+        if (V.sub) { V.sub = null; V.sid = null; render(); return 'handled'; }
+        if (V.tab !== 'home') { V.tab = 'home'; V.q = ''; render(); return 'handled'; }
+      }
+      const now = Date.now();
+      if (now - lastBackAt < 2000) { lastBackAt = 0; return 'exit'; }
+      lastBackAt = now;
+      U.toast('再按一次返回键退出应用');
+      return 'handled';
+    } catch (e) { return 'exit'; }
+  }
+  window.__ysHandleBack = handleBack;
 
   document.addEventListener('click', e => {
     const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); return; }
