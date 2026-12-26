@@ -21,17 +21,17 @@ const server = http.createServer((req, res) => {
     fs.createReadStream(fp).pipe(res); return;
   }
   if (p === '/__mock/version.json') {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.0.2');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.2.0');
     const sha = require('crypto').createHash('sha256').update(payload).digest('hex');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      version: '2.0.2', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
-      apk: { name: 'yunyu-signin-2.0.2.apk', size: payload.length, sha256: sha }
+      version: '2.2.0', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
+      apk: { name: 'yunyu-signin-2.2.0.apk', size: payload.length, sha256: sha }
     }));
     return;
   }
   if (p.startsWith('/__mock/download/')) {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.0.2');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.2.0');
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
     res.end(payload); return;
   }
@@ -269,7 +269,7 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     assert(await ev(`return !!document.querySelector('#updater-body')`), '设置页含检查更新面板');
     const mf = await ev(`return window.__YS.Updater.check(true)`);
-    assert(mf && mf.version === '2.0.2' && mf.code === 99, '从版本清单识别新版本');
+    assert(mf && mf.version === '2.2.0' && mf.code === 99, '从版本清单识别新版本');
     assert(await ev(`return window.__YS.Updater.hasUpdate() && !!document.querySelector('.upd-banner')`), '发现新版本显示顶部更新横幅');
     if (process.env.SHOT) {
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
@@ -279,15 +279,60 @@ const server = http.createServer((req, res) => {
     }
     await ev(`return window.__YS.Updater.download(false)`);
     await sleep(200);
-    assert(await ev(`return window.__dl.includes('yunyu-signin-2.0.2.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
+    assert(await ev(`return window.__dl.includes('yunyu-signin-2.2.0.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
     const bad = await ev(`return (async()=>{
       const u=window.__YS.Updater;
       u._debugSet({state:'available',mirror:'',percent:0,message:''},
-        {version:'2.0.2',code:99,notes:'',apk:{name:'yunyu-signin-2.0.2.apk',size:33,sha256:'deadbeef'}});
+        {version:'2.2.0',code:99,notes:'',apk:{name:'yunyu-signin-2.2.0.apk',size:33,sha256:'deadbeef'}});
       await u.download(false);
       return u.getStatus();
     })()`);
     assert(bad.state === 'error' && /校验失败|所有镜像均失败/.test(bad.message), 'SHA-256 不符时拒绝安装' + ' [status=' + JSON.stringify(bad) + ']');
+
+    console.log('16. 更新体验（2.1.0：按版本忽略 / 并发去重 / 授权返回自动续装 / 旧标记迁移）');
+    const mBase = { version: '2.2.0', code: 99, notes: '', apk: { name: 'yunyu-signin-2.2.0.apk', size: 1, sha256: 'ab' } };
+    await ev(`localStorage.removeItem('signin_update_dismiss');
+      window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)});
+      return true;`);
+    assert(await ev(`return !!document.querySelector('.upd-banner')`), '重置后显示新版本横幅');
+    await ev(`document.querySelector('#update-banner [data-upd="close"]').click(); return true;`);
+    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === '2.2.0' && document.querySelector('#update-banner').innerHTML === ''`), '忽略后按版本号记录且横幅消失');
+    await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)}); return true;`);
+    assert(await ev(`return document.querySelector('#update-banner').innerHTML === ''`), '同一版本再次出现仍保持忽略');
+    const mNext = { version: '2.3.0', code: 100, notes: '', apk: { name: 'yunyu-signin-2.3.0.apk', size: 1, sha256: 'cd' } };
+    await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mNext)}); return true;`);
+    assert(await ev(`return (document.querySelector('#update-banner').innerHTML||'').includes('2.3.0')`), '出现更高版本时横幅重新提示');
+
+    await ev(`window.__mfReq=0; const __of=window.fetch;
+      window.fetch=(...a)=>{ if(String(a[0]).includes('/__mock/version.json')) window.__mfReq++; return __of.call(window,...a); };
+      localStorage.setItem('signin_auto_update','0');
+      window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)});
+      return true;`);
+    await ev(`return Promise.all([window.__YS.Updater.check(true), window.__YS.Updater.check(true), window.__YS.Updater.check(true)])`);
+    assert(await ev(`return window.__mfReq === 1`), '3 个并发 check 只请求 1 次版本清单');
+
+    await ev(`window.__installCalls=0; window.__canCalls=0; window.__allowed=false;
+      window.Capacitor={ isNativePlatform:()=>true, Plugins:{ SigninNative:{
+        getVersion: async()=>({version:'2.1.0',code:5}),
+        canInstall: async()=>{ window.__canCalls++; return {allowed:window.__allowed}; },
+        installCached: async()=>{ window.__installCalls++; return {}; },
+        addListener: ()=>{}
+      }}};
+      try { Object.defineProperty(document,'visibilityState',{get:()=> 'visible', configurable:true}); } catch(e) {}
+      window.__YS.Updater._debugSet({state:'ready-install',mirror:'',percent:100,message:'等待授权'}, ${JSON.stringify(mBase)});
+      document.dispatchEvent(new Event('visibilitychange'));
+      return true;`);
+    await sleep(250);
+    assert(await ev(`return window.__canCalls >= 1 && window.__installCalls === 0 && window.__YS.Updater.getStatus().state === 'ready-install'`), '未授权返回时留在 ready-install，不擅自安装');
+    await ev(`window.__allowed = true; document.dispatchEvent(new Event('visibilitychange')); return true;`);
+    await wait('window.__YS.Updater.getStatus().state === "done" && window.__installCalls === 1', '授权返回后自动续装');
+    await ev(`document.dispatchEvent(new Event('visibilitychange')); return true;`);
+    await sleep(120);
+    assert(await ev(`return window.__installCalls === 1`), '授权后自动调用 installCached 且不重复');
+
+    await ev(`localStorage.setItem('signin_update_dismiss','1'); window.UPDATER_CONFIG.checkOnStart=false; return window.__YS.Updater.init();`);
+    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === ''`), '旧版忽略标记在启动时清除');
+    assert(await ev(`return !!document.querySelector('#update-banner .upd-banner')`), '清除旧标记后新版本横幅正常提示');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

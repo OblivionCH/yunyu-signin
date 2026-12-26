@@ -1,6 +1,7 @@
 /* 应用内检查更新：GitHub 维护版本清单与 Release 资产，APK 只走 GitHub 镜像站。
  * - 清单来源：自定义清单 > 各镜像的 releases/latest/download/version.json > raw 兜底
  * - 下载：原生多镜像自动切换 + SHA-256 校验 + 进度 + 未授权安装后续装；Web 端校验后保存 APK
+ * - 2.1.0：忽略提示按版本记忆、并发检查去重、从系统授权页返回后自动续装
  */
 (function (global) {
   const CFG = global.UPDATER_CONFIG || { appVersion: '2.0.0', githubRepo: '', mirrors: [], checkOnStart: false };
@@ -19,6 +20,8 @@
   let nativeVersionLoaded = false;
   let status = { state: 'idle', mirror: '', percent: 0, message: '' };
   let progressBound = false;
+  let resumeBound = false;
+  let checking = null;
   const failures = new Map();
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch =>
@@ -119,8 +122,21 @@
     return data && data.version && data.apk && data.apk.name && data.apk.sha256;
   }
 
+  /* 忽略提醒按「版本」记忆：忽略 2.1.0 后 2.2.0 出现时横幅会再次提示。
+   * 旧版只存 '1'（不区分版本），init 时会迁移清除，避免历史忽略把以后所有新版本也一并屏蔽。 */
+  function isDismissed() {
+    if (!current) return false;
+    return store.get(LS_DISMISS, '') === String(current.version);
+  }
+
   async function check(silent) {
     if (silent && (status.state === 'downloading' || status.state === 'done')) return current;
+    if (checking) return checking;
+    checking = doCheck(silent);
+    try { return await checking; } finally { checking = null; }
+  }
+
+  async function doCheck(silent) {
     if (!configured()) {
       status = { state: 'idle', mirror: '', percent: 0, message: '请先填写 GitHub 仓库（owner/repo）' };
       render(); return null;
@@ -149,7 +165,6 @@
     };
     render();
     if (newer && (silent ? autoEnabled() : true)) {
-      store.set(LS_DISMISS, '0');
       render();
       setTimeout(() => { if (status.state === 'available') download(silent); }, 400);
     }
@@ -267,13 +282,13 @@
   function renderBanner() {
     const el = document.getElementById('update-banner');
     if (!el) return;
-    if (!isNewer(current) || store.get(LS_DISMISS, '0') === '1') { el.innerHTML = ''; return; }
+    if (!isNewer(current) || isDismissed()) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="upd-banner"><span>发现新版本 <b>v${esc(current.version)}</b></span>
-      <span class="upd-banner-actions"><button data-upd="go">立即更新</button><button data-upd="close" title="忽略">✕</button></span></div>`;
+      <span class="upd-banner-actions"><button data-upd="go">立即更新</button><button data-upd="close" title="忽略此版本">✕</button></span></div>`;
     el.querySelector('[data-upd="go"]').onclick = () => {
       if (status.state === 'ready-install') installCached(); else download(false);
     };
-    el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, '1'); renderBanner(); };
+    el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); };
   }
 
   function render() {
@@ -345,6 +360,8 @@
 
   global.Updater = {
     async init() {
+      /* 迁移旧版「忽略」标记（'1' 不区分版本），避免它继续屏蔽后续新版本提示 */
+      if (store.get(LS_DISMISS, '') === '1') store.set(LS_DISMISS, '');
       const np = native();
       if (np && typeof np.getVersion === 'function') {
         try {
@@ -361,6 +378,25 @@
             }
           });
         } catch (_) {}
+      }
+      /* 授权返回后续装：用户从系统「允许安装未知应用」页返回时，若已授权则自动接着安装，
+       * 不用再手动点一次「继续安装」；未授权则保持 ready-install 状态等用户操作。 */
+      if (!resumeBound) {
+        resumeBound = true;
+        const onResume = async () => {
+          if (status.state !== 'ready-install') return;
+          const p = native();
+          if (!p || typeof p.canInstall !== 'function') return;
+          try {
+            const r = await p.canInstall();
+            if (r && r.allowed && status.state === 'ready-install') installCached();
+          } catch (_) {}
+        };
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onResume(); });
+        const appPlugin = global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.App;
+        if (appPlugin && typeof appPlugin.addListener === 'function') {
+          try { appPlugin.addListener('resume', onResume); } catch (_) {}
+        }
       }
       render();
       if (CFG.checkOnStart && configured()) setTimeout(() => check(true), 1200);

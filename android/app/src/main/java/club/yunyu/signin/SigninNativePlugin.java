@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /* 应用内升级：多镜像下载 → SHA-256 校验 → 调起系统安装。
@@ -27,6 +28,8 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "SigninNative")
 public class SigninNativePlugin extends Plugin {
     private static final String APK_NAME = "yunyu-signin-update.apk";
+    /* 单线程即可：下载是串行的，避免每次调用都新建线程池造成泄漏 */
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static class InstallBlockedException extends Exception {
         InstallBlockedException(String msg) { super(msg); }
@@ -40,7 +43,7 @@ public class SigninNativePlugin extends Plugin {
             String v = info.versionName;
             long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
             JSObject ret = new JSObject();
-            ret.put("version", v == null ? "2.0.0" : v);
+            ret.put("version", v == null ? "1.0.0" : v);
             ret.put("code", code);
             call.resolve(ret);
         } catch (Exception e) {
@@ -57,7 +60,7 @@ public class SigninNativePlugin extends Plugin {
             call.reject("缺少镜像地址或 SHA-256 校验值");
             return;
         }
-        Executors.newSingleThreadExecutor().execute(() -> {
+        EXECUTOR.execute(() -> {
             String lastError = "所有镜像均下载失败";
             try {
                 for (int i = 0; i < urls.length(); i++) {
@@ -99,6 +102,15 @@ public class SigninNativePlugin extends Plugin {
         }
     }
 
+    /** 查询是否已获得「安装未知应用」授权（前端回到前台时用它决定是否自动续装） */
+    @PluginMethod
+    public void canInstall(PluginCall call) {
+        boolean allowed = Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls();
+        JSObject ret = new JSObject();
+        ret.put("allowed", allowed);
+        call.resolve(ret);
+    }
+
     @PluginMethod
     public void openUnknownSources(PluginCall call) {
         runOnUi(() -> {
@@ -138,6 +150,9 @@ public class SigninNativePlugin extends Plugin {
                     lastNotify = now;
                 }
             }
+        } catch (Exception e) {
+            tmp.delete();   /* 中途断开/取消时删掉半截包，避免污染缓存 */
+            throw e;
         } finally {
             conn.disconnect();
         }

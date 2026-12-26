@@ -631,7 +631,7 @@
       <p class="muted small">版本清单与安装包托管在 GitHub Release，下载走内置 GitHub 镜像并校验 SHA-256。</p>
       <div id="updater-body"><p class="muted small">正在初始化…</p></div>
     </div>
-    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 2.0.2 · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 ${(window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '2.1.0'} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
   }
 
   /* ---------- 班级弹窗 ---------- */
