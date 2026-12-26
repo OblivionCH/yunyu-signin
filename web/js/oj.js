@@ -206,7 +206,47 @@ window.OJ = (() => {
     return { added, updated, total: (list || []).length };
   }
 
-  /* ---------- 本地合并：排行榜快照 ---------- */
+  /* ---------- 题目信息清洗：编号（A/B/C 或 1/2…）+ 标题 ---------- */
+  const parseProbLabel = label => {
+    const s = String(label || '').trim();
+    const m = s.match(/^([A-Za-z])\s*[.．、)）:：]?\s+(.*)$/) || s.match(/^([A-Za-z])[.．、)）:：]\s*(.*)$/);
+    if (m) return { short: m[1].toUpperCase(), title: (m[2] || '').trim() };
+    return { short: '', title: s };
+  };
+  const normProblem = (p, fallbackIdx) => {
+    const idx = String(p && p.index != null ? p.index : (fallbackIdx != null ? fallbackIdx : ''));
+    const rawLabel = String((p && p.label) || '').trim();
+    const pl = parseProbLabel(rawLabel);
+    const short = String((p && p.short) || pl.short || '').trim().toUpperCase() || (rawLabel.slice(0, 2) || idx.slice(0, 2) || '?');
+    const title = String((p && p.title) || pl.title || rawLabel || ('题目 ' + idx)).trim();
+    return Object.assign({}, p || {}, { index: idx, label: short, short, title, probId: String((p && p.probId) || idx) });
+  };
+  const normProblemList = list => (list || []).map((p, i) => normProblem(p, i + 1));
+
+  /* 题目列表页（/homework/{id}/problem）：写入题目编号与标题，保留已有题的做题信息 */
+  async function applyProblemMeta(classNo, hwId, parsed) {
+    const hid = String(hwId);
+    let hw = S().ojHomeworks.find(x => String(x.hwId) === hid);
+    if (!hw) hw = { id: hid, hwId: hid, classNo: String(classNo || ''), name: parsed.hwName || ('作业 ' + hid), problems: [] };
+    const old = normProblemList(hw.problems || []);
+    const next = normProblemList(parsed.problems || []);
+    if (next.length) {
+      hw.problems = next.map((n, i) => {
+        const o = old.find(x => String(x.index) === String(n.index)) || old[i];
+        return Object.assign({}, o || {}, { index: n.index, probId: n.probId || n.index, label: n.label || n.short, short: n.short || n.label, title: n.title });
+      });
+    } else {
+      hw.problems = old;
+    }
+    if (parsed.hwName) hw.name = parsed.hwName;
+    hw.problemsFetchedAt = Date.now();
+    await DB.put('ojHomeworks', hw);
+    return hw.problems;
+  }
+
+  const hwHasSnapshot = h => !!(h && (h.ranksSyncedAt || S().ojRanks.some(r => String(r.hwId) === String(h.hwId))));
+
+  /* ---------- 本地合并：排行榜快照（每次作业一张完整完成情况表） ---------- */
   async function applyRank(parsed, classNo) {
     const hwId = String(parsed.hwId || '');
     if (!hwId) throw new Error('排行榜缺少作业编号');
@@ -229,10 +269,19 @@ window.OJ = (() => {
         capturedAt, complete: true
       });
     }
-    const hw = S().ojHomeworks.find(x => x.hwId === hwId);
+    const hw = S().ojHomeworks.find(x => String(x.hwId) === hwId);
     if (hw) {
-      if (parsed.columns && parsed.columns.length) {
-        hw.problems = parsed.columns.map(c => ({ index: c.key, label: c.label, title: c.label.replace(/^[A-Z]\./, '') }));
+      const cur = normProblemList(hw.problems || []);
+      const cols = parsed.columns || [];
+      if (cols.length) {
+        /* 以题目列表页抓到的编号/标题为准；缺失的题再由排行榜列补齐 */
+        hw.problems = cols.map((c, i) => {
+          const o = cur.find(x => String(x.index) === String(c.key)) || cur[i];
+          if (o) return o;
+          return normProblem({ index: c.key, label: c.label }, i + 1);
+        });
+      } else if (cur.length) {
+        hw.problems = cur;
       }
       hw.ranksSyncedAt = capturedAt;
       await DB.put('ojHomeworks', hw);
@@ -241,6 +290,26 @@ window.OJ = (() => {
     const matched = rows.filter(r => bound.some(s => s.ojAccount === r.ojUsername)).length;
     await DB.log('拉取作业排行榜', `${parsed.hwName}（${hwId}）：${rows.length} 人，匹配本机档案 ${matched} 人`);
     return { userCount: rows.length, matched, unbound: Math.max(0, rows.length - matched), capturedAt };
+  }
+
+  /* 拉取一次作业的完整离线快照：题目列表（编号+标题）→ 排行榜（每人每题完成情况） */
+  async function fetchHomeworkSnapshot(classNo, hwId, opts = {}) {
+    const id = String(classNo || ''), hid = String(hwId || '');
+    if (!hid) return { ok: false, stage: 'homework', reason: '缺少作业编号' };
+    const hw0 = S().ojHomeworks.find(x => String(x.hwId) === hid);
+    const needProblems = opts.problems !== false && (!hw0 || !hw0.problemsFetchedAt || !(hw0.problems || []).length || opts.forceProblems);
+    let problem = null;
+    if (needProblems) {
+      const pr = await fetchPage(urlOf.problem(hid), 'homework_problem');
+      if (!pr.ok) return { ok: false, stage: 'problem', reason: pr.reason || '读取题目列表失败' };
+      await applyProblemMeta(id, hid, pr);
+      problem = pr;
+    }
+    const rk = await fetchPage(urlOf.rank(hid), 'ranklist');
+    if (!rk.ok) return { ok: false, stage: 'ranklist', reason: rk.reason || '读取排行榜失败', problem };
+    const rankStat = await applyRank(rk, id);
+    const hw = S().ojHomeworks.find(x => String(x.hwId) === hid);
+    return { ok: true, problem, rank: rk, rankStat, problems: (hw && hw.problems) || [] };
   }
 
   /* ---------- 同步编排 ---------- */
@@ -280,14 +349,17 @@ window.OJ = (() => {
         if (page <= Math.min(totalPages, 10)) await sleep(350);
       }
       hwStat = await applyHomeworks(id, allHw);
-      // 3. 可选：顺带抓最新作业题目与排行榜
+      // 3. 可选：顺带抓最新作业的完整快照（题目编号与标题 + 排行榜）
       if (opts.fetchLatestRank !== false && allHw.length) {
         latestHwId = allHw[0].hwId;
-        const pr = await fetchPage(urlOf.problem(latestHwId), 'homework_problem');
-        await push('homework_problem', pr);
-        const rk = await fetchPage(urlOf.rank(latestHwId), 'ranklist');
-        await push('ranklist', rk);
-        if (rk.ok) rankStat = await applyRank(rk, id);
+        try {
+          const snap = await fetchHomeworkSnapshot(id, latestHwId, { forceProblems: true });
+          await push(snap.ok ? 'ranklist' : (snap.stage || 'ranklist'), snap.ok ? { ok: true } : { ok: false, reason: snap.reason });
+          if (snap.ok) rankStat = snap.rankStat;
+        } catch (e) {
+          if (e.code === 'NEED_LOGIN') throw e;
+          await push('ranklist', { ok: false, reason: e.message || '抓取失败' });
+        }
       }
     }
     const binding = S().ojClasses.find(c => c.id === id);
@@ -302,19 +374,9 @@ window.OJ = (() => {
   }
 
   async function fetchHomeworkDetail(classNo, hwId) {
-    const pr = await fetchPage(urlOf.problem(hwId), 'homework_problem');
-    if (pr.ok) {
-      const hw = S().ojHomeworks.find(x => x.hwId === String(hwId)) ||
-        { id: String(hwId), hwId: String(hwId), classNo: String(classNo || '') };
-      hw.problems = pr.problems || [];
-      hw.name = pr.hwName || hw.name;
-      hw.fetchedAt = Date.now();
-      await DB.put('ojHomeworks', hw);
-    }
-    const rk = await fetchPage(urlOf.rank(hwId), 'ranklist');
-    if (!rk.ok) return { ok: false, stage: 'ranklist', reason: rk.reason, problem: pr };
-    const rankStat = await applyRank(rk, classNo);
-    return { ok: true, problem: pr, rank: rk, rankStat };
+    const r = await fetchHomeworkSnapshot(classNo, hwId, { forceProblems: true });
+    if (!r.ok) return { ok: false, stage: r.stage, reason: r.reason, problem: r.problem };
+    return Object.assign({ ok: true }, r);
   }
 
   /* ---------- 三向汇总（纯本地计算） ---------- */
@@ -401,47 +463,60 @@ window.OJ = (() => {
     return { ok: true, homeworks: all };
   }
 
-  /* 同步某班的全部作业列表 + 每次作业的排行榜快照。
-   * 默认只补缺（已有快照的作业不重复拉），force=true 时全部重拉。 */
+  /* 同步某班作业完成情况（每次作业 = 一张完整离线表：题目编号+标题 + 每人每题通过情况 + 总分）
+   * mode:
+   *   missing（默认）只补未拉取的作业：先刷新作业列表，再只拉没有快照的作业
+   *   full          全量重拉：所有作业重新联网读取并覆盖本机快照（重操作，UI 必须先弹窗确认）
+   *   single        只重拉某一项作业（onlyHwId）
+   *   list          只刷新作业列表，不拉任何排行榜
+   * 已拉取过的作业不会因为重复进入统计页而再次联网。 */
   async function syncAllRanks(classNo, opts = {}) {
     const id = String(classNo || '').trim();
     if (!/^\d+$/.test(id)) throw new Error('班级号应为纯数字，例如 306');
     const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
-    let hwTotal = S().ojHomeworks.filter(h => String(h.classNo) === id).length;
-    if (opts.fetchList !== false) {
+    const mode = opts.onlyHwId ? 'single' : (opts.mode || (opts.force ? 'full' : 'missing'));
+    const fetchList = opts.fetchList != null ? !!opts.fetchList : mode !== 'single';
+    let listUpdated = 0;
+    if (fetchList) {
       onProgress({ phase: 'homeworks', index: 0, total: 0, label: '正在读取班级作业列表…' });
       const list = await fetchHomeworkList(id);
       if (!list.ok) return { ok: false, stage: 'homeworks', reason: list.reason };
-      hwTotal = (await applyHomeworks(id, list.homeworks)).total;
+      listUpdated = (await applyHomeworks(id, list.homeworks)).total;
     }
     const hws = S().ojHomeworks.filter(h => String(h.classNo) === id)
       .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || '') || String(b.hwId).localeCompare(String(a.hwId)));
-    const targets = hws.filter(h => {
-      if (opts.onlyHwId) return String(h.hwId) === String(opts.onlyHwId);
-      return opts.force || (!h.ranksSyncedAt && !S().ojRanks.some(r => String(r.hwId) === String(h.hwId)));
-    });
+    const hwTotal = hws.length;
+    const pending = hws.filter(h => !hwHasSnapshot(h));
+    let targets = [];
+    if (mode === 'single') targets = hws.filter(h => String(h.hwId) === String(opts.onlyHwId));
+    else if (mode === 'full') targets = hws;
+    else if (mode === 'missing') targets = pending;
     let synced = 0; const failed = [];
     for (let i = 0; i < targets.length; i++) {
       const h = targets[i];
-      onProgress({ phase: 'rank', index: i + 1, total: targets.length, hw: h, label: `正在同步排行榜 ${i + 1}/${targets.length}：${h.name}` });
+      onProgress({ phase: 'rank', index: i + 1, total: targets.length, hw: h,
+        label: `正在读取 ${i + 1}/${targets.length}：${h.name}（题目列表与完成情况）` });
       try {
-        const rk = await fetchPage(urlOf.rank(h.hwId), 'ranklist');
-        if (rk.ok) { await applyRank(rk, id); synced++; }
-        else failed.push({ hwId: h.hwId, name: h.name, reason: rk.reason || '解析失败' });
+        const r = await fetchHomeworkSnapshot(id, h.hwId, { forceProblems: true });
+        if (r.ok) synced++;
+        else failed.push({ hwId: h.hwId, name: h.name, reason: r.reason || '读取失败', stage: r.stage || '' });
       } catch (e) {
         if (e.code === 'NEED_LOGIN') throw e;
         failed.push({ hwId: h.hwId, name: h.name, reason: e.message || '抓取失败' });
       }
-      if (i < targets.length - 1) await sleep(250);
+      if (i < targets.length - 1) await sleep(220);
     }
     const binding = S().ojClasses.find(c => c.id === id);
     if (binding) {
-      binding.homeworkCount = hws.length;
+      if (mode !== 'single') binding.homeworkCount = hws.length;
       binding.lastRanksAt = Date.now();
       await DB.put('ojClasses', binding);
     }
-    await DB.log('同步作业排行榜', `${id}：作业 ${hwTotal} 项，本次读取 ${synced} 项${failed.length ? '，失败 ' + failed.length + ' 项' : ''}`);
-    return { ok: true, hwTotal, hws: hws.length, targets: targets.length, synced, failed };
+    if (targets.length) {
+      await DB.log('同步作业完成情况', `${id}：${mode === 'single' ? '单项重拉' : mode === 'full' ? '全量重拉' : '补缺'} ${synced}/${targets.length} 项${failed.length ? '，失败 ' + failed.length + ' 项' : ''}`);
+    }
+    return { ok: true, mode, hwTotal, hws: hws.length, pending: hws.filter(h => !hwHasSnapshot(h)).length,
+      listUpdated, targets: targets.length, synced, failed };
   }
 
   /* ---------- 作业完成报告（统计页：全部作业 / 单次作业 / 学生汇总） ---------- */
@@ -474,23 +549,29 @@ window.OJ = (() => {
 
     function evalHomework(hw) {
       const ranks = st.ojRanks.filter(r => String(r.hwId) === String(hw.hwId));
-      const capturedAt = ranks.length ? Math.max(...ranks.map(r => r.capturedAt || 0)) : 0;
-      const hasSnapshot = !!capturedAt || !!hw.ranksSyncedAt;
-      let probs = (hw.problems || []).slice();
-      if (!probs.length && ranks[0] && ranks[0].columns) probs = ranks[0].columns.map(c => ({ index: c.key, label: c.label }));
-      probs = probs.map(p => ({ index: String(p.index), label: String(p.label || p.index), short: probShort(p), title: probTitle(p) }));
+      const capturedAt = ranks.length ? Math.max(...ranks.map(r => r.capturedAt || 0)) : (hw.ranksSyncedAt || 0);
+      const hasSnapshot = !!(hw.ranksSyncedAt || ranks.length);
+      let rawProbs = (hw.problems || []).slice();
+      if (!rawProbs.length && ranks[0] && ranks[0].columns && ranks[0].columns.length) {
+        rawProbs = ranks[0].columns.map(c => ({ index: c.key, label: c.label }));
+      }
+      const probs = normProblemList(rawProbs);
       const rows = bound.map(s => {
         const r = rankOf(hw.hwId, s.ojAccount);
         const cells = probs.map(p => cellSolved(r && r.problems ? r.problems[p.index] : ''));
-        const solved = r ? cells.filter(Boolean).length : 0;
+        const hasCellData = !!r && !!r.problems && probs.some(p => r.problems[p.index] !== undefined);
+        let solved = hasCellData ? cells.filter(Boolean).length : (r ? Number(r.solved || 0) : 0);
+        if (probs.length) solved = Math.min(solved, probs.length);
         const score = r ? r.score : '';
         const scorePos = !!r && Number(score) > 0;
         let status = 'none';
-        if (!r) status = 'none';
-        else if (!probs.length) status = scorePos ? 'done' : 'none';
-        else if (solved >= probs.length) status = 'done';
-        else if (solved > 0 || scorePos) status = 'partial';
-        return { student: s, account: s.ojAccount, rank: r ? r.rank : '', row: r || null, score, solved, total: probs.length, cells, status };
+        if (r) {
+          if (!probs.length) status = (scorePos || Number(r.solved || 0) > 0) ? 'done' : 'none';
+          else if (solved >= probs.length) status = 'done';
+          else if (solved > 0 || scorePos) status = 'partial';
+        }
+        return { student: s, account: s.ojAccount, rank: r ? r.rank : '', row: r || null, score, solved,
+          total: probs.length, cells, hasCellData, status };
       });
       const done = rows.filter(x => x.status === 'done').length;
       const partial = rows.filter(x => x.status === 'partial').length;
@@ -510,7 +591,7 @@ window.OJ = (() => {
           avgSolved: rows.length ? (solvedSum / rows.length).toFixed(1) : '-',
           problemRates: probs.map((p, i) => {
             const passed = rows.filter(x => x.cells[i]).length;
-            return { index: p.index, short: p.short, label: p.label, title: p.title, passed, total: bound.length,
+            return { index: p.index, label: p.label, short: p.short, title: p.title, passed, total: bound.length,
               rate: bound.length ? Math.round(passed / bound.length * 100) : null };
           })
         }
@@ -521,22 +602,62 @@ window.OJ = (() => {
     const sel = reports.find(r => r.hwId === String(selHwId || '')) || reports[0] || null;
     const snapped = reports.filter(r => r.hasSnapshot);
     const overall = students.map(s => {
-      if (!s.ojAccount) return { student: s, account: '', bound: false, doneHw: 0, partialHw: 0, noneHw: 0, totalHw: snapped.length, solved: 0, totalProblems: 0, rate: null, problemRate: null };
-      let doneHw = 0, partialHw = 0, noneHw = 0, solved = 0, totalProblems = 0;
-      snapped.forEach(r => {
-        const row = r.rows.find(x => x.student.id === s.id);
-        if (!row) { noneHw++; return; }
-        if (row.status === 'done') doneHw++; else if (row.status === 'partial') partialHw++; else noneHw++;
-        solved += row.solved; totalProblems += row.total;
+      const byHw = reports.map(r => {
+        const row = r.rows.find(x => x.student.id === s.id) || null;
+        const synced = r.hasSnapshot;
+        let status = 'unsynced';
+        if (synced) status = (s.ojAccount && row) ? row.status : 'none';
+        return {
+          hwId: r.hwId, name: r.name, startTime: r.startTime, endTime: r.endTime, synced, status,
+          solved: row ? row.solved : 0, total: row ? row.total : r.problems.length,
+          score: row ? row.score : '', rank: row ? row.rank : '',
+          cells: row ? row.cells : [], missed: r.problems.filter((p, i) => !(row && row.cells[i])).map(p => ({ short: p.short, title: p.title })),
+          totalProblems: r.problems.length
+        };
       });
-      return { student: s, account: s.ojAccount, bound: true, doneHw, partialHw, noneHw, totalHw: snapped.length, solved, totalProblems,
+      const base = { student: s, account: s.ojAccount || '', bound: !!s.ojAccount, byHw };
+      if (!s.ojAccount) {
+        return Object.assign(base, { doneHw: 0, partialHw: 0, noneHw: 0, totalHw: snapped.length, solved: 0, totalProblems: 0, rate: null, problemRate: null });
+      }
+      let doneHw = 0, partialHw = 0, noneHw = 0, solved = 0, totalProblems = 0;
+      byHw.forEach(x => {
+        if (!x.synced) return;
+        if (x.status === 'done') doneHw++; else if (x.status === 'partial') partialHw++; else noneHw++;
+        solved += x.solved; totalProblems += x.total;
+      });
+      return Object.assign(base, {
+        doneHw, partialHw, noneHw, totalHw: snapped.length, solved, totalProblems,
         rate: snapped.length ? Math.round(doneHw / snapped.length * 100) : null,
-        problemRate: totalProblems ? Math.round(solved / totalProblems * 100) : null };
+        problemRate: totalProblems ? Math.round(solved / totalProblems * 100) : null
+      });
     });
-    return { homeworks: reports, selected: sel, overall, snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
+    /* 班级整体统计（全部离线数据的汇总） */
+    const boundOverall = overall.filter(x => x.bound);
+    const withRate = boundOverall.filter(x => x.rate != null);
+    const solvedAll = boundOverall.reduce((a, x) => a + x.solved, 0);
+    const problemsAll = boundOverall.reduce((a, x) => a + x.totalProblems, 0);
+    const totals = {
+      homeworks: reports.length, synced: snapped.length,
+      problems: snapped.reduce((a, r) => a + r.problems.length, 0),
+      students: students.length, bound: bound.length,
+      avgRate: withRate.length ? Math.round(withRate.reduce((a, x) => a + x.rate, 0) / withRate.length) : null,
+      problemRate: problemsAll ? Math.round(solvedAll / problemsAll * 100) : null,
+      avgSolved: boundOverall.length ? (solvedAll / boundOverall.length).toFixed(1) : '-'
+    };
+    /* 题目通过率总表（跨全部已缓存作业，按通过率从低到高，便于发现薄弱题） */
+    const problemStats = [];
+    snapped.forEach(r => {
+      r.stats.problemRates.forEach((p, i) => {
+        problemStats.push({ hwId: r.hwId, hwName: r.name, startTime: r.startTime, index: p.index, label: p.label,
+          short: p.short, title: p.title, passed: p.passed, total: p.total, rate: p.rate, order: i });
+      });
+    });
+    problemStats.sort((a, b) => (a.rate == null ? 101 : a.rate) - (b.rate == null ? 101 : b.rate) || a.hwId.localeCompare(b.hwId));
+    return { homeworks: reports, selected: sel, overall, totals, problemStats,
+      snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
   }
 
   return { urlOf, isNative, bridge, openLogin, detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
-           syncAllRanks, homeworkReport, cellSolved,
-           applyMembers, applyHomeworks, applyRank, resolveDiff, summary, ensureParser };
+           fetchHomeworkSnapshot, syncAllRanks, homeworkReport, cellSolved, hwHasSnapshot,
+           applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, summary, ensureParser };
 })();

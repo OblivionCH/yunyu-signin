@@ -488,16 +488,23 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__teamsFetches === 1`), '5 分钟内再次打开选班列表复用缓存，不重复打开 WebView');
     await ev(`document.querySelector('.modal [data-close]').click();`);
 
-    console.log('19. 统计：班级作业列表 / 每次作业完成情况 / 学生作业汇总');
+    console.log('19. 统计：作业完整离线表 / 增量与重拉门槛 / 矩阵与学生明细 / 学生汇总');
     await ev(`document.querySelector('[data-act="pick-class"]') && [...document.querySelectorAll('[data-act="pick-class"]')].find(b=>b.textContent.includes('307')).click(); return true;`);
     await sleep(150);
-    await ev(`window.__stHwFetches=0; window.__stRankFetches=[];
+    await ev(`window.__stHwFetches=0; window.__stProbFetches=0; window.__stRankFetches=[];
       window.__YS.OJ.bridge().fetch = async (o)=>{
         const mode=o.mode;
         if(mode==='class_homeworks'){ window.__stHwFetches++; return { ok:true, mode:'class_homeworks', classNo:'307', page:1, totalPages:1, homeworks:[
           { hwId:'9002', name:'12.20 作业', startTime:'2026-12-20 00:00:00', endTime:'2026-12-27 00:00:00', desc:'' },
           { hwId:'9001', name:'12.13 作业', startTime:'2026-12-13 00:00:00', endTime:'2026-12-20 00:00:00', desc:'' }
         ] }; }
+        if(mode==='homework_problem'){
+          window.__stProbFetches++;
+          if(o.url.includes('9001')) return { ok:true, mode:'homework_problem', hwId:'9001', hwName:'12.13 作业', problems:[
+            { index:'1', label:'A', title:'加法' }, { index:'2', label:'B', title:'减法' } ] };
+          return { ok:true, mode:'homework_problem', hwId:'9002', hwName:'12.20 作业', problems:[
+            { index:'1', label:'A', title:'乘法' } ] };
+        }
         if(mode==='ranklist'){
           window.__stRankFetches.push(o.url);
           if(o.url.includes('9001')) return { ok:true, mode:'ranklist', hwId:'9001', hwName:'12.13 作业', columns:[{key:'1',label:'A.加法'},{key:'2',label:'B.减法'}], rows:[
@@ -516,39 +523,104 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     assert(await ev(`return document.querySelector('.seg.active')?.textContent === '作业完成' && document.querySelector('#view').textContent.includes('还没有作业数据') && !!document.querySelector('[data-act="hw-sync"]')`), '统计页默认展示作业完成，尚未同步时给出引导');
     await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
-    await wait(`!window.__YS.V.statsBusy && window.__YS.DB.state.ojHomeworks.filter(h=>h.classNo==='307').length===2`, '同步班级作业与全部排行榜', 80);
+    await wait(`!window.__YS.V.statsBusy && window.__YS.DB.state.ojHomeworks.filter(h=>h.classNo==='307').length===2`, '同步班级作业与全部完成情况', 80);
     await sleep(150);
-    const statSync = await ev(`return {hwFetches:window.__stHwFetches, ranks:window.__stRankFetches.length, rows:window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length, msg:window.__YS.V.statsMsg, rowsUi:document.querySelectorAll('.hw-row').length, hwNames:[...document.querySelectorAll('.hw-row .hw-name')].map(x=>x.textContent)};`);
-    assert(statSync.hwFetches === 1 && statSync.ranks === 2 && statSync.rows === 4, `同步作业列表并按班级筛出全部作业排行榜（作业列表 1 次，排行榜 ${statSync.ranks} 次，快照 ${statSync.rows} 条）`);
+    const statSync = await ev(`return {hwFetches:window.__stHwFetches, probFetches:window.__stProbFetches, ranks:window.__stRankFetches.length, rows:window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length, msg:window.__YS.V.statsMsg, rowsUi:document.querySelectorAll('.hw-row').length, hwNames:[...document.querySelectorAll('.hw-row .hw-name')].map(x=>x.textContent), probs:[...window.__YS.DB.state.ojHomeworks.filter(h=>h.classNo==='307').sort((a,b)=>String(a.hwId).localeCompare(String(b.hwId))).map(h=>(h.problems||[]).map(p=>p.short+':'+p.title).join(','))]};`);
+    assert(statSync.hwFetches === 1 && statSync.probFetches === 2 && statSync.ranks === 2 && statSync.rows === 4, `同步作业列表并逐项保存题目与完成情况（列表 ${statSync.hwFetches} 次、题目 ${statSync.probFetches} 次、排行 ${statSync.ranks} 次、快照 ${statSync.rows} 条）`);
+    assert(statSync.probs.join('|') === 'A:加法,B:减法|A:乘法', '题目编号与标题以题目列表页为准写入本机（每个作业保留序号+标题）');
     assert(statSync.rowsUi === 2 && statSync.hwNames[0] === '12.20 作业' && statSync.hwNames[1] === '12.13 作业', '统计页列出该班全部作业（按时间倒序）');
-    assert(statSync.msg.includes('2 项') && statSync.msg.includes('2 项'), '同步结果提示作业与排行数量');
+    assert(statSync.msg.includes('2/2'), '同步结果提示本次拉取的作业数');
     const inc = await ev(`return window.__YS.OJ.syncAllRanks('307', { fetchList:false })`);
-    assert(inc.ok && inc.targets === 0 && inc.synced === 0, '已同步的作业不重复拉取排行榜（增量）');
-    assert(await ev(`return window.__stRankFetches.length === 2`), '增量同步未发起额外排行榜请求');
+    assert(inc.ok && inc.targets === 0 && inc.synced === 0, '已缓存的作业不重复拉取（增量只补缺）');
+    assert(await ev(`return window.__stRankFetches.length === 2 && window.__stProbFetches === 2`), '增量同步未发起额外题目/排行榜请求');
 
     await ev(`const rows=[...document.querySelectorAll('.hw-row')]; rows[1].click();`);
     await sleep(150);
     assert(await ev(`return window.__YS.V.hwSel === '9001' && document.querySelector('.hw-row.active .hw-name')?.textContent === '12.13 作业'`), '点选某次作业查看完成情况');
-    const detail = await ev(`const d=document.querySelector('.hw-detail'); return {text:d.textContent, statNums:[...d.querySelectorAll('.stats-line .stat-pill b')].map(x=>x.textContent), okDots:d.querySelectorAll('.prob-dots i.ok').length, allDots:d.querySelectorAll('.prob-dots i').length, studentRows:d.querySelectorAll('.hw-stu-row').length, chips:[...d.querySelectorAll('.prob-chip')].map(x=>x.textContent)};`);
+    const detail = await ev(`const d=document.querySelector('.hw-detail'); return {text:d.textContent, statNums:[...d.querySelectorAll('.stats-line .stat-pill b')].map(x=>x.textContent), okDots:d.querySelectorAll('.prob-dots i.ok').length, allDots:d.querySelectorAll('.prob-dots i').length, studentRows:d.querySelectorAll('.hw-stu-row').length, probs:[...d.querySelectorAll('.prob-item')].map(x=>x.textContent.replace(/\\s+/g,' ').trim())};`);
     assert(detail.statNums[0] === '1' && detail.statNums[1] === '1' && detail.statNums[2] === '0', `单次作业统计：全部完成 ${detail.statNums[0]}、部分完成 ${detail.statNums[1]}、未完成 ${detail.statNums[2]}`);
-    assert(detail.okDots === 3 && detail.allDots === 4 && detail.studentRows === 2 && detail.chips.length === 2, '单次作业学生做题明细（每题通过标记、通过人数）正确');
+    assert(detail.okDots === 3 && detail.allDots === 4 && detail.studentRows === 2, '单次作业学生做题明细（每题通过标记）正确');
+    assert(detail.probs.length === 2 && detail.probs[0].includes('加法') && detail.probs[0].includes('2/2') && detail.probs[1].includes('减法') && detail.probs[1].includes('1/2'), '各题通过情况显示题目编号、标题与通过人数');
     assert(detail.text.includes('张三丰') && detail.text.includes('李四改'), '作业详情显示学生姓名');
     await takeShot('stats-homework');
     await ev(`document.querySelector('.hw-detail').scrollIntoView({block:'start'}); return true;`);
     await sleep(120);
     await takeShot('stats-detail');
+
+    const rep = await ev(`const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); const r=window.__YS.OJ.homeworkReport('307',c.id); return {totals:r.totals, pstats:r.problemStats.map(p=>p.short+p.title+':'+p.passed+'/'+p.total), snap:r.snapCount, hw:r.totalHw, byHw0:r.overall[0].byHw.map(x=>x.name+':'+x.status+':'+x.solved+'/'+x.total), missed:r.overall[0].byHw.filter(x=>x.missed.length).map(x=>x.missed.map(m=>m.short+m.title).join(';'))};`);
+    assert(rep.snap === 2 && rep.hw === 2 && rep.totals.problems === 3 && rep.totals.avgSolved === '1.5' && rep.totals.avgRate === 25, '离线汇总：已缓存 2 项、共 3 题、人均完成 1.5 题、平均完成率 25%');
+    assert(rep.pstats.length === 3 && rep.pstats[0].includes('乘法') && rep.pstats[0].includes('0/2') && rep.pstats[1].includes('减法') && rep.pstats[1].includes('1/2'), '跨作业题目通过率总表按通过率从低到高（最薄弱：乘法 0/2，其次减法 1/2）');
+    assert(rep.byHw0.join('|') === '12.20 作业:none:0/1|12.13 作业:done:2/2', '单个学生每次作业的完成状态与题数（张三丰：12.20 未完成 0/1，12.13 全部完成 2/2）');
+    assert(rep.missed.length === 1 && rep.missed[0] === 'A乘法', '可定位学生未通过的题目编号与标题（张三丰未通过 A 乘法）');
+
+    const mx = await ev(`const t=document.querySelector('.matrix-table'); return {rows:t?[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\\s+/g,' ').trim())):[], hwHeads:t?[...t.querySelectorAll('.mx-hw')].map(x=>x.textContent):[]};`);
+    assert(mx.rows.length === 2 && mx.hwHeads.join(',') === '12.20 作业,12.13 作业', '学生 × 作业 完成矩阵列出学生与各次作业列');
+    assert(mx.rows[0].slice(1, 3).join(',') === '0/1,2/2' && mx.rows[1].slice(1, 3).join(',') === '0/1,1/2', '矩阵格子为每次作业完成题数/总题数（张三丰 0/1、2/2；李四改 0/1、1/2）');
+    assert(mx.rows[0].join('|').includes('1/2') && mx.rows[0].join('|').includes('2/3') && mx.rows[0].join('|').includes('50%'), '矩阵每行附完成作业数/完成题数/完成率');
+    await ev(`document.querySelector('.matrix-table').scrollIntoView({block:'center'}); return true;`);
+    await sleep(150);
+    await takeShot('stats-matrix');
+    await ev(`document.querySelector('.matrix-table [data-act="stu-hw"]').click(); return true;`);
+    await sleep(150);
+    const stuModal = await ev(`const m=document.querySelector('.modal'); return m?{title:m.querySelector('h3')?.textContent, text:m.textContent.replace(/\\s+/g,' ').trim(), rows:m.querySelectorAll('.shw-row').length}:null;`);
+    assert(stuModal && stuModal.title.includes('张三丰') && stuModal.rows === 2, '点学生名打开该生各次作业完成明细');
+    assert(stuModal.text.includes('未通过：A 乘法') && stuModal.text.includes('全部题目已通过') && stuModal.text.includes('2/3') && stuModal.text.includes('50%'), '学生明细列出每次作业的完成题数、未通过题目与总体完成情况');
+    await takeShot('stats-student');
+    await ev(`document.querySelector('.modal [data-close]').click();`);
+    await sleep(120);
+
     await ev(`const t=document.querySelector('.sum-table'); t.scrollIntoView({block:'center'}); return true;`);
     await sleep(150);
-    const overall = await ev(`const t=document.querySelector('.sum-table'); return {text:t.textContent, rows:[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\s+/g,' ').trim()))};`);
-    assert(overall.rows.length === 2 && overall.rows[0][1].includes('1/2') && overall.rows[0][2].includes('2/3') && overall.rows[0][3].includes('50%') && overall.rows[1][1].includes('0/2') && overall.rows[1][2].includes('1/3') && overall.rows[1][3].includes('0%'), '学生作业汇总：完成作业数/完成题目数/完成率正确（张三丰 1/2、2/3、50%；李四改 0/2、1/3、0%）');
+    const overall = await ev(`const t=document.querySelector('.sum-table'); return {text:t.textContent, rows:[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\\s+/g,' ').trim()))};`);
+    assert(overall.rows.length === 2 && overall.rows[0][1].includes('1/2') && overall.rows[0][2].includes('2/3') && overall.rows[0][3].includes('50%') && overall.rows[1][1].includes('0/2') && overall.rows[1][2].includes('1/3') && overall.rows[1][3].includes('0%'), '学生作业汇总：完成作业数/完成题数/完成率正确（张三丰 1/2、2/3、50%；李四改 0/2、1/3、0%）');
     await takeShot('stats-summary');
+
+    /* 重拉门槛：已有快照的单项重拉需确认 */
+    await ev(`document.querySelector('.hw-detail').scrollIntoView({block:'start'}); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('[data-act="hw-sync-one"]').click();`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('重拉本次作业') && window.__stRankFetches.length === 2 && window.__stProbFetches === 2`), '已缓存的单次作业点「重拉本次」先弹窗确认，未确认不发请求');
+    await ev(`document.querySelector('.modal [data-no]').click();`);
+    await sleep(120);
+    assert(await ev(`return !document.querySelector('.modal') && window.__stRankFetches.length === 2`), '取消单项重拉不发请求');
+    await ev(`document.querySelector('[data-act="hw-sync-one"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal [data-yes]').click();`);
+    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 3 && window.__stProbFetches === 3`, '确认后重拉本次作业', 80);
+    await sleep(120);
+    assert(await ev(`return (window.__YS.V.statsMsg||'').includes('已重拉本次作业')`), '确认后只重拉该次作业并提示完成');
+
+    /* 全量重拉门槛：弹窗确认后才会逐项重拉 */
+    await ev(`document.querySelector('[data-act="hw-sync"][data-mode="full"]').click();`);
+    await sleep(150);
+    const fullModal = await ev(`const m=document.querySelector('.modal'); return {text:m?m.textContent.replace(/\\s+/g,' '):'', fetched:window.__stHwFetches, ranks:window.__stRankFetches.length};`);
+    assert(fullModal.text.includes('全量重拉作业完成情况') && fullModal.text.includes('2 项作业') && fullModal.fetched === 1 && fullModal.ranks === 3, '全量重拉是重操作：点击先说明将重拉全部作业并要求确认');
+    await ev(`document.querySelector('.modal [data-no]').click();`);
+    await sleep(120);
+    assert(await ev(`return window.__stRankFetches.length === 3 && window.__stHwFetches === 1`), '取消全量重拉不发起任何请求');
+    await ev(`document.querySelector('[data-act="hw-sync"][data-mode="full"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal [data-yes]').click();`);
+    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 5 && window.__stProbFetches === 5`, '确认后全量重拉', 80);
+    await sleep(120);
+    assert(await ev(`return window.__stHwFetches === 2 && (window.__YS.V.statsMsg||'').includes('全量重拉完成') && window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length === 4`), '确认后全量重拉 2 项作业并覆盖本机快照');
+
+    /* 全部已缓存后，主按钮只刷新作业列表，不重复拉完成情况 */
+    const listBtn = await ev(`const b=document.querySelector('[data-act="hw-sync"]:not([data-mode="full"])'); return b?{mode:b.dataset.mode,label:b.textContent}:null;`);
+    assert(listBtn && listBtn.mode === 'list' && listBtn.label === '刷新作业列表', '全部作业已缓存后主按钮变为「刷新作业列表」');
+    await ev(`document.querySelector('[data-act="hw-sync"]:not([data-mode="full"])').click();`);
+    await wait(`!window.__YS.V.statsBusy && window.__stHwFetches === 3`, '刷新作业列表', 80);
+    await sleep(120);
+    assert(await ev(`return window.__stRankFetches.length === 5 && window.__stProbFetches === 5 && (window.__YS.V.statsMsg||'').includes('均已缓存')`), '刷新列表不重复拉取已缓存的完成情况');
+
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click();`);
     await sleep(150);
     assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('学生出勤明细') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常');
     await takeShot('stats-attendance');
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
     await sleep(120);
-    assert(await ev(`return !!document.querySelector('.hw-list') && !!document.querySelector('.hw-detail') && !!document.querySelector('.sum-table')`), '切回作业完成后视图保持');
+    assert(await ev(`return !!document.querySelector('.hw-list') && !!document.querySelector('.hw-detail') && !!document.querySelector('.sum-table') && !!document.querySelector('.matrix-table')`), '切回作业完成后视图保持');
 
     console.log('20. 更新链路自检（清单并行回退 / 镜像实测排序与卡死兜底 / 新图标）');
     await ev(`localStorage.setItem('signin_mirrors', JSON.stringify([

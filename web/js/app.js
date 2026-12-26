@@ -567,11 +567,10 @@
   function renderStatsHomework(c) {
     const classNo = String(c.ojClassNo || '');
     const binding = classNo ? S.ojClasses.find(b => b.id === classNo) : null;
-    const stus = DB.classStudents(c.id);
     if (!classNo) {
       return `<div class="card empty">
         <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有关联 OJ 班号</p>
-        <p class="muted small">在设置或 OJ 页填写本班 OJ 班级号后，可同步该班全部作业与排行榜。</p>
+        <p class="muted small">在设置或 OJ 页填写本班 OJ 班级号后，可同步该班全部作业的题目与完成情况。</p>
         <button class="btn sm" style="margin-top:10px" data-act="goto-oj">去 OJ 页绑定</button>
       </div>`;
     }
@@ -583,50 +582,73 @@
     const pct = n => n == null ? '-' : n + '%';
     const lastSync = binding && (binding.lastRanksAt || binding.lastSyncAt);
     const native = OJ.isNative();
-    const allSynced = hws.length > 0 && report.snapCount >= hws.length;
+    const missing = hws.filter(h => !h.hasSnapshot).length;
+    const allSynced = hws.length > 0 && missing === 0;
+    const primaryMode = allSynced ? 'list' : 'missing';
+    const primaryLabel = allSynced ? '刷新作业列表' : (hws.length ? `同步未拉取（${missing} 项）` : '同步作业与完成情况');
     return `<div class="card sync-card">
       <div class="row-between" style="align-items:flex-start">
         <div class="grow">
-          <h3 class="card-t" style="margin:0">作业与排行榜</h3>
-          <div class="muted small" style="margin-top:3px">OJ 班级 ${U.esc(classNo)} · ${lastSync ? '上次同步 ' + shortTime(lastSync) : '尚未同步'} · 已同步排行 ${report.snapCount}/${report.hwCount} 项</div>
+          <h3 class="card-t" style="margin:0">作业与完成情况</h3>
+          <div class="muted small" style="margin-top:3px">OJ 班级 ${U.esc(classNo)} · 作业 ${hws.length} 项 · 已缓存完成情况 ${report.snapCount}/${hws.length}${lastSync ? ' · 最近同步 ' + shortTime(lastSync) : ''}</div>
         </div>
-        <button class="btn sm" data-act="hw-sync" data-force="${allSynced ? '1' : '0'}" ${V.statsBusy ? 'disabled' : ''}>${V.statsBusy ? '同步中…' : (allSynced ? '刷新全部排行' : '同步全部作业')}</button>
+      </div>
+      <div class="sync-actions">
+        <button class="btn sm" data-act="hw-sync" data-mode="${primaryMode}" ${V.statsBusy ? 'disabled' : ''}>${V.statsBusy ? '同步中…' : primaryLabel}</button>
+        ${hws.length ? `<button class="btn sm outline" data-act="hw-sync" data-mode="full" ${V.statsBusy ? 'disabled' : ''}>全量重拉…</button>` : ''}
       </div>
       ${V.statsBusy ? `<div class="sync-progress"><div class="sync-label">${U.esc(V.statsMsg || '准备同步…')}</div><div class="progress" style="margin:6px 0 0"><i style="width:${V.statsPct || 0}%"></i></div></div>` : ''}
       ${!V.statsBusy && V.statsMsg ? `<div class="banner${V.statsMsgOk === false ? '' : ' info'} sign-banner">${U.esc(V.statsMsg)}</div>` : ''}
-      ${!native ? '<p class="muted small" style="margin:8px 0 0">当前是浏览器预览，可查看本机已缓存的作业快照；实际同步需在 APK 内进行。</p>' : ''}
+      <p class="muted small" style="margin:8px 0 0">每次作业的完整完成情况（题目编号/标题 + 每人每题通过情况）按表保存在本机，离线可看；已拉取过的不再重复下载。全量重拉耗时较长，会先弹窗确认；只更新某次作业请点该作业里的「重拉本次」。</p>
+      ${!native ? '<p class="muted small" style="margin:6px 0 0">当前是浏览器预览，可查看本机已缓存的作业快照；实际同步需在 APK 内进行。</p>' : ''}
     </div>
     ${!hws.length ? `<div class="card empty">
         <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有作业数据</p>
-        <p class="muted small">${native ? '点上方「同步全部作业」，读取该班作业列表与每次作业的排行榜，之后可离线查看每次作业的完成情况。' : '在 APK 内同步后，这里会列出该班全部作业及完成情况。'}</p>
+        <p class="muted small">${native ? '点上方「同步作业与完成情况」，读取该班作业列表，并逐项保存每次作业的题目编号与标题、每名学生的完成情况表。' : '在 APK 内同步后，这里会列出该班全部作业及每次作业的完成情况。'}</p>
       </div>` : `
     <div class="card">
-      <h3 class="card-t">全部作业 <span class="muted small">${hws.length} 项 · 已关联 ${report.boundCount}/${report.studentCount} 人</span></h3>
+      <h3 class="card-t">全部作业 <span class="muted small">${hws.length} 项 · 已缓存 ${report.snapCount} 项 · 已关联 ${report.boundCount}/${report.studentCount} 人</span></h3>
       <div class="hw-list">${hws.map(h => {
         const st = h.stats;
         return `<button class="hw-row${h.hwId === (sel && sel.hwId) ? ' active' : ''}" data-act="hw-select" data-id="${h.hwId}">
           <div class="hw-row-main">
             <div class="hw-name">${U.esc(h.name)}</div>
-            <div class="hw-meta">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}${h.hasSnapshot ? ' · 已同步' : ' · 未同步'}</div>
+            <div class="hw-meta">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}${h.hasSnapshot ? ' · 已缓存' : ' · 未拉取'}</div>
           </div>
           <div class="hw-row-stat">${h.hasSnapshot
             ? `<b>${st.done}<span>/${st.bound}</span></b><span>完成 ${pct(st.completionRate)}</span>`
-            : '<span class="badge unmarked">未同步</span>'}</div>
+            : '<span class="badge unmarked">未拉取</span>'}</div>
         </button>`;
       }).join('')}</div>
     </div>
     ${sel ? renderHwDetail(sel) : ''}
+    ${renderHwMatrix(report)}
     <div class="card">
-      <h3 class="card-t">学生作业汇总 <span class="muted small">基于已同步的 ${report.snapCount} 项作业</span></h3>
-      <div class="scroll-x"><table class="sum-table"><thead><tr><th>姓名</th><th>完成作业</th><th>完成题目</th><th>完成率</th></tr></thead>
+      <h3 class="card-t">学生作业汇总 <span class="muted small">基于已缓存 ${report.snapCount}/${report.totalHw} 项作业 · 共 ${report.totals.problems} 道题</span></h3>
+      <div class="stats-line">
+        <div class="stat-pill s-ok"><b>${report.snapCount}/${report.totalHw}</b><span>已缓存作业</span></div>
+        <div class="stat-pill s-leave"><b>${report.totals.problems}</b><span>全部题目数</span></div>
+        <div class="stat-pill s-none"><b>${U.esc(report.totals.avgSolved)}</b><span>人均完成题数</span></div>
+        <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
+      </div>
+      <div class="scroll-x"><table class="sum-table"><thead><tr><th>姓名</th><th>完成作业</th><th>完成题数/总题数</th><th>完成率</th><th>明细</th></tr></thead>
       <tbody>${report.overall.length ? report.overall.map(x => `<tr>
         <td>${U.stuNameHtml(x.student)}${x.bound ? '' : ' <small class="muted">未关联</small>'}</td>
         <td>${x.bound && x.totalHw ? x.doneHw + '/' + x.totalHw + (x.partialHw ? ' <small class="muted">+' + x.partialHw + '部分</small>' : '') : '—'}</td>
         <td>${x.bound && x.totalProblems ? x.solved + '/' + x.totalProblems : '—'}</td>
         <td>${x.bound && x.rate != null ? `<span class="rate${x.rate < 50 ? ' low' : ''}">${x.rate}%</span>` : '—'}</td>
-      </tr>`).join('') : '<tr><td colspan="4" class="muted">暂无学生</td></tr>'}</tbody></table></div>
-      <p class="muted small" style="margin:8px 0 0">「完成」指该次作业全部题目均已通过；部分完成不计入完成作业数，但计入完成题目数。</p>
-    </div>`}`;
+        <td>${x.bound ? `<button class="link-btn sm" data-act="stu-hw" data-id="${x.student.id}">查看</button>` : '—'}</td>
+      </tr>`).join('') : '<tr><td colspan="5" class="muted">暂无学生</td></tr>'}</tbody></table></div>
+      <p class="muted small" style="margin:8px 0 0">「完成」指该次作业全部题目均已通过；部分完成不计入完成作业数，但计入完成题数。点「查看」可看单个学生每次作业的完成情况与未通过题目。</p>
+    </div>
+    ${report.problemStats.length ? `<details class="section-fold prob-overview">
+      <summary><span class="sf-main"><b>题目通过率总览</b><span class="muted small" style="font-weight:400">${report.problemStats.length} 道题 · 按通过率从低到高</span></span></summary>
+      <div class="fold-body">${report.problemStats.map((p, i) => `<div class="pstat-row">
+        <span class="prob-tag${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">${U.esc(p.short)}</span>
+        <span class="pstat-main"><span class="pstat-title">${U.esc(p.title)}</span><span class="hw-meta">${U.esc(p.hwName)} · 编号 ${U.esc(p.index)}</span></span>
+        <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
+      </div>`).join('')}</div>
+    </details>` : ''}`}`;
   }
 
   function renderHwDetail(h) {
@@ -634,20 +656,23 @@
     return `<div class="card hw-detail">
       <div class="row-between" style="align-items:flex-start">
         <div class="grow"><h3 class="card-t" style="margin:0">${U.esc(h.name)}</h3>
-          <div class="muted small" style="margin-top:3px">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.capturedAt ? ' · 快照 ' + shortTime(h.capturedAt) : ''}</div></div>
-        <button class="btn sm outline" data-act="hw-sync-one" data-id="${h.hwId}" ${V.statsBusy ? 'disabled' : ''}>${h.hasSnapshot ? '刷新本次' : '同步本次'}</button>
+          <div class="muted small" style="margin-top:3px">${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}${h.capturedAt ? ' · 本机快照 ' + shortTime(h.capturedAt) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}</div></div>
+        <button class="btn sm ${h.hasSnapshot ? 'outline' : ''}" data-act="hw-sync-one" data-id="${h.hwId}" ${V.statsBusy ? 'disabled' : ''}>${h.hasSnapshot ? '重拉本次' : '拉取本次'}</button>
       </div>
-      ${!h.hasSnapshot ? '<p class="muted small" style="margin:10px 0 0">本次作业尚未读取排行榜，点右上角「同步本次」获取学生的做题情况。</p>' : ''}
+      ${!h.hasSnapshot ? '<p class="muted small" style="margin:10px 0 0">本次作业尚未拉取，点右上角「拉取本次」读取题目编号/标题与完整排行榜。</p>' : ''}
       <div class="stats-line">
         <div class="stat-pill s-ok"><b>${st.done}</b><span>全部完成</span></div>
         <div class="stat-pill s-leave"><b>${st.partial}</b><span>部分完成</span></div>
         <div class="stat-pill s-absent"><b>${st.none}</b><span>未完成</span></div>
         <div class="stat-pill s-none"><b>${U.esc(st.avgSolved)}</b><span>人均题数/${h.problems.length || '-'}</span></div>
       </div>
-      ${h.problems.length ? `<div class="sub-title">各题通过情况</div>
-        <div class="prob-chips">${st.problemRates.map(p => `<div class="prob-chip${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}" title="${U.esc(p.title)}（通过 ${p.passed}/${p.total}）">
-          <b>${U.esc(p.short)}</b><span>${p.passed}/${p.total}</span></div>`).join('')}</div>` : ''}
-      <div class="sub-title" style="margin-top:12px">学生完成情况 <span class="muted small" style="font-weight:400">绿=已通过，灰=未通过</span></div>
+      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">题号 · 题目 · 通过人数</span></div>
+        <div class="prob-list">${st.problemRates.map(p => `<div class="prob-item${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
+          <span class="prob-tag">${U.esc(p.short)}</span>
+          <span class="prob-title">${U.esc(p.title)}</span>
+          <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
+        </div>`).join('')}</div>` : `<p class="muted small" style="margin:4px 0 0">${h.hasSnapshot ? '本次作业还没有题目编号与标题，点右上角「重拉本次」重新读取题目列表。' : ''}</p>`}
+      <div class="sub-title" style="margin-top:12px">学生完成情况 <span class="muted small" style="font-weight:400">绿=已通过，灰=未通过（格内为题号）</span></div>
       <div class="hw-stu-list">
         ${h.rows.length ? h.rows.map(r => `<div class="hw-stu-row">
           <span class="hw-stu-name">${U.stuNameHtml(r.student)}</span>
@@ -658,6 +683,69 @@
       </div>
       ${st.unbound ? `<p class="muted small" style="margin:8px 0 0">另有 ${st.unbound} 名学生未关联 OJ 账号，不计入完成情况。</p>` : ''}
     </div>`;
+  }
+
+  /* 学生 × 作业 完成矩阵：每格 = 该次作业完成题数 / 该次作业总题数 */
+  function renderHwMatrix(report) {
+    const snapped = report.homeworks.filter(h => h.hasSnapshot);
+    if (!snapped.length) return '';
+    const order = snapped.map(h => h.hwId);
+    const hwMeta = {};
+    snapped.forEach(h => { hwMeta[h.hwId] = h; });
+    return `<div class="card matrix-card">
+      <h3 class="card-t">学生 × 作业 完成矩阵</h3>
+      <div class="muted small" style="margin:-4px 0 8px">${snapped.length} 项已缓存作业 · 格内为完成题数 / 总题数</div>
+      <div class="scroll-x"><table class="matrix-table">
+        <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === (report.selected && report.selected.hwId) ? ' active' : ''}" data-act="hw-select" data-id="${h.hwId}" title="${U.esc(h.name)} · 点击查看本次作业">${U.esc(h.name || '')}</button></th>`).join('')}<th>完成作业</th><th>完成题数</th><th>完成率</th></tr></thead>
+        <tbody>${report.overall.map(x => `<tr>
+          <td class="mx-name"><button class="mx-stu" data-act="stu-hw" data-id="${x.student.id}" title="点击查看该学生每次作业明细">${U.stuNameHtml(x.student)}</button></td>
+          ${order.map((hid, i) => {
+            const y = x.byHw.find(b => b.hwId === hid) || { status: 'none', solved: 0, total: (hwMeta[hid] || {}).problems ? hwMeta[hid].problems.length : 0 };
+            if (!x.bound) return '<td><span class="mx-cell none">—</span></td>';
+            return `<td><span class="mx-cell ${y.status}${y.status === 'none' ? '' : ''}" title="${U.esc(x.student.name || '未填姓名')} · ${U.esc((hwMeta[hid] || {}).name || '')}：${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</span></td>`;
+          }).join('')}
+          <td>${x.bound ? x.doneHw + '/' + x.totalHw + (x.partialHw ? ' <small class="muted">+' + x.partialHw + '</small>' : '') : '—'}</td>
+          <td>${x.bound ? x.solved + '/' + x.totalProblems : '—'}</td>
+          <td>${x.bound && x.rate != null ? `<span class="rate${x.rate < 50 ? ' low' : ''}">${x.rate}%</span>` : '—'}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <p class="muted small" style="margin:8px 0 0">点表头作业名切换下方「该作业完成情况」；点学生姓名查看其每次作业的完成明细与未通过题目。</p>
+    </div>`;
+  }
+
+  /* 单个学生 × 每次作业 的完成明细弹窗 */
+  function openStudentHwDetail(studentId) {
+    const c = DB.activeClass();
+    if (!c || !c.ojClassNo) return;
+    const report = OJ.homeworkReport(String(c.ojClassNo), c.id, V.hwSel);
+    const x = report.overall.find(o => o.student.id === studentId);
+    if (!x) return;
+    const badge = y => y.status === 'done' ? '<span class="badge present">全部完成</span>'
+      : y.status === 'partial' ? '<span class="badge late">部分完成</span>'
+      : y.status === 'unsynced' ? '<span class="badge unmarked">未拉取</span>' : '<span class="badge absent">未完成</span>';
+    const rowsHtml = x.byHw.map(y => {
+      if (!y.synced) {
+        return `<div class="shw-row"><div class="shw-main"><div class="hw-name">${U.esc(y.name)}</div>
+          <div class="hw-meta">${U.esc((y.startTime || '').slice(0, 10))} · 该次作业完成情况尚未拉取</div></div>${badge(y)}</div>`;
+      }
+      const missed = y.missed.length ? `未通过：${y.missed.map(p => p.short + ' ' + p.title).join('；')}` : (y.total ? '全部题目已通过' : '无题目编号信息');
+      return `<div class="shw-row">
+        <div class="shw-main">
+          <div class="hw-name">${U.esc(y.name)}</div>
+          <div class="hw-meta">${U.esc((y.startTime || '').slice(0, 10))} · 完成 ${y.solved}/${y.total} 题${y.score === '' ? '' : ' · 得分 ' + U.esc(y.score)}</div>
+          <div class="hw-meta${y.missed.length ? ' shw-missed' : ' shw-ok'}">${U.esc(missed)}</div>
+        </div>${badge(y)}</div>`;
+    }).join('');
+    U.modal(`<h3>${U.stuNameHtml(x.student)} · 各次作业完成情况</h3>
+      <p class="muted small">OJ 账号 ${U.esc(x.account || '未关联')} · 已缓存作业 ${report.snapCount}/${report.totalHw} 项</p>
+      ${x.bound ? `<div class="stats-line">
+        <div class="stat-pill s-ok"><b>${x.doneHw}/${x.totalHw}</b><span>完成作业</span></div>
+        <div class="stat-pill s-leave"><b>${x.solved}/${x.totalProblems}</b><span>完成题目</span></div>
+        <div class="stat-pill s-none"><b>${x.rate == null ? '-' : x.rate + '%'}</b><span>完成率</span></div>
+        <div class="stat-pill"><b>${x.problemRate == null ? '-' : x.problemRate + '%'}</b><span>题目完成率</span></div>
+      </div>` : '<p class="muted" style="margin:8px 0">该学生未关联 OJ 账号，无法统计作业完成情况。</p>'}
+      <div class="shw-list">${rowsHtml || '<div class="empty">暂无作业</div>'}</div>
+      <div class="modal-foot"><button class="btn" data-close>关闭</button></div>`, m => { m.querySelector('[data-close]').onclick = U.closeModal; });
   }
 
   /* ---------- OJ 班级号联动 ---------- */
@@ -1051,6 +1139,49 @@
     });
   }
 
+  /* 统计页：同步作业完成情况（补缺 / 全量重拉 / 单项重拉 / 只刷新列表） */
+  async function runHwSync(no, mode, onlyHwId) {
+    if (!OJ.isNative()) { V.statsMsg = '当前是浏览器预览，实际同步作业与完成情况需在 APK 内进行。'; V.statsMsgOk = false; render(); return; }
+    V.statsBusy = true; V.statsMsg = '准备同步…'; V.statsPct = 0; V.statsMsgOk = true; render();
+    let needLogin = false;
+    try {
+      const r = await OJ.syncAllRanks(no, {
+        mode, onlyHwId,
+        onProgress: p => {
+          V.statsMsg = p.label || V.statsMsg;
+          if (p.phase === 'homeworks') V.statsPct = 4;
+          else if (p.total) V.statsPct = Math.round(6 + 94 * (p.index - 1) / p.total);
+          render();
+        }
+      });
+      if (!r.ok) { V.statsMsg = `同步失败（${r.stage || '未知'}）：${r.reason || '读取失败'}`; V.statsMsgOk = false; }
+      else {
+        const failText = r.failed && r.failed.length ? `，${r.failed.length} 项失败（${r.failed.slice(0, 2).map(f => f.name).join('、')}${r.failed.length > 2 ? ' 等' : ''}）` : '';
+        V.statsMsgOk = !(r.failed && r.failed.length);
+        if (mode === 'list') {
+          V.statsMsg = `作业列表已更新：共 ${r.hwTotal} 项` + (r.pending ? `，其中 ${r.pending} 项尚未拉取完成情况` : '，完成情况均已缓存（无需重拉）');
+        } else if (mode === 'single') {
+          V.statsMsg = r.synced ? '已重拉本次作业：题目编号/标题与完整完成情况已更新到本机' : `本次作业重拉失败${failText}`;
+        } else if (mode === 'full') {
+          V.statsMsg = `全量重拉完成：读取 ${r.synced}/${r.targets} 项作业的题目与完成情况${failText}`;
+        } else if (r.targets === 0) {
+          V.statsMsg = `作业列表共 ${r.hwTotal} 项，完成情况均已缓存，无需重复拉取`;
+        } else {
+          V.statsMsg = `同步完成：本次新拉取 ${r.synced}/${r.targets} 项作业的题目与完成情况${failText}`;
+        }
+      }
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') {
+        needLogin = true;
+        V.statsMsg = `首次同步需完成一次 OJ 验证：已打开登录页（默认账号 ${S.settings.ojDefaultAccount || 'novice'} 已预填），完成后返回再点一次同步。`;
+      } else V.statsMsg = '同步失败：' + (e.message || e);
+      V.statsMsgOk = false;
+    } finally {
+      V.statsBusy = false; V.statsPct = 0; render();
+    }
+    if (needLogin) { try { await OJ.openLogin(); } catch (_) {} }
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bindView() {
     const act = async (el) => {
@@ -1137,42 +1268,28 @@
       else if (a === 'stats-sub') { V.statsSub = el.dataset.key; V.statsMsg = ''; render(); }
       else if (a === 'goto-oj') { V.tab = 'oj'; V.sub = null; render(); }
       else if (a === 'hw-select') { V.hwSel = id; V.statsMsg = ''; render(); }
+      else if (a === 'stu-hw') { openStudentHwDetail(id); }
       else if (a === 'hw-sync' || a === 'hw-sync-one') {
         const c = DB.activeClass();
         const no = c && c.ojClassNo ? String(c.ojClassNo) : '';
         if (!no) { U.toast('请先绑定 OJ 班号'); return; }
-        if (!OJ.isNative()) { V.statsMsg = '当前是浏览器预览，实际同步作业与排行榜需在 APK 内进行。'; V.statsMsgOk = false; render(); return; }
-        const oneId = a === 'hw-sync-one' ? id : '';
-        const force = oneId ? true : el.dataset.force === '1';
-        V.statsBusy = true; V.statsMsg = '准备同步…'; V.statsPct = 0; V.statsMsgOk = true; render();
-        let needLogin = false;
-        try {
-          const r = await OJ.syncAllRanks(no, {
-            force, onlyHwId: oneId, fetchList: !oneId,
-            onProgress: p => {
-              V.statsMsg = p.label || V.statsMsg;
-              V.statsPct = p.phase === 'homeworks' ? 4 : (p.total ? Math.round(8 + 92 * (p.index - 1) / p.total) : 50);
-              render();
-            }
-          });
-          if (!r.ok) { V.statsMsg = `同步失败（${r.stage || '未知'}）：${r.reason || '读取失败'}`; V.statsMsgOk = false; }
-          else {
-            if (!V.hwSel) V.hwSel = '';
-            V.statsMsgOk = r.failed && r.failed.length ? false : true;
-            V.statsMsg = `同步完成：该班共 ${r.hwTotal} 项作业，本次读取排行榜 ${r.synced} 项`
-              + (r.failed && r.failed.length ? `，${r.failed.length} 项失败（${r.failed.slice(0, 2).map(f => f.name).join('、')}${r.failed.length > 2 ? ' 等' : ''}）` : '')
-              + (r.targets === 0 ? '（都已是最新）' : '');
-          }
-        } catch (e) {
-          if (e.code === 'NEED_LOGIN') {
-            needLogin = true;
-            V.statsMsg = `首次同步需完成一次 OJ 验证：已打开登录页（默认账号 ${S.settings.ojDefaultAccount || 'novice'} 已预填），完成后返回再点「同步全部作业」。`;
-          } else V.statsMsg = '同步失败：' + (e.message || e);
-          V.statsMsgOk = false;
-        } finally {
-          V.statsBusy = false; V.statsPct = 0; render();
+        if (!OJ.isNative()) { V.statsMsg = '当前是浏览器预览，实际同步作业与完成情况需在 APK 内进行。'; V.statsMsgOk = false; render(); return; }
+        const report = OJ.homeworkReport(no, c.id, V.hwSel);
+        if (a === 'hw-sync-one') {
+          const hw = report.homeworks.find(h => h.hwId === String(id));
+          if (!hw) return;
+          if (hw.hasSnapshot) {
+            U.confirm('重拉本次作业', `将联网重新读取「${hw.name}」的题目编号/标题与完整排行榜，并覆盖本机这份作业的完成情况快照（网站没更新时无需重拉）。`, () => { runHwSync(no, 'single', hw.hwId); }, '确认重拉');
+          } else await runHwSync(no, 'single', hw.hwId);
+          return;
         }
-        if (needLogin) { try { await OJ.openLogin(); } catch (_) {} }
+        const mode = el.dataset.mode || 'missing';
+        if (mode === 'full') {
+          if (!report.totalHw) { U.toast('还没有作业列表'); return; }
+          U.confirm('全量重拉作业完成情况', `将联网逐项读取全部 ${report.totalHw} 项作业的题目与排行榜，并覆盖本机已有快照，比较耗时。网站数据没有更新时无需重拉；只更新某次作业请点该作业里的「重拉本次」。`, () => { runHwSync(no, 'full'); }, '仍要全量重拉');
+          return;
+        }
+        await runHwSync(no, mode);
       }
       else if (a === 'save-settings') {
         const name = $('#se-name').value.trim(); if (!name) { U.toast('老师姓名必填'); return; }
