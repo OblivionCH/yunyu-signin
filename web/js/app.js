@@ -1,7 +1,7 @@
 (() => {
   const S = DB.state;
-  const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '', makeup: new Set(), makeupQ: '',
-    from: '', to: '', exCat: 'all', exSid: '', perfQ: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
+  const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
+    from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
     statsSub: 'homework', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
@@ -160,6 +160,44 @@
     </details>`;
   }
 
+  /* ---------- 点名页筛选：上方 4 个统计格即筛选入口（点击筛选，再点取消） ---------- */
+  const FILTER_LABEL = { present: '已到', unmarked: '未标记', leave: '请假', absent: '旷课' };
+  function statFilterHtml(k, filter) {
+    const items = [
+      ['present', 's-ok', k.present + k.late + k.early, '已到'],
+      ['unmarked', 's-none', k.unmarked, '未标记'],
+      ['leave', 's-leave', k.leave, '请假'],
+      ['absent', 's-absent', k.absent, '旷课']
+    ];
+    return `<div class="stats-line stat-filter" role="group" aria-label="点击统计格筛选学生">
+      ${items.map(([key, cls, n, label]) => `<button type="button" class="stat-pill ${cls}${filter === key ? ' active' : ''}" data-act="stat-filter" data-key="${key}" aria-pressed="${filter === key}" title="点击筛选「${label}」${filter === key ? '（再点显示全部）' : ''}"><b>${n}</b><span>${label}</span></button>`).join('')}
+    </div>`;
+  }
+  function filterRowsByStat(rows, sid) {
+    if (V.filter === 'all') return rows;
+    const stt = st => (sid ? (DB.attOf(sid, st.id)?.status || 'unmarked') : 'unmarked');
+    if (V.filter === 'present') return rows.filter(x => ['present', 'late', 'early'].includes(stt(x)));
+    if (V.filter === 'unmarked') return rows.filter(x => stt(x) === 'unmarked');
+    if (V.filter === 'leave') return rows.filter(x => stt(x) === 'leave');
+    if (V.filter === 'absent') return rows.filter(x => stt(x) === 'absent');
+    return rows;
+  }
+  function filterOnHtml(shown) {
+    if (V.filter === 'all') return '';
+    return `<div class="filter-on"><span>已筛选：<b>${FILTER_LABEL[V.filter] || ''}</b>${V.q ? ' + 搜索' : ''}（${shown} 人）</span><button type="button" class="link-btn sm" data-act="session-filter" data-key="all">显示全部</button></div>`;
+  }
+  function signSearchHtml(finished) {
+    return `<div class="sign-tools">
+      <div class="sign-search"><input class="input" id="ss-q" placeholder="搜索姓名 / 学号 / OJ账号" value="${U.esc(V.q)}"></div>
+      ${finished ? '' : '<button type="button" class="btn secondary sm all-btn" data-act="all-present" title="把所有未标记的学生记为到课；已标记请假/旷课/迟到等异常状态的不变">全选</button>'}
+    </div>`;
+  }
+  function signRows(rows, sid) {
+    let out = rows;
+    if (V.q) out = out.filter(st => (U.stuName(st) + (st.studentNo || '') + (st.ojAccount || '')).toLowerCase().includes(V.q.toLowerCase()));
+    return filterRowsByStat(out, sid);
+  }
+
   function renderDraftSession(c, stus) {
     if (!stus.length) {
       return `<div class="card sign-card">
@@ -174,14 +212,28 @@
         </div>
       </div>`;
     }
+    const k = { present: 0, late: 0, early: 0, leave: 0, absent: 0, exempt: 0, unmarked: stus.length };
+    const rows = signRows(stus, null);
     return `<div class="card sign-card">
       ${signTopHtml(c, stus)}${homeBanner()}
       <div class="session-bar">
         <div class="session-info">
           <div class="session-course">${U.esc(c.name)}课堂</div>
-          <div class="session-sub">${U.esc(U.today())} · 点学生卡片即记为到课，自动开始本次点名</div>
+          <div class="session-sub">${U.esc(U.today())} · 点卡片选中「到课」或用「全选」</div>
         </div>
         <span class="status-pill idle">未开始</span>
+      </div>
+      ${statFilterHtml(k, V.filter)}
+      <div class="progress"><i style="width:0%"></i></div>
+      ${filterOnHtml(rows.length)}
+      ${signSearchHtml(false)}
+      <p class="sign-hint">点卡片选中「到课」/ 再点取消，或用「全选」；「⋯」改状态或记课堂表现，选好后点「完成签到」</p>
+      <div class="stu-grid">
+        ${rows.length ? rows.map(st => studentCard(st, { status: 'unmarked' })).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
+      </div>
+      <div class="sign-foot">
+        <button type="button" class="link-btn shot-btn" disabled title="先记到课或全选后再截图">截图签到情况</button>
+        <button type="button" class="btn finish-btn" data-act="finish-panel">完成签到</button>
       </div>
       <details class="course-fold">
         <summary>课次设置（默认今天，可不改）</summary>
@@ -193,8 +245,6 @@
           <div><label class="label">教室 / 备注</label><input class="input" id="ss-room" placeholder="可选"></div>
         </div>
       </details>
-      <div class="sign-tip-row"><span class="sign-hint">点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课</span></div>
-      <div class="stu-grid">${stus.map(st => studentCard(st, { status: 'unmarked' })).join('')}</div>
     </div>`;
   }
 
@@ -331,18 +381,15 @@
     const k = countOf(sid);
     const finished = s.status !== 'in_progress';
     const marked = s.rosterSnapshot.length - k.unmarked;
-    let rows = s.rosterSnapshot.map(id => S.students.find(st => st.id === id)).filter(Boolean);
-    if (V.q) rows = rows.filter(st => (U.stuName(st) + (st.studentNo || '') + (st.ojAccount || '')).toLowerCase().includes(V.q.toLowerCase()));
-    if (V.filter === 'unmarked') rows = rows.filter(st => (DB.attOf(sid, st.id)?.status || 'unmarked') === 'unmarked');
-    else if (V.filter === 'present') rows = rows.filter(st => ['present', 'late'].includes(DB.attOf(sid, st.id)?.status));
-    else if (V.filter === 'abnormal') rows = rows.filter(st => ['leave', 'absent', 'early'].includes(DB.attOf(sid, st.id)?.status));
-    const filters = [['all', '全部'], ['unmarked', '未标记'], ['present', '已到'], ['abnormal', '异常']];
+    let baseRows = s.rosterSnapshot.map(id => S.students.find(st => st.id === id)).filter(Boolean);
+    if (V.q) baseRows = baseRows.filter(st => (U.stuName(st) + (st.studentNo || '') + (st.ojAccount || '')).toLowerCase().includes(V.q.toLowerCase()));
+    const rows = filterRowsByStat(baseRows, sid);
     const isRecord = V.sub === 'session';
     const hint = isRecord
-      ? '该次点名记录；点卡片或右上角「⋯」可改签状态'
+      ? '该次签到记录；点卡片看/记课堂表现，「⋯」改签到状态'
       : (finished
-        ? '今日点名已完成（一天只记录一次）；点卡片或右上角「⋯」可改签状态'
-        : '点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课');
+        ? '今日签到已完成（一天只记录一次）；点卡片看/记课堂表现，「⋯」改签到状态'
+        : '点卡片选中「到课」/ 再点取消，或用「全选」；「⋯」改状态或记课堂表现，选好后点「完成签到」');
     return `<div class="card sign-card ${finished ? 'is-finished' : ''}">
       ${isRecord ? '' : signTopHtml(c, DB.classStudents(c.id)) + homeBanner()}
       <div class="session-bar">
@@ -352,21 +399,10 @@
         </div>
         <span class="status-pill ${finished ? 'done' : 'live'}">${finished ? '已完成' : '进行中'}</span>
       </div>
-      <div class="stats-line">
-        <div class="stat-pill s-ok"><b>${k.present + k.late + k.early}</b><span>已到</span></div>
-        <div class="stat-pill s-none"><b>${k.unmarked}</b><span>未标记</span></div>
-        <div class="stat-pill s-leave"><b>${k.leave}</b><span>请假</span></div>
-        <div class="stat-pill s-absent"><b>${k.absent}</b><span>旷课</span></div>
-      </div>
+      ${statFilterHtml(k, V.filter)}
       <div class="progress"><i style="width:${s.rosterSnapshot.length ? Math.round(marked / s.rosterSnapshot.length * 100) : 0}%"></i></div>
-      <div class="sign-search"><input class="input" id="ss-q" placeholder="搜索姓名 / 学号 / OJ账号" value="${U.esc(V.q)}"></div>
-      <div class="filter-row">${filters.map(([key, label]) => `<button class="chip ${V.filter === key ? 'active' : ''}" data-act="session-filter" data-key="${key}">${label}</button>`).join('')}</div>
-      <div class="act-row">
-        ${finished ? '' : '<button class="btn sm secondary" data-act="all-present">一键全到</button>'}
-        <button class="btn sm outline" data-act="makeup-panel">补签</button>
-        <button class="btn sm outline" data-act="perf-panel">课堂表现</button>
-        ${finished ? '<button class="btn sm secondary" data-act="finish-panel">改签 / 说明</button>' : '<button class="btn sm" data-act="finish-panel">完成点名</button>'}
-      </div>
+      ${filterOnHtml(rows.length)}
+      ${signSearchHtml(finished)}
       <p class="sign-hint">${hint}</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => {
@@ -377,8 +413,11 @@
         }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
       <div class="sign-foot">
-        <button class="link-btn shot-btn" data-act="shot-session" data-id="${sid}">截图签到情况</button>
-        <button class="link-btn danger" data-act="del-session" data-id="${sid}">删除本次记录</button>
+        <button type="button" class="link-btn shot-btn" data-act="shot-session" data-id="${sid}">截图签到情况</button>
+        ${finished
+          ? '<button type="button" class="link-btn note-btn" data-act="finish-panel">改签 / 说明</button>'
+          : '<button type="button" class="btn finish-btn" data-act="finish-panel">完成签到</button>'}
+        <button type="button" class="link-btn danger" data-act="del-session" data-id="${sid}">删除本次记录</button>
       </div>
     </div>`;
   }
@@ -402,6 +441,7 @@
     render();
   }
 
+  /* 卡片右上角「⋯」：修改点到状态 */
   function openStatusMenu(sid, stuid) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
@@ -409,11 +449,16 @@
     const opts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
     if (s.status === 'in_progress') opts.push(['unmarked', '清除为未标记']);
     U.modal(`<h3>${U.esc(U.stuName(st))} · 设置状态</h3>
+      <p class="muted small" style="margin-top:0">当前状态：${U.statusBadge(cur)}</p>
       <div class="opt-list">${opts.map(([k, l]) => `<button class="opt ${cur === k ? 'active' : ''}" data-st="${k}">${l}</button>`).join('')}</div>
-      <button class="btn secondary sm block" style="margin-top:10px" data-act="edit-profile">编辑学生档案</button>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="btn secondary sm grow" data-act="open-perf">上课表现</button>
+        <button class="btn secondary sm grow" data-act="edit-profile">编辑学生档案</button>
+      </div>
       <div class="modal-foot"><button class="btn secondary" data-close>取消</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       m.querySelector('[data-act="edit-profile"]').onclick = () => { U.closeModal(); studentForm(st); };
+      m.querySelector('[data-act="open-perf"]').onclick = () => { U.closeModal(); openStudentPerf(sid, stuid); };
       m.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
         const k = b.dataset.st; U.closeModal();
         if (k === 'leave') askLeave(sid, stuid);
@@ -433,47 +478,12 @@
       };
     });
   }
-  function openMakeupPanel(sid) {
-    const s = DB.sessionOf(sid);
-    const stus = s.rosterSnapshot.map(id => S.students.find(x => x.id === id)).filter(Boolean)
-      .filter(st => !V.makeupQ || U.stuName(st).includes(V.makeupQ));
-    V.makeup.clear();
-    const renderList = container => {
-      container.innerHTML = stus.map(st => `<label class="check-line">
-        <input type="checkbox" value="${st.id}"><span class="grow">${U.stuNameHtml(st)}${st.ojAccount && !st.name ? ' <small class="muted">' + U.esc(st.ojAccount) + '</small>' : ''}</span>${U.statusBadge(DB.attOf(sid, st.id)?.status || 'unmarked')}
-      </label>`).join('') || '<div class="empty">没有学生</div>';
-    };
-    U.modal(`<h3>中途补签（记为迟到）</h3>
-      <input class="input" id="mk-q" placeholder="搜索姓名" value="${U.esc(V.makeupQ)}">
-      <div id="mk-list" style="max-height:34vh;overflow:auto"></div>
-      <div class="form-grid">
-        <div><label class="label">迟到分钟</label><input class="input" id="mk-min" type="number" min="0" value="${U.minutesBetween(s.startTime)}"></div>
-        <div><label class="label">原因（可选）</label><input class="input" id="mk-reason" placeholder="例如：迟到"></div>
-      </div>
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn amber" data-ok>确认补签</button></div>`, m => {
-      renderList(m.querySelector('#mk-list'));
-      m.querySelector('#mk-q').oninput = e => { V.makeupQ = e.target.value.trim(); openMakeupPanel(sid); };
-      m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelector('[data-ok]').onclick = () => {
-        const ids = [...m.querySelectorAll('#mk-list input:checked')].map(x => x.value);
-        if (!ids.length) { U.toast('请先勾选学生'); return; }
-        const mins = m.querySelector('#mk-min').value; const reason = m.querySelector('#mk-reason').value.trim();
-        const apply = () => {
-          U.closeModal();
-          ids.forEach(id => setStatus(sid, id, 'late', { markType: 'makeup', lateMinutes: mins, leaveReason: reason }));
-          U.toast(`已为 ${ids.length} 人补签（迟到）`);
-        };
-        if (s.endTime && U.nowTime() > s.endTime) U.confirm('超过课次结束时间', '当前时间已晚于设置的结束时间，仍要记为迟到补签吗？', apply, '仍要补签');
-        else apply();
-      };
-    });
-  }
   function openFinishPanel(sid) {
     const s = DB.sessionOf(sid); const k = countOf(sid);
     if (s.status === 'finished') {
       U.modal(`<h3>课次已完成</h3>
         <p class="muted">到课 ${k.present + k.late}｜请假 ${k.leave}｜旷课 ${k.absent}｜未标记 ${k.unmarked}</p>
-        <p class="muted small">如需修正个别学生，点名单右上角「⋯」改签，所有修改都会留痕。</p>
+        <p class="muted small">如需修正个别学生，点学生卡片右上角「⋯」（或点卡片后在弹窗里点「⋯」）改签到状态；点学生卡片可查看/记录上课表现，所有修改都会留痕。</p>
         <div class="modal-foot"><button class="btn" data-close>知道了</button></div>`, m => { m.querySelector('[data-close]').onclick = U.closeModal; });
       return;
     }
@@ -491,7 +501,7 @@
         const pol = m.querySelector('input[name="up"]:checked')?.value;
         if (k.unmarked && pol === 'back') { U.closeModal(); return; }
         if (k.unmarked && pol === 'absent') {
-          s.rosterSnapshot.forEach(id => { if (!DB.attOf(sid, id)) setStatus(sid, id, 'absent', { markType: 'normal' }); });
+          s.rosterSnapshot.forEach(id => { const a = DB.attOf(sid, id); if (!a || a.status === 'unmarked') setStatus(sid, id, 'absent', { markType: 'normal' }); });
         }
         s.status = 'finished'; s.finishedAt = Date.now(); s.unmarkedPolicy = k.unmarked ? pol : 'none';
         DB.put('sessions', s); DB.log('完成点名', `${s.course} ${s.date}，未标记处理：${s.unmarkedPolicy || '无'}`);
@@ -499,48 +509,83 @@
       };
     });
   }
-  function openPerfPanel(sid) {
+  /* 点学生卡片：查看/记录该学生的上课表现；右上角「⋯」可修改本次点到状态 */
+  function openStudentPerf(sid, stuid) {
+    const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
-    const stus = s.rosterSnapshot.map(id => S.students.find(x => x.id === id)).filter(Boolean)
-      .filter(st => !V.perfQ || U.stuName(st).includes(V.perfQ));
-    U.modal(`<h3>课堂表现 · ${U.esc(s.course)}</h3>
-      <input class="input" id="pf-q" placeholder="搜索姓名" value="${U.esc(V.perfQ)}">
-      <div style="max-height:60vh;overflow:auto;margin-top:10px">
-      ${stus.map(st => {
-        const p = DB.perfOf(sid, st.id) || { tags: [], score: '', comment: '' };
-        return `<div class="card" style="padding:10px;margin-bottom:8px" data-perf="${st.id}">
-          <div class="row-between"><b>${U.stuNameHtml(st)}</b><span class="muted small">${(p.tags || []).join('、')}</span></div>
-          <div class="row wrap" style="margin-top:6px">${PRESET_TAGS.map(t => `<button class="chip ${(p.tags || []).includes(t) ? 'active' : ''}" data-tag="${U.esc(t)}">${t}</button>`).join('')}</div>
-          <div class="row" style="margin-top:8px"><input class="input" style="flex:1" data-score placeholder="表现分" value="${p.score ?? ''}">
-            <input class="input" style="flex:2" data-comment placeholder="评语" value="${U.esc(p.comment || '')}"></div>
-        </div>`;
-      }).join('')}</div>
-      <div class="modal-foot"><button class="btn secondary" data-close>关闭</button><button class="btn" data-ok>保存全部</button></div>`, m => {
-      m.querySelector('#pf-q').oninput = e => { V.perfQ = e.target.value.trim(); openPerfPanel(sid); };
-      m.querySelectorAll('[data-perf]').forEach(box => {
-        const id = box.dataset.perf;
-        const p = DB.perfOf(sid, id) || { tags: [], score: '', comment: '' };
-        box.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => {
-          const t = b.dataset.tag;
-          p.tags = p.tags.includes(t) ? p.tags.filter(x => x !== t) : [...p.tags, t];
-          b.classList.toggle('active');
-          box.querySelector('.muted.small').textContent = p.tags.join('、');
-        });
+    if (!st || !s) return;
+    let curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
+    const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo || '');
+    const statusOpts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
+    if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
+    U.modal(`<div class="perf-head">
+        <div class="perf-title">
+          <h3>${U.stuNameHtml(st)} <span class="perf-sbadge">${U.statusBadge(curStatus)}</span></h3>
+          <div class="muted small">${U.esc(s.date)} ${U.esc(s.course)}${acct ? ' · ' + U.esc(acct) : ''}</div>
+        </div>
+        <button type="button" class="perf-more" data-perf-status-btn title="修改点到状态" aria-label="修改点到状态">⋯</button>
+      </div>
+      <div class="perf-status-box hidden" data-status-box>
+        <div class="label">修改点到状态</div>
+        <div class="opt-list perf-opt-grid">${statusOpts.map(([k, l]) => `<button type="button" class="opt ${curStatus === k ? 'active' : ''}" data-perf-st="${k}">${l}</button>`).join('')}</div>
+      </div>
+      <div class="card perf-card">
+        <h3 class="card-t">上课表现</h3>
+        <div class="row wrap perf-tags">${PRESET_TAGS.map(t => `<button type="button" class="chip ${(p.tags || []).includes(t) ? 'active' : ''}" data-tag="${U.esc(t)}">${t}</button>`).join('')}</div>
+        <div class="form-grid" style="margin-top:10px">
+          <div><label class="label">表现分</label><input class="input" data-score inputmode="decimal" placeholder="例如 95" value="${U.esc(p.score ?? '')}"></div>
+          <div><label class="label">评语</label><input class="input" data-comment placeholder="可选，例如 积极发言" value="${U.esc(p.comment || '')}"></div>
+        </div>
+        <p class="muted small" style="margin:8px 0 0">点右上角「⋯」可修改本次签到状态（到课 / 迟到补签 / 请假 / 旷课等）。</p>
+      </div>
+      <button type="button" class="btn secondary sm block" style="margin-top:10px" data-act="perf-edit-profile">编辑学生档案</button>
+      <div class="modal-foot"><button type="button" class="btn secondary" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`, m => {
+      const box = m.querySelector('[data-status-box]');
+      m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
+      m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
+      m.querySelectorAll('[data-perf-st]').forEach(b => b.onclick = () => {
+        const k = b.dataset.perfSt;
+        if (k === curStatus) { box.classList.add('hidden'); return; }
+        if (k === 'leave') { U.closeModal(); askLeave(sid, stuid); return; }
+        setStatus(sid, stuid, k, { markType: k === 'late' ? 'makeup' : 'manual' });
+        curStatus = k;
+        m.querySelector('.perf-sbadge').innerHTML = U.statusBadge(k);
+        m.querySelectorAll('[data-perf-st]').forEach(x => x.classList.toggle('active', x.dataset.perfSt === k));
+        box.classList.add('hidden');
       });
       m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelector('[data-ok]').onclick = () => {
-        m.querySelectorAll('[data-perf]').forEach(box => {
-          const id = box.dataset.perf;
-          const p = Object.assign({}, DB.perfOf(sid, id) || { key: sid + ':' + id, sessionId: sid, studentId: id }, {
-            score: box.querySelector('[data-score]').value.trim(), comment: box.querySelector('[data-comment]').value.trim(), updatedAt: Date.now()
-          });
-          const activeTags = [...box.querySelectorAll('[data-tag].active')].map(b => b.dataset.tag);
-          p.tags = activeTags;
-          if (p.score !== '' || p.comment || p.tags.length) DB.put('performance', p);
-        });
+      m.querySelector('[data-act="perf-edit-profile"]').onclick = () => { U.closeModal(); studentForm(st); };
+      m.querySelector('[data-ok]').onclick = async () => {
+        const active = [...m.querySelectorAll('[data-tag].active')].map(b => b.dataset.tag);
+        const score = m.querySelector('[data-score]').value.trim();
+        const comment = m.querySelector('[data-comment]').value.trim();
+        const key = sid + ':' + stuid;
+        if (score || comment || active.length) {
+          await DB.put('performance', { key, sessionId: sid, studentId: stuid, tags: active, score, comment, updatedAt: Date.now() });
+        } else if (DB.perfOf(sid, stuid)) {
+          await DB.del('performance', key);
+        }
         U.closeModal(); U.toast('课堂表现已保存'); render();
       };
     });
+  }
+
+  /* 全选：把所有未标记的学生记为到课（已标记请假/旷课/迟到等异常状态的不变） */
+  async function markAllPresent(sid) {
+    const s = DB.sessionOf(sid);
+    if (!s || s.status !== 'in_progress') return 0;
+    let n = 0;
+    for (const stuid of s.rosterSnapshot) {
+      const prev = DB.attOf(sid, stuid);
+      if (prev && prev.status !== 'unmarked') continue;
+      const key = sid + ':' + stuid;
+      await DB.put('attendance', { key, sessionId: sid, studentId: stuid, status: 'present', markType: 'normal',
+        markedAt: Date.now(), lateMinutes: '', leaveType: '', leaveReason: '', recorder: S.settings.teacherName, modifiedAt: Date.now() });
+      n++;
+    }
+    if (n) await DB.log('全选到课', `${s.course} ${s.date}：未标记的 ${n} 人记为到课`);
+    return n;
   }
 
   /* ---------- 学生档案（并入点名：通过「学生档案」进入） ---------- */
@@ -1124,7 +1169,7 @@
       </div>
       <label class="label">默认点名模式</label><select class="input" id="se-mode">
         <option value="single" ${s.defaultMode === 'single' ? 'selected' : ''}>逐个点名（点姓名表示已到）</option>
-        <option value="allPresent" ${s.defaultMode === 'allPresent' ? 'selected' : ''}>一键全到 + 只标例外</option>
+        <option value="allPresent" ${s.defaultMode === 'allPresent' ? 'selected' : ''}>一开始自动全选到课 + 只标例外</option>
       </select>
       <label class="check-line"><input type="checkbox" id="se-mask" ${s.maskPhone ? 'checked' : ''}><span>列表默认脱敏联系方式</span></label>
       <button class="btn block" data-act="save-settings">保存设置</button>
@@ -1376,7 +1421,7 @@
         await DB.saveSettings(); await DB.log('初始化', `老师署名：${name}`);
         V.tab = 'home'; V.sub = null; render();
       }
-      else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render(); }
+      else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render(); }
       else if (a === 'new-class') classForm(null);
       else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
       else if (a === 'pull-class') { const c = DB.activeClass(); if (c) await syncClassFromHome(c); }
@@ -1407,29 +1452,35 @@
         if (!sid) return;
         const s = DB.sessionOf(sid);
         if (!s) return;
-        /* 已完成（如当天已点名）的课次：点卡片只打开改签菜单，不会新建记录或误撤销 */
-        if (s.status !== 'in_progress') { openStatusMenu(sid, id); return; }
         const cur = DB.attOf(sid, id)?.status || 'unmarked';
-        if (cur === 'unmarked') setStatus(sid, id, 'present', { markType: 'normal' });
-        else if (cur === 'present') setStatus(sid, id, 'unmarked', { markType: 'undo' });
-        else openStatusMenu(sid, id);
+        /* 点到阶段（进行中）：点卡片选中「到课」，再点取消；其它状态或已完成课次点卡片 → 该学生的上课表现（右上角「⋯」改签到状态） */
+        if (s.status === 'in_progress' && cur === 'unmarked') { setStatus(sid, id, 'present', { markType: 'normal' }); return; }
+        if (s.status === 'in_progress' && cur === 'present') { setStatus(sid, id, 'unmarked', { markType: 'undo' }); return; }
+        openStudentPerf(sid, id);
       }
       else if (a === 'status-menu') {
         const sid = V.sid || await ensureDraftSession();
         if (!sid) return;
         openStatusMenu(sid, id);
       }
-      else if (a === 'session-filter') { V.filter = el.dataset.key; render(); }
-      else if (a === 'all-present') {
-        U.confirm('一键全到', '将未标记的学生全部记为「到课」，已标记异常状态的学生不变。', async () => {
-          const s = DB.sessionOf(V.sid);
-          for (const stuid of s.rosterSnapshot) if (!DB.attOf(V.sid, stuid)) await setStatus(V.sid, stuid, 'present', { markType: 'normal' });
-          U.toast('已全部标为到课');
-        }, '确定');
+      else if (a === 'stat-filter') {
+        const key = el.dataset.key;
+        V.filter = V.filter === key ? 'all' : key;
+        render();
       }
-      else if (a === 'makeup-panel') openMakeupPanel(V.sid);
-      else if (a === 'finish-panel') openFinishPanel(V.sid);
-      else if (a === 'perf-panel') openPerfPanel(V.sid);
+      else if (a === 'session-filter') { V.filter = el.dataset.key || 'all'; render(); }
+      else if (a === 'all-present') {
+        const sid = V.sid || await ensureDraftSession();
+        if (!sid) return;
+        const n = await markAllPresent(sid);
+        U.toast(n ? `已全选：${n} 人记为到课` : '没有未标记的学生');
+        render();
+      }
+      else if (a === 'finish-panel') {
+        const sid = V.sid || await ensureDraftSession();
+        if (!sid) return;
+        openFinishPanel(sid);
+      }
       else if (a === 'shot-session') openSessionShot(id);
       else if (a === 'shot-matrix') {
         const c = DB.activeClass();

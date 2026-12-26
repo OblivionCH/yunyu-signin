@@ -6,10 +6,13 @@ window.U = (() => {
   const stamp = () => { const d = new Date(); return `${today()}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const maskPhone = s => { const t = String(s || '').trim(); return t.length >= 7 ? t.slice(0,3) + '****' + t.slice(-4) : t; };
+  /* 轻提示：同一时间只保留一条，避免连续操作时多条提示叠在一起挡住界面 */
   const toast = (msg, ms = 2200) => {
     const root = document.getElementById('toast-root');
+    if (!root) return;
+    root.innerHTML = '';
     const el = document.createElement('div'); el.className = 'toast'; el.textContent = msg;
-    root.appendChild(el); setTimeout(() => el.remove(), ms);
+    root.appendChild(el); setTimeout(() => { if (el.parentNode === root) el.remove(); }, ms);
   };
   const modal = (html, onMount) => {
     const root = document.getElementById('modal-root');
