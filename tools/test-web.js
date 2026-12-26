@@ -352,18 +352,14 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojRanks[0].account==='novice'`), '排行榜快照含 OJ 账号与得分');
     assert(await ev(`return window.__YS.DB.state.ojRankHistory.length===1`), '再次拉取时旧排行榜留历史快照');
 
-    console.log('13. 三向汇总、OJ 页渲染与 Excel 导出');
+    console.log('13. 三向汇总计算与 OJ 页精简（去掉排行榜与学情汇总卡片）');
     const sum = await ev(`return window.__YS.OJ.summary('306', window.__YS.DB.state.classes[0].id)`);
     assert(sum.byHomework.length === 10 && sum.byStudent.length >= 5 && sum.byProblem.length === 7, '按作业/按学生/按题目三向汇总生成');
     await ev(`document.querySelector('[data-tab="oj"]').click()`);
-    const ojViewText = await ev(`return document.querySelector('#view').textContent.slice(0,600)`);
-    assert(ojViewText.includes('wc2026秋季零基础班'), 'OJ 联动页正常渲染' + (ojViewText.includes('wc2026') ? '' : ' [view=' + ojViewText.slice(0, 200) + ' errors=' + errors.join(' | ') + ']'));
+    const ojPage = await ev(`const v=document.querySelector('#view'); const t=v.textContent; return {text:t.slice(0,800), hasName:t.includes('wc2026秋季零基础班'), accBtn:!!v.querySelector('[data-act="oj-account-manager"]'), syncBtn:!!v.querySelector('[data-act="oj-sync"]'), bind:!!v.querySelector('[data-act="oj-bind"]'), rankCard:!!v.querySelector('[data-act="oj-open-hw"]')||!!v.querySelector('[data-act="oj-export"]'), sumCard:!!v.querySelector('[data-act="oj-sum-tab"]'), sumWord:t.includes('作业与学情汇总'), rankWord:t.includes('排行榜 ·'), expWord:t.includes('导出 OJ 作业汇总'), accRow:!!v.querySelector('.oj-acc-row')};`);
+    assert(ojPage.hasName && ojPage.accBtn && ojPage.syncBtn && ojPage.bind, 'OJ 联动页正常渲染，保留拉取与账号管理入口' + (ojPage.hasName ? '' : ' [errors=' + errors.join(' | ') + ']'));
+    assert(!ojPage.rankCard && !ojPage.sumCard && !ojPage.sumWord && !ojPage.rankWord && !ojPage.expWord, 'OJ 页已删除排行榜卡片与作业与学情汇总卡片（不再放排行/学情汇总/导出）');
     await takeShot('oj');
-    await ev(`window.__captured=[]`);
-    await ev(`document.querySelector('[data-act="oj-export"]').click()`);
-    const ojbook = await ev(`return {n:window.__captured.length,name:window.__captured[0]?.name,sheets:window.__captured[0]?.wb.SheetNames,sig:window.__captured[0]?.wb.Sheets['作业汇总']?.A2?.v};`);
-    assert(ojbook.n === 1 && ojbook.sheets.length === 4, 'OJ 汇总导出 4 个 Sheet');
-    assert(ojbook.name.includes('张明') && String(ojbook.sig).includes('授课教师：张明'), 'OJ 汇总带老师署名');
 
     console.log('14. 备份恢复包含 OJ 联动数据');
     const snap2 = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
@@ -665,7 +661,7 @@ const server = http.createServer((req, res) => {
 
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click();`);
     await sleep(150);
-    assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('学生出勤明细') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常');
+    assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('出勤矩阵') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常（出勤矩阵 + 出勤概览）');
     await takeShot('stats-attendance');
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
     await sleep(120);
@@ -717,6 +713,200 @@ const server = http.createServer((req, res) => {
     const hb = await ev(`const a = window.__ysHandleBack(); const toast = document.querySelector('#toast-root').textContent; const b = window.__ysHandleBack(); return { a, toast, b };`);
     assert(hb.a === 'handled' && hb.toast.includes('再按一次') && hb.b === 'exit', '首页第一次返回提示「再按一次返回键退出应用」，第二次才退出');
     assert(await ev(`return window.__ysHandleBack() === 'handled' && document.querySelector('#toast-root').textContent.includes('再按一次')`), '退出判定后重新计时（下次返回仍需按两次）');
+
+    console.log('22. 2.9.0 签到记录删除 / 签到情况截图 / 矩阵截图唤起微信 / 新图标');
+    const iconFiles22 = ['tools/icon-source.png', 'web/img/app-icon.png', 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png', 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png'];
+    assert(iconFiles22.every(f => fs.existsSync(path.join(ROOT, f)) && fs.statSync(path.join(ROOT, f)).size > 3000), '新图标母版与自适应前景/背景位图均已生成');
+    const adaptiveXml = fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml'), 'utf8');
+    assert(adaptiveXml.includes('@mipmap/ic_launcher_background') && adaptiveXml.includes('@mipmap/ic_launcher_foreground'), '自适应图标 XML 使用新位图前景/背景层');
+
+    /* 矩阵截图（当前在 307 班统计页，已有 2 次作业 × 2 名学生矩阵） */
+    await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`const btn=document.querySelector('.matrix-card .card-t [data-act="shot-matrix"]'); return !!btn && btn.textContent.trim()==='截图'`), '矩阵卡片标题行右侧有「截图」按钮');
+    await ev(`window.__dl=[]; return true;`);
+    await ev(`document.querySelector('[data-act="shot-matrix"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('作业完成矩阵'))`, '矩阵截图下载', 60);
+    const mshot = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.matrixShot(c.id); return {w:r.width,h:r.height,n:r.hwCount,rows:r.studentCount,name:r.filename,prefix:r.dataUrl.slice(0,22),ft:window.__dl[window.__dl.length-1]}; })()`);
+    assert(mshot.prefix === 'data:image/png;base64,' && mshot.w === 750 && mshot.n === 2 && mshot.rows === 2, '矩阵截图为 Canvas 生成的 PNG（2 次作业 × 2 名学生）');
+    assert(mshot.name.includes('张明') && mshot.name.endsWith('作业完成矩阵.png') && mshot.ft.endsWith('作业完成矩阵.png'), '矩阵截图文件名含老师署名并触发下载');
+    if (process.env.SHOT) {
+      const d = await ev(`return window.__YS.EX.matrixShot(window.__YS.DB.activeClass().id).then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'matrix-shot.png'), Buffer.from(d.split(',')[1], 'base64'));
+    }
+    /* APK 内：保存相册 + 唤起微信发送（mock 原生插件） */
+    await ev(`window.Capacitor.Plugins=window.Capacitor.Plugins||{}; window.__wxSaved=null; window.__wxShared=null;
+      window.Capacitor.Plugins.SigninNative={
+        saveImage: async(o)=>{ window.__wxSaved=o; return {location:'相册 Pictures/云屿签到/'+o.name}; },
+        shareImage: async(o)=>{ window.__wxShared=o; return {ok:true, app:'wechat'}; }
+      }; window.__dl=[]; return true;`);
+    await ev(`document.querySelector('[data-act="shot-matrix"]').click(); return true;`);
+    await wait(`!!window.__wxShared`, '矩阵截图保存并唤起微信', 60);
+    const wx = await ev(`return {saveName:window.__wxSaved&&window.__wxSaved.name, savePng:(window.__wxSaved&&window.__wxSaved.dataUrl||'').slice(0,22), shareTarget:window.__wxShared&&window.__wxShared.target, shareName:window.__wxShared&&window.__wxShared.name, dl:window.__dl.length, toast:document.querySelector('#toast-root').textContent};`);
+    assert(wx.saveName && wx.saveName.endsWith('作业完成矩阵.png') && wx.savePng === 'data:image/png;base64,' && wx.shareTarget === 'wechat' && wx.shareName === wx.saveName && wx.dl === 0, '矩阵截图：先在 APK 保存到相册，再以 target=wechat 唤起微信发送（不走网页下载）');
+    assert(wx.toast.includes('截图已保存到相册') && wx.toast.includes('微信'), '提示截图已保存并正在唤起微信');
+    await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
+
+    /* 造一条历史签到记录并切到 306 班（4 名学生） */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      const c=S.classes.find(x=>x.ojClassNo==='306');
+      const stus=DB.classStudents(c.id);
+      const h={ id:'ses_hist_test', classId:c.id, course:'历史课次', date:'2026-12-20', startTime:'09:00', endTime:'10:00', room:'', teacherName:'张明', status:'finished', startedAt:1, finishedAt:2, rosterSnapshot:stus.map(x=>x.id), unmarkedPolicy:'' };
+      await DB.put('sessions',h);
+      await DB.put('attendance',{ key:h.id+':'+stus[0].id, sessionId:h.id, studentId:stus[0].id, status:'present', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'', leaveReason:'', recorder:'张明', modifiedAt:1 });
+      await DB.put('attendance',{ key:h.id+':'+stus[1].id, sessionId:h.id, studentId:stus[1].id, status:'leave', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'事假', leaveReason:'家中有事', recorder:'张明', modifiedAt:1 });
+      await DB.put('attendance',{ key:h.id+':'+stus[2].id, sessionId:h.id, studentId:stus[2].id, status:'absent', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'', leaveReason:'', recorder:'张明', modifiedAt:1 });
+      await DB.put('performance',{ key:h.id+':'+stus[0].id, sessionId:h.id, studentId:stus[0].id, tags:['积极发言'], score:'95', comment:'', updatedAt:1 });
+      S.ui.activeClassId=c.id; await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.render();
+      return c.id;
+    })()`);
+    await sleep(180);
+    const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:document.querySelectorAll('.recent-row').length, del:!!document.querySelector('.recent-row [data-act="del-session"]')};`);
+    assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 1 && sess.del, '最近课次列表每条记录带删除按钮');
+    /* 课堂出勤：学生 × 签到日期 出勤矩阵 */
+    await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
+    await sleep(150);
+    await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click(); return true;`);
+    await sleep(150);
+    const am = await ev(`return (()=>{
+      const DB=window.__YS.DB; const c=DB.activeClass(); const stus=DB.classStudents(c.id);
+      const sess=DB.state.sessions.filter(s=>s.classId===c.id&&s.status==='finished').sort((a,b)=>a.date.localeCompare(b.date)||(a.startTime||'').localeCompare(b.startTime||''));
+      const table=document.querySelector('.att-matrix');
+      const rows=table?[...table.querySelectorAll('tbody tr')]:[];
+      const heads=table?[...table.querySelectorAll('thead th')].map(x=>x.textContent.trim()):[];
+      const first=stus[0]; let att=0;
+      sess.forEach(s=>{ const a=DB.attOf(s.id,first.id); if(a&&['present','late','early'].includes(a.status)) att++; });
+      const allCells=rows.flatMap(tr=>[...tr.querySelectorAll('.att-cell')].map(x=>x.textContent.trim()));
+      return {sessN:sess.length, stuN:stus.length, rows:rows.length, heads, sum:rows[0]?.querySelector('.att-mx-sum')?.textContent.trim(), expect:att+'/'+sess.length, cells:allCells, dates:sess.map(s=>s.date.slice(5)), hasTitle:document.querySelector('#view').textContent.includes('学生 × 签到日期 出勤矩阵')};
+    })()`);
+    assert(am.hasTitle && am.rows === am.stuN && am.heads[0] === '姓名' && am.heads.length === am.sessN + 1 && am.sessN >= 2, '课堂出勤改为「学生 × 签到日期」矩阵：列为签到日期，行为学生');
+    assert(am.dates.includes('12-20') && am.heads.slice(1).join(',') === am.dates.join(','), '矩阵横向标签按签到日期从早到晚排列');
+    assert(am.sum === am.expect, '姓名下方行显示到课汇总「到课次数/总课次」（' + am.sum + '）');
+    assert(am.cells.includes('到课') && am.cells.includes('请假') && am.cells.includes('旷课'), '格子内显示当次签到情况（到课/请假/旷课等状态）');
+    await takeShot('stats-attendance-matrix');
+    await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
+    await sleep(150);
+    await ev(`document.querySelector('.stu-row-main[data-id="ses_hist_test"]').click(); return true;`);
+    await sleep(150);
+    const rec = await ev(`const v=document.querySelector('#view'); return {sub:window.__YS.V.sub, hasTop:!!v.querySelector('.sign-top'), hasTitle:v.textContent.includes('课堂签到'), hasShot:!!v.querySelector('[data-act="shot-session"]'), hasDel:!!v.querySelector('[data-act="del-session"]'), exportBtn:!!v.querySelector('[data-act="export-session"]'), exportText:v.textContent.includes('导出本次签到表'), course:v.textContent.includes('历史课次')};`);
+    await takeShot('record-view');
+    assert(rec.sub === 'session' && rec.course && !rec.hasTop && !rec.hasTitle, '签到记录详情：顶部不再显示「课堂签到」行');
+    assert(rec.hasShot && rec.hasDel && !rec.exportBtn && !rec.exportText, '去掉「导出本次签到表（Excel）」按钮及功能，底部改为截图与删除按钮');
+    await ev(`document.querySelector('.sign-foot').scrollIntoView({block:'end'}); return true;`);
+    await takeShot('record-foot');
+    await ev(`document.querySelector('[data-act="shot-session"]').click(); return true;`);
+    await wait(`(()=>{const img=document.querySelector('.modal .shot-img'); return img && img.complete && img.naturalWidth>0;})()`, '签到情况截图预览', 60);
+    const shotInfo = await ev(`const img=document.querySelector('.shot-img'); const m=document.querySelector('.modal'); return {w:img.naturalWidth,h:img.naturalHeight,src:img.src.slice(0,22),meta:m.querySelector('.shot-meta')?.textContent||'',save:m.querySelector('[data-act="shot-save"]')?.textContent||''};`);
+    assert(shotInfo.src === 'data:image/png;base64,' && shotInfo.w === 750 && shotInfo.h > 600 && shotInfo.save === '下载图片', '截图按钮生成「签到情况」PNG 预览（含保存/下载操作）');
+    const sres = await ev(`return window.__YS.EX.sessionShot('ses_hist_test').then(r=>({st:r.stats, total:window.__YS.DB.classStudents(window.__YS.DB.sessionOf('ses_hist_test').classId).length}))`);
+    assert(sres.st.expected === sres.total && sres.st.present === 1 && sres.st.leave === 1 && sres.st.absent === 1 && sres.st.unmarked === sres.total - 3, '签到情况截图统计与应到人数一致（已到 1、请假 1、旷课 1，其余未标记）');
+    if (process.env.SHOT) {
+      const d = await ev(`return window.__YS.EX.sessionShot('ses_hist_test').then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'session-shot.png'), Buffer.from(d.split(',')[1], 'base64'));
+    }
+    await ev(`window.__dl=[]; document.querySelector('[data-act="shot-save"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return window.__dl.length===1 && window.__dl[0].includes('签到情况') && window.__dl[0].endsWith('.png')`), '点「下载图片」导出签到情况 PNG');
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(100);
+
+    /* 删除记录：取消不删，确认后连同签到与表现一并清除 */
+    await ev(`document.querySelector('#view [data-act="del-session"]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('删除签到记录') && document.querySelector('.modal').textContent.includes('历史课次')`), '删除签到记录先弹窗确认并说明会删掉该次签到与课堂表现');
+    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !!window.__YS.DB.sessionOf('ses_hist_test') && window.__YS.V.sub==='session'`), '取消删除保留记录');
+    await ev(`document.querySelector('#view [data-act="del-session"]').click(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await sleep(250);
+    const afterDel = await ev(`return {s:!!window.__YS.DB.sessionOf('ses_hist_test'), att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, sub:window.__YS.V.sub, home:!!document.querySelector('.sign-card')};`);
+    assert(!afterDel.s && afterDel.att === 0 && afterDel.perf === 0 && afterDel.sub === null && afterDel.home, '确认删除后记录、签到与表现一并清除并回到点名首页');
+
+    /* 最近课次列表行内删除 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB; const c=DB.activeClass(); await DB.put('sessions',{ id:'ses_hist_del', classId:c.id, course:'待删课次', date:'2026-12-19', startTime:'09:00', endTime:'', room:'', teacherName:'张明', status:'finished', startedAt:1, finishedAt:2, rosterSnapshot:DB.classStudents(c.id).map(x=>x.id), unmarkedPolicy:'' }); window.__YS.render(); return true; })()`);
+    await sleep(150);
+    await ev(`document.querySelector('.recent-row [data-act="del-session"][data-id="ses_hist_del"]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('待删课次')`), '列表行内删除同样弹窗确认');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await sleep(200);
+    assert(await ev(`return !window.__YS.DB.sessionOf('ses_hist_del') && !document.querySelector('.recent-row [data-id="ses_hist_del"]')`), '列表行内删除移除该条记录');
+
+    console.log('23. 2.9.0 OJ 多账号凭证（添加 / 切换 / 删除 / 升级迁移）');
+    await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, b=OJ.bridge();
+      localStorage.removeItem('signin_oj_accounts');
+      window.__ojJar='PHPSESSID=old_novice; uid=1';
+      window.__ojLoginCalls=[]; window.__ojSetCalls=[];
+      b.getCookies=async()=>({ok:true, cookies:window.__ojJar});
+      b.setCookies=async(o)=>{ window.__ojSetCalls.push(o); window.__ojJar=o.cookies||''; return {ok:true, count:1}; };
+      b.loginAccount=async(o)=>{ window.__ojLoginCalls.push(o);
+        if(o.prefillUser==='cancelme') return {ok:false, reason:'user_canceled'};
+        window.__ojJar='PHPSESSID=new_'+o.prefillUser+'; uid=2';
+        return {ok:true, loggedIn:true, cookies:window.__ojJar}; };
+      return true;
+    })()`);
+    const mig1 = await ev(`return (async()=>{ const OJ=window.__YS.OJ; const a=await OJ.ensureCurrentAccount(); return {n:a.length, name:a[0]&&a[0].name, ck:a[0]&&a[0].cookies, saved:JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]').length}; })()`);
+    assert(mig1.n === 1 && mig1.name === 'novice' && mig1.ck.includes('old_novice') && mig1.saved === 1, '升级迁移：老版本已登录的 Cookie 自动保存为当前账号 novice 的凭证');
+    const mig2 = await ev(`return (async()=>{ window.__ojJar='PHPSESSID=changed_elsewhere'; const a=await window.__YS.OJ.ensureCurrentAccount(); return {n:a.length, ck:a[0].cookies}; })()`);
+    assert(mig2.n === 1 && mig2.ck.includes('old_novice'), '已有账号凭证时再次启动不覆盖已保存凭证');
+
+    await ev(`window.__ojJar='PHPSESSID=old_novice; uid=1'; document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await sleep(150);
+    const set1 = await ev(`const c=document.querySelector('#oj-acc-card'); return {text:c.textContent, add:!!c.querySelector('[data-act="oj-add-account"]'), rows:[...c.querySelectorAll('.oj-acc-row')].map(x=>({name:x.querySelector('b')?.textContent, active:x.classList.contains('active')})), noSwitchWord:!c.textContent.includes('切换 OJ 账号')};`);
+    assert(set1.add && set1.noSwitchWord && set1.rows.length === 1 && set1.rows[0].name === 'novice' && set1.rows[0].active, '设置 · OJ 联动改为账号凭证列表 +「添加账号」（不再是「切换 OJ 账号」）');
+    await ev(`document.querySelector('[data-act="oj-add-account"]').click(); return true;`);
+    await wait(`document.querySelector('#oj-acc-name')`, '添加 OJ 账号弹窗');
+    await takeShot('settings-oj-add');
+    await ev(`document.querySelector('#oj-acc-name').value='teacher02'; document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===2 && window.__YS.DB.state.settings.ojDefaultAccount==='teacher02' && !document.querySelector('.modal'); })()`, '添加账号并保存凭证', 80);
+    const add1 = await ev(`const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return {names:l.map(x=>x.name), ck:l.find(x=>x.name==='teacher02')?.cookies, created:l.find(x=>x.name==='teacher02')?.createdAt>0, call:window.__ojLoginCalls[0], jar:window.__ojJar};`);
+    assert(add1.names.join(',') === 'novice,teacher02' && add1.ck.includes('new_teacher02') && add1.created && add1.jar.includes('new_teacher02'), '添加账号：登录后保存 Cookie 凭证并设为当前账号');
+    assert(add1.call && add1.call.prefillUser === 'teacher02' && /\/login$/.test(add1.call.loginUrl || ''), '添加账号打开 OJ 登录页并预填账号名');
+
+    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await sleep(130);
+    const set2 = await ev(`return [...document.querySelector('#oj-acc-card').querySelectorAll('.oj-acc-row')].map(x=>({name:x.querySelector('b')?.textContent, active:x.classList.contains('active'), del:!!x.querySelector('.oj-acc-del')}));`);
+    assert(set2.length === 2 && set2.find(x => x.name === 'teacher02').active && !set2.find(x => x.name === 'novice').active && set2.every(x => x.del), '设置页列出已保存的多个账号并标记当前账号，每个都可切换/删除');
+    await takeShot('settings-oj-accounts');
+    await ev(`document.querySelector('.oj-acc-main[data-name="novice"]').click(); return true;`);
+    await wait(`window.__YS.DB.state.settings.ojDefaultAccount==='novice' && window.__ojJar.includes('old_novice')`, '切换到已保存的 novice 账号', 80);
+    const sw = await ev(`return {loginCalls:window.__ojLoginCalls.length, setCalls:window.__ojSetCalls.map(x=>x.cookies), rows:JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]').map(x=>x.name), toast:document.querySelector('#toast-root').textContent};`);
+    assert(sw.loginCalls === 1 && sw.setCalls.length === 1 && sw.setCalls[0].includes('old_novice'), '切换账号直接把该账号凭证写回 WebView，不重新打开登录页');
+    assert(sw.rows.join(',') === 'novice,teacher02' && sw.toast.includes('已切换到账号 novice'), '切换后保留全部账号凭证并提示已切换');
+
+    await ev(`document.querySelector('#oj-acc-card .oj-acc-del[data-name="teacher02"]').click(); return true;`);
+    await sleep(130);
+    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('teacher02') && document.querySelector('.modal').textContent.includes('删除账号凭证')`), '删除账号凭证先弹窗确认');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]').length===1`, '删除非当前账号凭证', 80);
+    assert(await ev(`const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===1 && l[0].name==='novice' && window.__YS.DB.state.settings.ojDefaultAccount==='novice'`), '删除非当前账号不影响当前账号');
+    await ev(`document.querySelector('#oj-acc-card .oj-acc-del[data-name="novice"]').click(); return true;`);
+    await sleep(130);
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]').length===0 && !document.querySelector('.modal')`, '删除当前账号凭证', 80);
+    assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount==='novice' && window.__ojJar==='' && window.__ojSetCalls[window.__ojSetCalls.length-1].cookies===''`), '删除最后一个账号后清空登录态并回到默认账号名 novice');
+
+    await ev(`document.querySelector('[data-tab="oj"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return document.querySelector('#view').textContent.includes('已保存 0 个账号凭证')`), 'OJ 联动页显示当前账号与已保存凭证数');
+    await ev(`document.querySelector('[data-act="oj-account-manager"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, 'OJ 页账号管理弹窗');
+    assert(await ev(`return document.querySelector('.modal').textContent.includes('还没有保存的账号凭证')`), '账号管理弹窗在无凭证时给出说明');
+    await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
+    await wait(`document.querySelector('#oj-acc-name')`, '从 OJ 页添加账号弹窗');
+    await ev(`document.querySelector('#oj-acc-name').value='teacher03'; document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===1 && l[0].name==='teacher03' && window.__YS.DB.state.settings.ojDefaultAccount==='teacher03' && !document.querySelector('.modal'); })()`, '从 OJ 页添加账号凭证', 80);
+    const ojAcc = await ev(`return {cur:document.querySelector('#view').textContent.includes('当前 OJ 账号 teacher03'), cnt:document.querySelector('#view').textContent.includes('已保存 1 个账号凭证')};`);
+    assert(ojAcc.cur && ojAcc.cnt, 'OJ 联动页显示新添加的当前账号 teacher03 与已保存凭证数');
+    await sleep(120);
+    await takeShot('oj-accounts');
+    const cancelRes = await ev(`return (async()=>{ window.__ojJar='PHPSESSID=new_teacher03'; try{ await window.__YS.OJ.addAccount('cancelme'); return {ok:true}; }catch(e){ return {code:e.code, msg:e.message, jar:window.__ojJar, names:window.__YS.OJ.listAccounts().map(x=>x.name), loginCalls:window.__ojLoginCalls.length}; } })()`);
+    assert(cancelRes.code === 'CANCELED' && cancelRes.jar.includes('new_teacher03') && cancelRes.names.join(',') === 'teacher03' && cancelRes.loginCalls === 3, '取消添加账号：不保存凭证，并恢复原来当前账号的登录态');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

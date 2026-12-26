@@ -1,11 +1,17 @@
 package club.yunyu.signin;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -16,6 +22,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -49,6 +56,111 @@ public class SigninNativePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("获取版本失败", e);
         }
+    }
+
+    /* 签到情况截图：保存为 PNG（Android 10+ 写入相册 Pictures/云屿签到，旧系统写入应用图片目录并通知相册扫描） */
+    @PluginMethod
+    public void saveImage(PluginCall call) {
+        String dataUrl = call.getString("dataUrl");
+        String name = call.getString("name", "yunyu-signin.png");
+        if (dataUrl == null || dataUrl.isEmpty()) { call.reject("缺少图片数据"); return; }
+        try {
+            byte[] bytes = decodePng(dataUrl);
+            name = safeImageName(name);
+            Context ctx = getContext();
+            JSObject ret = new JSObject();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = ctx.getContentResolver();
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/云屿签到");
+                cv.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new Exception("无法在相册创建文件");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new Exception("无法写入相册");
+                    out.write(bytes);
+                }
+                cv.clear();
+                cv.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, cv, null, null);
+                ret.put("location", "相册 Pictures/云屿签到/" + name);
+            } else {
+                File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+                if (dir == null) dir = new File(ctx.getFilesDir(), "pictures");
+                if (!dir.exists()) dir.mkdirs();
+                File outFile = new File(dir, name);
+                try (FileOutputStream out = new FileOutputStream(outFile)) { out.write(bytes); }
+                MediaScannerConnection.scanFile(ctx, new String[]{outFile.getAbsolutePath()}, new String[]{"image/png"}, null);
+                ret.put("location", outFile.getAbsolutePath());
+            }
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("保存图片失败：" + e.getMessage(), e);
+        }
+    }
+
+    /* 签到情况截图：写入缓存后调起分享；target=wechat 时优先直接唤起微信发送，未安装则回退系统分享面板 */
+    @PluginMethod
+    public void shareImage(PluginCall call) {
+        String dataUrl = call.getString("dataUrl");
+        String name = call.getString("name", "yunyu-signin.png");
+        String target = call.getString("target", "");
+        if (dataUrl == null || dataUrl.isEmpty()) { call.reject("缺少图片数据"); return; }
+        try {
+            byte[] bytes = decodePng(dataUrl);
+            name = safeImageName(name);
+            Context ctx = getContext();
+            File dir = new File(ctx.getCacheDir(), "share");
+            if (!dir.exists()) dir.mkdirs();
+            File file = new File(dir, name);
+            try (FileOutputStream out = new FileOutputStream(file)) { out.write(bytes); }
+            Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            JSObject ret = new JSObject();
+            boolean sent = false;
+            if ("wechat".equalsIgnoreCase(target)) {
+                try {
+                    Intent wx = new Intent(send);
+                    wx.setPackage("com.tencent.mm");
+                    wx.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(wx);
+                    sent = true;
+                    ret.put("app", "wechat");
+                } catch (Exception ignore) { sent = false; }
+            }
+            if (!sent) {
+                Intent chooser = Intent.createChooser(send, "分享签到情况截图");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(chooser);
+                ret.put("app", "chooser");
+            }
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("分享失败：" + e.getMessage(), e);
+        }
+    }
+
+    private static byte[] decodePng(String dataUrl) throws Exception {
+        String payload = dataUrl;
+        int comma = payload.indexOf(',');
+        if (comma >= 0) payload = payload.substring(comma + 1);
+        byte[] bytes = Base64.decode(payload, Base64.DEFAULT);
+        if (bytes == null || bytes.length == 0) throw new Exception("图片数据为空");
+        return bytes;
+    }
+
+    private static String safeImageName(String name) {
+        if (name == null) name = "yunyu-signin.png";
+        name = name.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+        if (name.length() > 80) name = name.substring(name.length() - 80);
+        if (!name.toLowerCase().endsWith(".png")) name += ".png";
+        return name;
     }
 
     @PluginMethod

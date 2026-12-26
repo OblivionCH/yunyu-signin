@@ -124,7 +124,7 @@
         <button class="btn" data-act="new-class">＋ 创建班级</button>
         <button class="btn secondary" data-act="pick-oj-class">从我的 OJ 班级选择</button>
       </div>
-      <p class="home-empty-tip">默认使用 OJ 账号 novice，可在「OJ」页切换账号</p>
+      <p class="home-empty-tip">默认使用 OJ 账号 novice，可在「设置」页添加并切换 OJ 账号</p>
     </div>`;
     const stus = DB.classStudents(c.id);
     const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
@@ -148,11 +148,14 @@
       <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
       <div class="fold-body student-list">${recent.map(s => {
         const k = countOf(s.id);
-        return `<button class="stu-row" data-act="open-session" data-id="${s.id}">
-          <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
-          <div class="stu-meta">${s.date} ${U.esc(s.startTime || '')} · 到课 ${k.present + k.late} / ${s.rosterSnapshot.length}</div></div>
-          ${s.status === 'in_progress' ? '<span class="badge late">进行中</span>' : '<span class="badge present">已完成</span>'}
-        </button>`;
+        return `<div class="stu-row recent-row">
+          <button class="stu-row-main" data-act="open-session" data-id="${s.id}">
+            <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
+            <div class="stu-meta">${s.date} ${U.esc(s.startTime || '')} · 到课 ${k.present + k.late} / ${s.rosterSnapshot.length}</div></div>
+            ${s.status === 'in_progress' ? '<span class="badge late">进行中</span>' : '<span class="badge present">已完成</span>'}
+          </button>
+          <button class="stu-row-del" data-act="del-session" data-id="${s.id}" title="删除该条签到记录" aria-label="删除该条签到记录">删除</button>
+        </div>`;
       }).join('')}</div>
     </details>`;
   }
@@ -239,6 +242,82 @@
     return k;
   }
 
+  /* ---------- 删除签到记录 / 签到情况截图 ---------- */
+  async function deleteSession(sid) {
+    const s = DB.sessionOf(sid);
+    if (!s) return null;
+    const att = S.attendance.filter(a => a.sessionId === sid);
+    const perf = S.performance.filter(p => p.sessionId === sid);
+    for (const a of att) await DB.del('attendance', a.key);
+    for (const p of perf) await DB.del('performance', p.key);
+    await DB.del('sessions', sid);
+    await DB.log('删除签到记录', `${s.date} ${s.course}（同步删除签到 ${att.length} 条、课堂表现 ${perf.length} 条）`);
+    return s;
+  }
+
+  async function openSessionShot(sid) {
+    const s = DB.sessionOf(sid);
+    if (!s) { U.toast('课次不存在'); return; }
+    let shot;
+    try { shot = await EX.sessionShot(sid); }
+    catch (e) { U.toast('截图失败：' + (e.message || e)); return; }
+    const native = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SigninNative);
+    U.modal(`<h3>签到情况截图</h3>
+      <div class="shot-preview"><img class="shot-img" src="${shot.dataUrl}" alt="签到情况截图"></div>
+      <p class="muted small shot-meta">${U.esc(s.date)} ${U.esc(s.course)} · ${shot.width}×${shot.height} PNG${native ? '' : ' · 点击下方按钮下载图片'}</p>
+      <div class="modal-foot">
+        <button class="btn secondary" data-close>关闭</button>
+        ${native ? '<button class="btn secondary" data-act="shot-share">分享</button>' : ''}
+        <button class="btn" data-act="shot-save">${native ? '保存到相册' : '下载图片'}</button>
+      </div>`, m => {
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      const np = native ? window.Capacitor.Plugins.SigninNative : null;
+      const saveBtn = m.querySelector('[data-act="shot-save"]');
+      saveBtn.onclick = async () => {
+        if (!np) {
+          downloadDataUrl(shot.dataUrl, shot.filename);
+          U.toast('已下载 ' + shot.filename);
+          return;
+        }
+        saveBtn.disabled = true;
+        try {
+          const r = await np.saveImage({ dataUrl: shot.dataUrl, name: shot.filename });
+          U.toast(r && r.location ? '已保存：' + r.location : '已保存到相册');
+        } catch (e) { U.toast('保存失败：' + (e.message || e)); }
+        finally { saveBtn.disabled = false; }
+      };
+      const shareBtn = m.querySelector('[data-act="shot-share"]');
+      if (shareBtn) shareBtn.onclick = async () => {
+        try { await np.shareImage({ dataUrl: shot.dataUrl, name: shot.filename }); }
+        catch (e) { U.toast('分享失败：' + (e.message || e)); }
+      };
+    });
+  }
+
+  function downloadDataUrl(dataUrl, filename) {
+    const a = document.createElement('a');
+    a.href = dataUrl; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  /* 截图保存并唤起微信发送：APK 内写入相册并调起微信；浏览器预览回退为下载 PNG */
+  async function saveShotAndWechat(shot) {
+    const np = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SigninNative;
+    if (np && typeof np.saveImage === 'function' && typeof np.shareImage === 'function') {
+      let saved = false;
+      try { await np.saveImage({ dataUrl: shot.dataUrl, name: shot.filename }); saved = true; } catch (_) {}
+      try {
+        const r = await np.shareImage({ dataUrl: shot.dataUrl, name: shot.filename, target: 'wechat' });
+        let msg = saved ? '截图已保存到相册' : '已生成矩阵截图';
+        msg += (r && r.app === 'wechat') ? '，正在唤起微信发送' : '，未检测到微信，已打开系统分享';
+        U.toast(msg);
+      } catch (e) { U.toast('唤起微信失败：' + (e.message || e)); }
+      return;
+    }
+    downloadDataUrl(shot.dataUrl, shot.filename);
+    U.toast('已下载矩阵截图（APK 内会保存相册并唤起微信发送）');
+  }
+
   /* ---------- 点名面板（进行中的课次直接嵌入首页，历史课次走 V.sub='session'） ---------- */
   function renderSession(sid) {
     const s = DB.sessionOf(sid);
@@ -258,11 +337,14 @@
     else if (V.filter === 'present') rows = rows.filter(st => ['present', 'late'].includes(DB.attOf(sid, st.id)?.status));
     else if (V.filter === 'abnormal') rows = rows.filter(st => ['leave', 'absent', 'early'].includes(DB.attOf(sid, st.id)?.status));
     const filters = [['all', '全部'], ['unmarked', '未标记'], ['present', '已到'], ['abnormal', '异常']];
-    const hint = finished
-      ? '今日点名已完成（一天只记录一次）；点卡片或右上角「⋯」可改签状态'
-      : '点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课';
+    const isRecord = V.sub === 'session';
+    const hint = isRecord
+      ? '该次点名记录；点卡片或右上角「⋯」可改签状态'
+      : (finished
+        ? '今日点名已完成（一天只记录一次）；点卡片或右上角「⋯」可改签状态'
+        : '点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课');
     return `<div class="card sign-card ${finished ? 'is-finished' : ''}">
-      ${signTopHtml(c, DB.classStudents(c.id))}${homeBanner()}
+      ${isRecord ? '' : signTopHtml(c, DB.classStudents(c.id)) + homeBanner()}
       <div class="session-bar">
         <div class="session-info">
           <div class="session-course">${U.esc(s.course)}</div>
@@ -294,7 +376,10 @@
           return studentCard(st, { status: stt, title: note });
         }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
-      <div class="sign-foot"><button class="link-btn" data-act="export-session" data-id="${sid}">导出本次签到表（Excel）</button></div>
+      <div class="sign-foot">
+        <button class="link-btn shot-btn" data-act="shot-session" data-id="${sid}">截图签到情况</button>
+        <button class="link-btn danger" data-act="del-session" data-id="${sid}">删除本次记录</button>
+      </div>
     </div>`;
   }
 
@@ -551,20 +636,28 @@
     return `${seg}${sub === 'homework' ? renderStatsHomework(c) : renderStatsAttendance(c)}`;
   }
 
+  /* 课堂出勤：参考「学生 × 作业 完成矩阵」，横向为签到日期，格内为当次签到情况；
+   * 姓名下方显示到课汇总「到课次数/总课次」（到课含迟到、早退）。 */
   function renderStatsAttendance(c) {
     const stus = DB.classStudents(c.id);
-    const sessions = S.sessions.filter(s => s.classId === c.id && s.status === 'finished').sort((a, b) => b.date.localeCompare(a.date));
+    const sessions = S.sessions.filter(s => s.classId === c.id && s.status === 'finished')
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+    const LABEL = { present: '到课', late: '迟到', early: '早退', leave: '请假', absent: '旷课', exempt: '免考勤', unmarked: '未标记', nodata: '—' };
     const rows = stus.map(st => {
       let present = 0, late = 0, leave = 0, absent = 0, unmarked = 0, sum = 0, n = 0;
-      sessions.forEach(s => {
-        const a = DB.attOf(s.id, st.id); const k = a?.status || 'unmarked';
+      const cells = sessions.map(s => {
+        const inRoster = s.rosterSnapshot.includes(st.id);
+        const a = DB.attOf(s.id, st.id);
+        const k = inRoster ? (a?.status || 'unmarked') : 'nodata';
         if (k === 'present') present++; else if (k === 'late' || k === 'early') late++; else if (k === 'leave') leave++;
-        else if (k === 'absent') absent++; else unmarked++;
+        else if (k === 'absent') absent++; else if (k === 'unmarked') unmarked++;
         const p = DB.perfOf(s.id, st.id); if (p && p.score !== '' && p.score != null) { sum += Number(p.score) || 0; n++; }
+        return { s, k };
       });
       const counted = present + late + leave + absent;
-      const streak = (() => { let c2 = 0; for (const s of sessions) { if (DB.attOf(s.id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
-      return { st, present, late, leave, absent, unmarked, rate: counted ? Math.round((present + late) / counted * 100) : null, avg: n ? (sum / n).toFixed(1) : '-', streak };
+      const attended = present + late;   // 到课 = 到课 + 迟到/早退
+      const streak = (() => { let c2 = 0; for (let i = sessions.length - 1; i >= 0; i--) { if (DB.attOf(sessions[i].id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
+      return { st, present, late, leave, absent, unmarked, attended, total: sessions.length, cells, rate: counted ? Math.round((present + late) / counted * 100) : null, avg: n ? (sum / n).toFixed(1) : '-', streak };
     });
     const avgRate = (() => { const r = rows.filter(x => x.rate != null); return r.length ? Math.round(r.reduce((a, b) => a + b.rate, 0) / r.length) : null; })();
     const warn = rows.filter(x => x.streak >= 2 || (x.rate != null && x.rate < 80));
@@ -583,19 +676,23 @@
         <div class="att-main"><div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.st)}</span>
           ${x.rate != null ? `<span class="rate ${x.rate < 80 ? 'low' : ''}">${x.rate}%</span>` : ''}
           ${x.streak >= 2 ? `<span class="badge absent">连续缺勤 ${x.streak} 次</span>` : ''}</div>
-          <div class="sum-meta">到课 <b>${x.present}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b>${x.avg !== '-' ? ' · 表现均分 <b>' + U.esc(x.avg) + '</b>' : ''}</div>
+          <div class="sum-meta">到课 <b>${x.attended}/${x.total}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b>${x.avg !== '-' ? ' · 表现均分 <b>' + U.esc(x.avg) + '</b>' : ''}</div>
         </div>
       </div>`).join('')}</div>
     </div>` : ''}
-    <div class="card"><h3 class="card-t">学生出勤明细 <span class="muted small">${stus.length} 人 · 到课率 =（到课+迟到）/ 已标记</span></h3>
-      <div class="att-list">${rows.length ? rows.map(x => `<div class="att-row">
-        <div class="att-main">
-          <div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.st)}</span>
-            ${x.rate != null ? `<span class="rate ${x.rate < 80 ? 'low' : (x.rate >= 95 ? '' : 'mid')}">${x.rate}%</span>` : '<span class="rate">—</span>'}
-            ${x.streak >= 2 ? `<span class="badge absent">连续缺勤 ${x.streak} 次</span>` : ''}</div>
-          <div class="sum-meta">到课 <b>${x.present}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b> · 未标记 <b>${x.unmarked}</b> · 表现均分 <b>${U.esc(x.avg)}</b></div>
-        </div>
-      </div>`).join('') : '<div class="empty">暂无学生</div>'}</div>
+    <div class="card matrix-card att-mx-card">
+      <h3 class="card-t">学生 × 签到日期 出勤矩阵 <span class="muted small">${sessions.length} 次课 · ${stus.length} 人</span></h3>
+      ${sessions.length ? `
+      <div class="muted small" style="margin:-4px 0 8px">横向为签到的日期，格内为该生当次签到情况；姓名下方 <b>到课/总课次</b>（到课含迟到、早退）</div>
+      <div class="scroll-x"><table class="matrix-table att-matrix">
+        <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
+        <tbody>${rows.length ? rows.map(x => `<tr>
+          <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))}">${U.stuNameHtml(x.st)}</div><div class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}" title="总计 ${x.total} 次课，到课 ${x.attended} 次">${x.attended}/${x.total}</div></td>
+          ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (LABEL[cell.k] || ''))}">${U.esc(LABEL[cell.k] || '—')}</span></td>`).join('')}
+        </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
+      </table></div>
+      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>到课</span><span><i class="mx-dot partial"></i>迟到/早退</span><span><i class="mx-dot leave"></i>请假</span><span><i class="mx-dot none"></i>旷课</span><span><i class="mx-dot unmarked"></i>未标记</span></div>`
+      : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤矩阵。</div>'}
     </div>`;
   }
 
@@ -743,7 +840,9 @@
     if (!snapped.length) return '';
     const order = snapped.map(h => h.hwId);
     return `<div class="card matrix-card">
-      <h3 class="card-t">学生 × 作业 完成矩阵</h3>
+      <h3 class="card-t">学生 × 作业 完成矩阵
+        <button class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
+      </h3>
       <div class="muted small" style="margin:-4px 0 8px">格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细</div>
       <div class="scroll-x"><table class="matrix-table">
         <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
@@ -801,27 +900,19 @@
     const bindings = st.ojClasses;
     const curNo = V.ojClassNo || st.ui.ojClassNo || (bindings[0] && bindings[0].id) || '';
     const binding = bindings.find(b => b.id === curNo) || null;
-    const hws = st.ojHomeworks.filter(h => String(h.classNo) === String(curNo))
-      .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || ''));
-    const hwId = st.ui.ojHwId || (hws[0] && hws[0].hwId) || '';
-    const ranks = st.ojRanks.filter(r => r.hwId === hwId).sort((a, b) => Number(a.rank || 999) - Number(b.rank || 999));
-    const curHw = hws.find(h => h.hwId === hwId) || null;
-    const cols = (ranks[0] && ranks[0].columns) || (curHw && curHw.problems) || [];
-    const sum = OJ.summary(curNo, binding && binding.localClassId);
     const native = OJ.isNative();
+    const accs = OJ.listAccounts ? OJ.listAccounts() : [];
+    const activeAcc = st.settings.ojDefaultAccount || 'novice';
     const lastLogs = st.ojSyncLogs.slice(-8).reverse();
-    const boundStudents = st.students.filter(s => s.ojAccount);
-    const unboundRanks = ranks.filter(r => !boundStudents.some(s => s.ojAccount === r.account));
 
     return `
       <div class="card">
         <h3 class="card-t">OJ 联动 <span class="badge ${native ? 'present' : ''}">${native ? 'APK 已就绪' : '仅查看本机快照'}</span></h3>
         <p class="muted small">站点：${U.esc(st.settings.ojBaseUrl)}｜班级链接：${U.esc(OJ.urlOf.class(curNo || '{class_id}'))}</p>
-        <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜。默认使用 OJ 账号 <b>${U.esc(st.settings.ojDefaultAccount || 'novice')}</b>，首次验证后保持登录；只读网站数据，不修改网站。</p>
-        <p class="muted small">每次作业的题目完成情况与排行榜快照已在「统计 → 作业完成」中统一查看和同步。</p>
+        <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜，数据统一在「统计 → 作业完成」查看。当前 OJ 账号 <b>${U.esc(activeAcc)}</b>（已保存 ${accs.length} 个账号凭证）；只读网站数据，不修改网站。</p>
         <div class="btn-grid" style="margin-top:10px">
           <button class="btn" data-act="oj-sync" data-id="${U.esc(curNo)}" ${curNo ? '' : 'disabled'}>重新拉取班级数据</button>
-          <button class="btn secondary" data-act="oj-login">切换 OJ 账号</button>
+          <button class="btn secondary" data-act="oj-account-manager">账号管理 / 添加</button>
         </div>
         ${V.ojMsg ? `<div class="banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}" style="margin-top:10px;margin-bottom:0">${U.esc(V.ojMsg)}</div>` : ''}
       </div>
@@ -845,43 +936,6 @@
             <button class="status-btn" data-act="oj-del-bind" data-id="${U.esc(b.id)}" title="解绑">×</button>
           </div>`).join('')}</div>` : '<div class="empty">还没有绑定班级号</div>'}
         ${binding && binding.diffs && binding.diffs.length ? `<p class="muted small">⚠ 有 ${binding.diffs.length} 处「网站姓名 ≠ 本机姓名」，默认保留本机值，点上方「差异」逐项选择。</p>` : ''}
-      </div>
-
-      ${curHw ? `<div class="card">
-        <h3 class="card-t">排行榜 · ${U.esc(curHw.name)} <span class="muted small">${ranks.length} 人</span></h3>
-        <div class="row wrap" style="margin-bottom:8px">
-          <button class="btn sm secondary" data-act="oj-open-hw" data-id="${U.esc(curHw.hwId)}">刷新排行榜</button>
-          ${ranks[0] ? `<span class="muted small">快照：${new Date(ranks[0].capturedAt).toLocaleString('zh-CN')}</span>` : ''}
-        </div>
-        ${ranks.length ? `<div class="scroll-x"><table><thead><tr><th>#</th><th>姓名</th><th>OJ账号</th><th>总分</th>${cols.slice(0, 8).map(c => `<th>${U.esc(String(c.label || c.title || c.key).slice(0, 8))}</th>`).join('')}</tr></thead>
-          <tbody>${ranks.map(r => `<tr>
-            <td>${U.esc(r.rank)}</td><td>${U.esc(r.name)}</td><td>${U.esc(r.account || '')}</td><td><b>${r.score === '' ? '-' : U.esc(r.score)}</b></td>
-            ${cols.slice(0, 8).map(c => `<td>${U.esc((r.problems && (r.problems[c.key] ?? r.problems[c.index])) || '') || '—'}</td>`).join('')}
-          </tr>`).join('')}</tbody></table></div>` : '<div class="empty">该作业尚无排行榜快照</div>'}
-        ${unboundRanks.length ? `<p class="muted small">⚠ 排行榜中有 ${unboundRanks.length} 人未关联本机学生档案（${unboundRanks.slice(0, 5).map(r => U.esc(r.ojUsername || r.name)).join('、')}），不计入本机完成率分母。</p>` : ''}
-      </div>` : ''}
-
-      <div class="card">
-        <h3 class="card-t">作业与学情汇总 <span class="muted small">本机关联 ${sum.boundCount} / ${sum.studentCount} 人</span></h3>
-        <div class="filter-row">
-          ${[['homework', '按作业'], ['student', '按学生'], ['problem', '按题目']].map(([k, l]) => `<button class="chip ${(st.ui.ojSummary || 'homework') === k ? 'active' : ''}" data-act="oj-sum-tab" data-key="${k}">${l}</button>`).join('')}
-        </div>
-        ${(st.ui.ojSummary || 'homework') === 'homework' ? `
-          <div class="scroll-x"><table><thead><tr><th>作业</th><th>排行人数</th><th>已关联</th><th>参与率</th><th>均分</th><th>未交名单</th></tr></thead>
-          <tbody>${sum.byHomework.length ? sum.byHomework.map(h => `<tr>
-            <td>${U.esc(h.name)}</td><td>${h.rankUsers}</td><td>${h.bound}</td><td>${h.participateRate == null ? '-' : h.participateRate + '%'}</td><td>${U.esc(h.avgScore)}</td>
-            <td>${U.esc(h.missingNames.join('、') || '无')}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">暂无作业快照</td></tr>'}</tbody></table></div>` : ''}
-        ${(st.ui.ojSummary || 'homework') === 'student' ? `
-          <div class="scroll-x"><table><thead><tr><th>姓名</th><th>OJ账号</th><th>出勤率</th><th>作业参与</th><th>均分</th><th>关注</th></tr></thead>
-          <tbody>${sum.byStudent.length ? sum.byStudent.map(x => `<tr>
-            <td>${U.stuNameHtml(x.student)}</td><td>${U.esc(x.student.ojAccount || '未关联')}</td>
-            <td>${x.attendanceRate == null ? '-' : x.attendanceRate + '%'}</td><td>${x.hwJoined}/${x.hwTotal}</td><td>${U.esc(x.avgScore)}</td>
-            <td>${x.followUp ? '<span class="badge absent">缺勤+作业落后</span>' : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">暂无本机学生</td></tr>'}</tbody></table></div>` : ''}
-        ${(st.ui.ojSummary || 'homework') === 'problem' ? `
-          <div class="scroll-x"><table><thead><tr><th>题号</th><th>题目</th><th>通过人数</th><th>通过率</th></tr></thead>
-          <tbody>${sum.byProblem.length ? sum.byProblem.map(p => `<tr>
-            <td>${U.esc(p.label)}</td><td>${U.esc(p.title)}</td><td>${p.passed}/${p.total}</td><td>${p.rate == null ? '-' : p.rate + '%'}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">请先点击某作业刷新排行榜</td></tr>'}</tbody></table></div>` : ''}
-        <button class="btn secondary sm block" style="margin-top:10px" data-act="oj-export" data-id="${U.esc(curNo)}">导出 OJ 作业汇总（Excel，带署名）</button>
       </div>
 
       ${lastLogs.length ? `<div class="card"><h3 class="card-t">最近同步记录</h3>
@@ -930,7 +984,7 @@
         await DB.saveUi();
       }
     } catch (e) {
-      V.ojMsg = e.code === 'NEED_LOGIN' ? '需要完成一次 OJ 验证，请在「OJ」页点「切换 OJ 账号」登录后再拉取' : ('同步失败：' + e.message);
+      V.ojMsg = e.code === 'NEED_LOGIN' ? '需要完成一次 OJ 验证，请在「OJ」页点「账号管理 / 添加」登录后再拉取' : ('同步失败：' + e.message);
     } finally { V.ojBusy = false; render(); }
   }
 
@@ -976,6 +1030,87 @@
     </div>`;
   }
 
+  /* ---------- OJ 多账号凭证 UI（添加 / 切换 / 删除） ---------- */
+  function ojAccountListHtml() {
+    const accs = OJ.listAccounts ? OJ.listAccounts() : [];
+    const active = S.settings.ojDefaultAccount || 'novice';
+    if (!accs.length) return '<p class="stats-note" style="margin:4px 0 0">还没有保存的账号凭证。点「添加账号」在 OJ 登录页完成一次登录（含安全验证），之后即可随时切换，无需重复登录。</p>';
+    return `<div class="oj-acc-list">${accs.map(a => `<div class="oj-acc-row${a.name === active ? ' active' : ''}">
+      <button class="oj-acc-main" data-act="oj-acc-switch" data-name="${U.esc(a.name)}" title="${a.name === active ? '当前账号' : '切换到该账号（使用已保存的登录凭证）'}">
+        <span class="oj-acc-mark" aria-hidden="true">${a.name === active ? '✓' : ''}</span>
+        <span class="grow"><b>${U.esc(a.name)}</b>${a.name === active ? ' <span class="badge present">当前</span>' : ''}${a.updatedAt ? `<small class="muted">凭证更新 ${shortTime(a.updatedAt)}</small>` : ''}</span>
+      </button>
+      <button class="oj-acc-del" data-act="oj-acc-del" data-name="${U.esc(a.name)}" title="删除该账号凭证" aria-label="删除该账号凭证">删除</button>
+    </div>`).join('')}</div>`;
+  }
+  function openOjAddAccountDialog() {
+    U.modal(`<h3>添加 OJ 账号</h3>
+      <p class="muted small">填写要保存的 OJ 账号名（会预填到登录页）。完成安全验证并登录进入 OJ 首页后自动保存登录凭证；返回软件后即可快速切换，无需重复登录。同名账号会重新登录并更新凭证。</p>
+      <label class="label">OJ 账号名 *</label>
+      <input class="input" id="oj-acc-name" placeholder="例如：novice" autocomplete="off">
+      <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn" data-yes>去登录并保存</button></div>`, m => {
+      const go = async () => {
+        const name = (m.querySelector('#oj-acc-name').value || '').trim();
+        if (!name) { U.toast('请填写 OJ 账号名'); return; }
+        U.closeModal();
+        await runAddOjAccount(name);
+      };
+      m.querySelector('[data-no]').onclick = U.closeModal;
+      m.querySelector('[data-yes]').onclick = go;
+      const inp = m.querySelector('#oj-acc-name');
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    });
+  }
+  async function runAddOjAccount(name) {
+    if (!OJ.isNative()) { U.toast('添加 OJ 账号需在 APK 内使用'); return; }
+    U.toast(`正在打开 OJ 登录页（${name}），登录成功后自动保存凭证…`, 2600);
+    try {
+      const r = await OJ.addAccount(name);
+      V.ojMsg = `已保存账号 ${r.name} 并设为当前账号（凭证已保存，切换无需重复登录）`;
+      if (V.tab === 'home') V.homeMsg = V.ojMsg;
+      U.toast(`账号 ${r.name} 已保存并设为当前账号`);
+    } catch (e) {
+      const msg = e.code === 'CANCELED' ? '已取消添加账号' : ('添加账号失败：' + (e.message || e));
+      U.toast(msg);
+      if (V.tab === 'oj' || V.tab === 'settings') V.ojMsg = msg;
+    }
+    render();
+  }
+  async function runSwitchOjAccount(name) {
+    try {
+      await OJ.switchAccount(name);
+      V.ojMsg = `已切换到 OJ 账号 ${name}（直接恢复已保存的登录凭证，无需重新登录）`;
+      if (V.tab === 'home') V.homeMsg = V.ojMsg;
+      U.toast(`已切换到账号 ${name}`);
+    } catch (e) { U.toast('切换账号失败：' + (e.message || e)); }
+    render();
+  }
+  function runRemoveOjAccount(name, onChanged) {
+    U.confirm('删除账号凭证', `确定删除账号「${name}」的登录凭证？删除后再次使用该账号需要重新登录。`, async () => {
+      try {
+        const r = await OJ.removeAccount(name);
+        U.toast(r && r.switchedTo && r.switchedTo !== name ? `已删除账号 ${name}，已切换到 ${r.switchedTo}` : `已删除账号 ${name}`);
+      } catch (e) { U.toast('删除失败：' + (e.message || e)); }
+      render();
+      if (onChanged) onChanged();
+    }, '删除');
+  }
+  function openOjAccountManager() {
+    U.modal(`<h3>OJ 账号凭证 <span class="muted small" style="font-weight:400">已保存 ${OJ.listAccounts().length} 个</span></h3>
+      <p class="muted small">点击账号即可切换，直接恢复该账号的登录态，无需重复登录；删除只移除本机凭证，不影响网站账号。</p>
+      <div class="oj-acc-modal-list">${ojAccountListHtml()}</div>
+      <button class="btn block" style="margin-top:10px" data-act="oj-acc-add-new">＋ 添加账号</button>
+      <div class="modal-foot"><button class="btn secondary" data-close>关闭</button></div>`, m => {
+      const bindList = () => {
+        m.querySelectorAll('[data-act="oj-acc-switch"]').forEach(b => b.onclick = async () => { await runSwitchOjAccount(b.dataset.name); openOjAccountManager(); });
+        m.querySelectorAll('[data-act="oj-acc-del"]').forEach(b => b.onclick = () => { runRemoveOjAccount(b.dataset.name, () => openOjAccountManager()); });
+      };
+      bindList();
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelector('[data-act="oj-acc-add-new"]').onclick = () => { U.closeModal(); openOjAddAccountDialog(); };
+    });
+  }
+
   /* ---------- 设置 ---------- */
   function renderSettings() {
     const s = S.settings, c = DB.activeClass();
@@ -994,10 +1129,11 @@
       <label class="check-line"><input type="checkbox" id="se-mask" ${s.maskPhone ? 'checked' : ''}><span>列表默认脱敏联系方式</span></label>
       <button class="btn block" data-act="save-settings">保存设置</button>
     </div>
-    <div class="card">
+    <div class="card" id="oj-acc-card">
       <h3 class="card-t">OJ 班级号联动 <span class="badge present">已启用</span></h3>
-      <p class="muted small" style="margin-top:0">默认使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；首次验证后会保持登录，无需重复登录。创建班级时可从该账号在 OJ 创建的班级里直接点选，仅需切换其他账号时再登录。</p>
-      <button class="btn secondary sm" data-act="oj-login">切换 OJ 账号</button>
+      <p class="muted small" style="margin-top:0">可保存多个 OJ 账号凭证，切换账号时直接换用对应登录态，无需重复登录（含安全验证）。当前使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；创建班级时可从该账号在 OJ 创建的班级里直接点选。</p>
+      ${ojAccountListHtml()}
+      <button class="btn secondary sm" style="margin-top:10px" data-act="oj-add-account">＋ 添加账号</button>
       <details class="more-opt">
         <summary>高级：站点与链接模板</summary>
         <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
@@ -1294,7 +1430,26 @@
       else if (a === 'makeup-panel') openMakeupPanel(V.sid);
       else if (a === 'finish-panel') openFinishPanel(V.sid);
       else if (a === 'perf-panel') openPerfPanel(V.sid);
-      else if (a === 'export-session') EX.writeBook([{ name: '签到表', ws: EX.sessionSheet(id) }], EX.fname('签到表', DB.sessionOf(id)?.course));
+      else if (a === 'shot-session') openSessionShot(id);
+      else if (a === 'shot-matrix') {
+        const c = DB.activeClass();
+        if (!c) return;
+        try {
+          const shot = await EX.matrixShot(c.id);
+          await saveShotAndWechat(shot);
+        } catch (e) { U.toast('截图失败：' + (e.message || e)); }
+      }
+      else if (a === 'del-session') {
+        const s = DB.sessionOf(id);
+        if (!s) return;
+        U.confirm('删除签到记录', `确定删除「${s.date} ${s.course}」的签到记录？该次已标记的签到状态与课堂表现会一并删除，且无法恢复。`, async () => {
+          await deleteSession(id);
+          if (V.sid === id) V.sid = null;
+          if (V.sub === 'session') { V.sub = null; V.filter = 'all'; V.q = ''; }
+          U.toast('签到记录已删除');
+          render();
+        }, '确认删除');
+      }
       else if (a === 'new-student') studentForm(null);
       else if (a === 'edit-student') studentForm(S.students.find(x => x.id === id));
       else if (a === 'del-student') {
@@ -1406,16 +1561,10 @@
           }, '确认清空');
         }, '继续');
       }
-      else if (a === 'oj-login') {
-        try {
-          const acc = S.settings.ojDefaultAccount || 'novice';
-          V.ojMsg = `已打开 OJ 登录页（默认账号 ${acc} 已预填）。完成验证与登录后返回，再点「重新拉取」；登录态保存在本机，之后无需重复登录。`;
-          if (V.tab === 'home') V.homeMsg = V.ojMsg;
-          await OJ.openLogin();
-        }
-        catch (e) { V.ojMsg = e.message; if (V.tab === 'home') V.homeMsg = e.message; }
-        render();
-      }
+      else if (a === 'oj-add-account') openOjAddAccountDialog();
+      else if (a === 'oj-account-manager') openOjAccountManager();
+      else if (a === 'oj-acc-switch') runSwitchOjAccount(el.dataset.name);
+      else if (a === 'oj-acc-del') runRemoveOjAccount(el.dataset.name);
       else if (a === 'oj-bind') {
         const no = ($('#oj-no')?.value || '').trim();
         const alias = ($('#oj-alias')?.value || '').trim();
@@ -1445,19 +1594,6 @@
           }, '解绑');
       }
       else if (a === 'oj-diffs') openOjDiffs(id);
-      else if (a === 'oj-open-hw') {
-        S.ui.ojHwId = id; await DB.saveUi();
-        if (OJ.isNative() && V.ojClassNo) {
-          V.ojMsg = '正在拉取该作业排行榜…'; render();
-          try {
-            const r = await OJ.fetchHomeworkDetail(V.ojClassNo, id);
-            V.ojMsg = r.ok ? `已刷新排行榜：${r.rankStat.userCount} 人，匹配本机档案 ${r.rankStat.matched} 人` : ('排行榜拉取失败：' + r.reason);
-          } catch (e) { V.ojMsg = e.code === 'NEED_LOGIN' ? '需要先在「OJ」页完成一次登录验证' : ('拉取失败：' + e.message); }
-        }
-        render();
-      }
-      else if (a === 'oj-sum-tab') { S.ui.ojSummary = el.dataset.key; await DB.saveUi(); render(); }
-      else if (a === 'oj-export') EX.ojExport(id || V.ojClassNo);
       else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; render(); }
       else if (a === 'ex-download') {
         const c = DB.activeClass(); if (!c) return;
@@ -1515,7 +1651,10 @@
     const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
   });
 
-  DB.load().then(() => { render(); if (window.Updater) window.Updater.init(); })
+  DB.load().then(async () => {
+    try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
+    render(); if (window.Updater) window.Updater.init();
+  })
     .catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });
   window.__YS = { DB, V, render, OJ, EX, Updater: window.Updater };
 })();

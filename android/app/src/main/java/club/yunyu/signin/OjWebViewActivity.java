@@ -46,6 +46,8 @@ public class OjWebViewActivity extends AppCompatActivity {
     private String source = "";
     private boolean autoClose = true;
     private boolean silent = false;
+    private boolean waitLogin = false;
+    private String baseUrl = "";
     private String prefillUser = "";
 
     static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser, boolean silent) {
@@ -77,6 +79,9 @@ public class OjWebViewActivity extends AppCompatActivity {
         CURRENT = new WeakReference<>(this);
         Intent i = getIntent();
         silent = i.getBooleanExtra("silent", false);
+        waitLogin = i.getBooleanExtra("waitLogin", false);
+        baseUrl = i.getStringExtra("baseUrl");
+        if (baseUrl == null) baseUrl = "";
         prefillUser = i.getStringExtra("prefillUser");
         if (prefillUser == null) prefillUser = "";
 
@@ -179,6 +184,28 @@ public class OjWebViewActivity extends AppCompatActivity {
                     java.util.Iterator<String> keys = raw.keys();
                     while (keys.hasNext()) { String k = keys.next(); res.put(k, raw.get(k)); }
                 } catch (Exception e) { res.put("ok", false); res.put("reason", "解析结果格式错误"); }
+                /* 添加账号模式：停留在登录/安全验证页时不返回；登录成功进入 OJ 页面后回传该账号 Cookie 并自动关闭 */
+                if (waitLogin) {
+                    String pageUrl = res.optString("url", "");
+                    boolean onAuthPage = res.optBoolean("isLogin", false) || res.optBoolean("isVerify", false) || pageUrl.contains("/login");
+                    if (!onAuthPage && res.optBoolean("ok", false)) {
+                        String cookies = "";
+                        try {
+                            CookieManager cm = CookieManager.getInstance();
+                            cookies = cm.getCookie(baseUrl);
+                            cm.flush();
+                        } catch (Exception ignored) {}
+                        JSObject out = new JSObject();
+                        out.put("ok", true);
+                        out.put("loggedIn", true);
+                        out.put("cookies", cookies == null ? "" : cookies);
+                        String doneId = callId;
+                        callId = "";
+                        OjBridgePlugin.resolve(doneId, out);
+                        finish();
+                    }
+                    return;
+                }
                 boolean needLogin = !res.optBoolean("ok", false) &&
                         (res.optBoolean("isLogin", false) || res.optBoolean("isVerify", false));
                 /* 静默抓取：无论成功还是遇到登录页，立即返回结果并关闭，不把透明页留在前台 */
@@ -194,7 +221,7 @@ public class OjWebViewActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (!silent && web != null && web.canGoBack()) web.goBack();
+        if (!silent && !waitLogin && web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 

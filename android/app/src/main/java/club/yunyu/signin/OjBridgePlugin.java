@@ -1,6 +1,9 @@
 package club.yunyu.signin;
 
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.CookieManager;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -57,6 +60,86 @@ public class OjBridgePlugin extends Plugin {
         i.putExtra("silent", false);
         i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
         getBridge().getActivity().startActivity(i);
+    }
+
+    /* 添加账号：清空旧登录态 → 打开可见登录页（预填账号）→ 用户完成验证与登录后自动回传该账号 Cookie 凭证并关闭 */
+    @PluginMethod
+    public void loginAccount(PluginCall call) {
+        String baseUrl = call.getString("baseUrl", "");
+        String loginUrl = call.getString("loginUrl");
+        String source = call.getString("source", "");
+        String prefillUser = call.getString("prefillUser", "");
+        if (loginUrl == null || loginUrl.isEmpty()) { call.reject("缺少 OJ 登录地址"); return; }
+        final String base = (baseUrl == null || baseUrl.isEmpty()) ? loginUrl : baseUrl;
+        final String callId = register(call);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        /* 先清空旧登录态，保证打开的是新账号登录页；回调线程不固定，统一 post 到主线程再启动 */
+        cm.removeAllCookies(cleared -> {
+            try { cm.flush(); } catch (Exception ignored) {}
+            new Handler(Looper.getMainLooper()).post(() -> {
+                Intent i = new Intent(getBridge().getActivity(), OjWebViewActivity.class);
+                i.putExtra("callId", callId);
+                i.putExtra("url", loginUrl);
+                i.putExtra("mode", "detect");
+                i.putExtra("source", source);
+                i.putExtra("autoClose", true);
+                i.putExtra("silent", false);
+                i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
+                i.putExtra("waitLogin", true);
+                i.putExtra("baseUrl", base);
+                getBridge().getActivity().startActivity(i);
+            });
+        });
+    }
+
+    /* 读取当前 WebView 中某站点的 Cookie（用于升级时迁移老登录态 / 调试） */
+    @PluginMethod
+    public void getCookies(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.isEmpty()) { call.reject("缺少地址"); return; }
+        try {
+            String c = CookieManager.getInstance().getCookie(url);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("cookies", c == null ? "" : c);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("读取登录凭证失败：" + e.getMessage(), e);
+        }
+    }
+
+    /* 写入指定账号的 Cookie 凭证（切换账号时恢复登录态，无需重新登录） */
+    @PluginMethod
+    public void setCookies(PluginCall call) {
+        String url = call.getString("url");
+        String cookies = call.getString("cookies", "");
+        if (url == null || url.isEmpty()) { call.reject("缺少地址"); return; }
+        Handler h = new Handler(Looper.getMainLooper());
+        h.post(() -> {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.removeAllCookies(cleared -> h.post(() -> {
+                    try {
+                        int n = 0;
+                        if (cookies != null && !cookies.isEmpty()) {
+                            for (String part : cookies.split(";")) {
+                                String kv = part.trim();
+                                if (kv.isEmpty() || kv.indexOf('=') <= 0) continue;
+                                cm.setCookie(url, kv + "; path=/");
+                                n++;
+                            }
+                        }
+                        cm.flush();
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("count", n);
+                        call.resolve(ret);
+                    } catch (Exception e) { call.reject("写入登录凭证失败：" + e.getMessage(), e); }
+                }));
+            } catch (Exception e) { call.reject("写入登录凭证失败：" + e.getMessage(), e); }
+        });
     }
 
     @PluginMethod

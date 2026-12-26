@@ -35,9 +35,104 @@ window.OJ = (() => {
   };
 
   let TEAMS_CACHE = null;
-  const prefillUser = () => S().settings.ojDefaultAccount || 'novice';
-  async function openLogin() {
+  /* ---------- 多 OJ 账号凭证：按账号保存登录态 Cookie（仅存本机 localStorage），切换时写回 WebView，无需重复登录 ---------- */
+  const ACC_KEY = 'signin_oj_accounts';
+  const activeAccount = () => S().settings.ojDefaultAccount || 'novice';
+  const prefillUser = () => activeAccount();
+  const listAccounts = () => {
+    try { const a = JSON.parse(localStorage.getItem(ACC_KEY) || '[]'); return Array.isArray(a) ? a.filter(x => x && x.name) : []; }
+    catch (_) { return []; }
+  };
+  const saveAccounts = arr => { try { localStorage.setItem(ACC_KEY, JSON.stringify(arr || [])); } catch (_) {} };
+  /* 升级兼容：老版本只保存了单个登录态，把当前 Cookie 自动保存为当前账号的凭证 */
+  async function ensureCurrentAccount() {
+    const b = bridge();
+    if (!b || typeof b.getCookies !== 'function') return listAccounts();
+    const list = listAccounts();
+    if (list.length) return list;
+    try {
+      const r = await b.getCookies({ url: cleanBase() });
+      const cookies = r && r.cookies ? String(r.cookies) : '';
+      if (!cookies) return list;
+      const now = Date.now();
+      const acc = { name: activeAccount(), cookies, createdAt: now, updatedAt: now };
+      saveAccounts([acc]);
+      return [acc];
+    } catch (_) { return list; }
+  }
+  /* 添加（或同名重新登录更新）账号：清空当前登录态 → 打开登录页（预填账号名）→ 登录成功后自动抓取登录凭证保存并设为当前账号 */
+  async function addAccount(name) {
+    const nm = String(name || '').trim();
+    if (!nm) throw new Error('请填写 OJ 账号名');
+    const b = bridge();
+    if (!b || typeof b.loginAccount !== 'function') throw new Error('添加 OJ 账号需在 APK 内使用');
+    await ensureCurrentAccount();   // 先保住当前账号的登录态，避免被清 Cookie 冲掉
+    const prevActive = activeAccount();
+    const prevCookies = (listAccounts().find(x => x.name === prevActive) || {}).cookies || '';
+    /* 给登录页清空 Cookie 后，若用户取消/登录失败，恢复原来当前账号的登录态 */
+    const restorePrev = async () => {
+      if (!prevCookies || typeof b.setCookies !== 'function') return;
+      try { await b.setCookies({ url: cleanBase(), cookies: prevCookies }); } catch (_) {}
+    };
+    TEAMS_CACHE = null;
+    const r = await b.loginAccount({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser(), prefillUser: nm });
+    if (!r || !r.ok) {
+      await restorePrev();
+      const canceled = !r || r.reason === 'user_canceled';
+      const e = new Error(canceled ? '已取消登录，未保存账号凭证' : ('登录未完成：' + ((r && r.reason) || '未知原因')));
+      e.code = canceled ? 'CANCELED' : 'LOGIN_FAILED';
+      throw e;
+    }
+    const cookies = String(r.cookies || '');
+    if (!cookies) { await restorePrev(); const e = new Error('未获取到登录凭证，请确认已登录成功并进入 OJ 首页'); e.code = 'NO_COOKIE'; throw e; }
+    const list = listAccounts();
+    const prev = list.find(x => x.name === nm);
+    const now = Date.now();
+    const acc = { name: nm, cookies, createdAt: prev ? prev.createdAt : now, updatedAt: now };
+    const next = prev ? list.map(x => x.name === nm ? acc : x) : list.concat([acc]);
+    saveAccounts(next);
+    S().settings.ojDefaultAccount = nm;
+    await DB.saveSettings();
+    await DB.log('保存 OJ 账号凭证', `账号 ${nm}（已保存登录态）`);
+    return { ok: true, name: nm, accounts: next };
+  }
+  async function switchAccount(name) {
+    const nm = String(name || '').trim();
+    const acc = listAccounts().find(x => x.name === nm);
+    if (!acc) throw new Error('未找到该账号的登录凭证，请重新添加登录');
+    const b = bridge();
+    if (b && typeof b.setCookies === 'function') {
+      const r = await b.setCookies({ url: cleanBase(), cookies: acc.cookies || '' });
+      if (r && r.ok === false) throw new Error(r.reason || '切换登录态失败');
+    }
+    TEAMS_CACHE = null;
+    S().settings.ojDefaultAccount = nm;
+    await DB.saveSettings();
+    await DB.log('切换 OJ 账号', nm);
+    return { ok: true, name: nm };
+  }
+  async function removeAccount(name) {
+    const nm = String(name || '').trim();
+    const list = listAccounts();
+    if (!list.some(x => x.name === nm)) return { ok: false, reason: '账号不存在' };
+    const next = list.filter(x => x.name !== nm);
+    saveAccounts(next);
+    await DB.log('删除 OJ 账号凭证', nm);
+    if (activeAccount() === nm) {
+      if (next.length) { await switchAccount(next[0].name); return { ok: true, switchedTo: next[0].name, accounts: next }; }
+      const b = bridge();
+      if (b && typeof b.setCookies === 'function') { try { await b.setCookies({ url: cleanBase(), cookies: '' }); } catch (_) {} }
+      TEAMS_CACHE = null;
+      S().settings.ojDefaultAccount = 'novice';
+      await DB.saveSettings();
+      return { ok: true, switchedTo: '', accounts: next };
+    }
+    return { ok: true, switchedTo: activeAccount(), accounts: next };
+  }
+  async function openLogin(opts = {}) {
     if (!bridge()) throw new Error('OJ 登录需在 APK 内使用；本页面仅支持离线查看已同步数据');
+    /* APK 内统一走「登录并保存凭证」，避免只登录不落凭证 */
+    if (typeof bridge().loginAccount === 'function') return addAccount(opts.account || activeAccount());
     TEAMS_CACHE = null; // 换号或重新登录后，下次读取班级列表必须取最新
     return bridge().openLogin({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser(), prefillUser: prefillUser() });
   }
@@ -657,7 +752,8 @@ window.OJ = (() => {
       snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
   }
 
-  return { urlOf, isNative, bridge, openLogin, detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
+  return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, addAccount, switchAccount, removeAccount,
+           detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
            fetchHomeworkSnapshot, syncAllRanks, homeworkReport, cellSolved, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, summary, ensureParser };
 })();
