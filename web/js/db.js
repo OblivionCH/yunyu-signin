@@ -10,8 +10,10 @@ window.DB = (() => {
   const DEFAULT_SETTINGS = {
     teacherName: '', subject: '', site: '',
     defaultMode: 'single', maskPhone: true, lastBackupAt: '',
+    ojDefaultAccount: 'novice',
     ojBaseUrl: 'https://st.cpolar.cn',
     ojClassTemplate: '/teamnew/{class_id}',
+    ojTeamsTemplate: '/teamsnew',
     ojClassHomeworksTemplate: '/teamnew/{class_id}/homeworks?page={page}',
     ojProblemTemplate: '/homework/{hw_id}/problem',
     ojRankTemplate: '/homework/{hw_id}/ranklist',

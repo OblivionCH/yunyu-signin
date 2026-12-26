@@ -8,6 +8,7 @@
 
   function render() {
     if (!S.settings.teacherName) { renderSetup(); return; }
+    document.body.classList.remove('setup-mode');
     $('#topbar').classList.remove('hidden');
     $('#nav').classList.remove('hidden');
     $('#teacher-line').textContent = [S.settings.teacherName, S.settings.subject].filter(Boolean).join(' · ');
@@ -27,79 +28,109 @@
   }
   function renderClassBar() {
     const bar = $('#class-bar');
+    if (!S.classes.length) { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
+    bar.classList.remove('hidden');
     bar.innerHTML = S.classes.map(c => {
       const active = DB.activeClass() && DB.activeClass().id === c.id;
       const running = S.sessions.some(s => s.classId === c.id && s.status === 'in_progress');
       return `<button class="chip ${active ? 'active' : ''}" data-act="pick-class" data-id="${c.id}">${U.esc(c.name)}${running ? '<span class="dot"></span>' : ''}</button>`;
-    }).join('') + `<button class="chip" data-act="new-class">＋ 新建班级</button>`;
+    }).join('') + `<button class="chip" data-act="new-class">＋ 班级</button>`;
+  }
+
+  /* 学生卡片：一行 4 个的竖向长方形，展示姓名 / 账号 / 状态 */
+  function studentCard(st, opts = {}) {
+    const stt = opts.status || 'unmarked';
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo ? st.studentNo : '');
+    const extra = opts.extra || '';
+    const action = opts.act || 'tap-student';
+    const moreAct = opts.moreAct || 'status-menu';
+    const more = opts.more === false ? '' : `<button class="stu-card-more" data-act="${moreAct}" data-id="${st.id}" title="${opts.moreLabel || '更多状态'}" aria-label="${opts.moreLabel || '更多状态'}">${moreAct === 'del-student' ? '×' : '⋯'}</button>`;
+    return `<div class="stu-card ${U.esc(stt)}"${opts.title ? ` title="${U.esc(opts.title)}"` : ''}>
+      <button class="stu-card-main" data-act="${action}" data-id="${st.id}">
+        <span class="stu-name">${U.stuNameHtml(st)}</span>
+        <span class="stu-meta">${U.esc(acct) || '&nbsp;'}</span>
+        ${extra ? `<span class="stu-extra">${U.esc(extra)}</span>` : ''}
+        ${opts.badge === false ? '' : U.statusBadge(stt)}
+      </button>${more}
+    </div>`;
   }
 
   /* ---------- 首次引导 ---------- */
   function renderSetup() {
+    document.body.classList.add('setup-mode');
     $('#topbar').classList.add('hidden'); $('#nav').classList.add('hidden');
-    $('#view').innerHTML = `<div class="card setup-hero">
-      <div class="brand-mark">云</div><h1>云屿签到</h1>
-      <p class="muted">单机版课堂签到与学情记录<br>数据仅保存在本机，不上传任何服务器</p>
-    </div>
-    <div class="card">
-      <h3 class="card-t">先设置老师署名</h3>
-      <p class="muted small">署名会出现在每一节课、每次导出报表的页眉和文件名中，方便区分不同老师的数据。</p>
-      <label class="label">老师姓名 *</label><input class="input" id="su-name" placeholder="例如：张明">
-      <button class="btn block" style="margin-top:16px" data-act="setup-save">进入云屿签到</button>
+    $('#view').innerHTML = `<div class="setup-wrap">
+      <div class="setup-box">
+        <img class="setup-icon" src="img/app-icon.png" alt="云屿签到">
+        <h1 class="setup-title">云屿签到</h1>
+        <p class="setup-sub">课堂签到 · 学情记录 · OJ 名单联动</p>
+        <input class="input setup-input" id="su-name" placeholder="输入老师姓名" autocomplete="off" enterkeyhint="done">
+        <button class="btn block setup-btn" data-act="setup-save">开始使用</button>
+        <p class="setup-tip">数据仅保存在本机，不上传服务器</p>
+      </div>
     </div>`;
     bindView();
+    const inp = $('#su-name');
+    if (inp) inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.closest('.setup-box').querySelector('[data-act="setup-save"]').click(); } };
   }
 
   /* ---------- 首页：进入班级即显示学生列表，可直接签到 ---------- */
   function renderHome() {
     const c = DB.activeClass();
-    if (!c) return `<div class="card empty"><span class="big">＋</span>还没有班级<br><button class="btn" style="margin-top:14px" data-act="new-class">新建第一个班级</button></div>`;
+    if (!c) return `<div class="home-empty">
+      <img class="home-empty-icon" src="img/app-icon.png" alt="">
+      <h2>还没有班级</h2>
+      <p>输入 OJ 班级号创建班级，或直接从当前 OJ 账号创建的班级里选一个</p>
+      <div class="home-empty-actions">
+        <button class="btn" data-act="new-class">＋ 创建班级</button>
+        <button class="btn secondary" data-act="pick-oj-class">从我的 OJ 班级选择</button>
+      </div>
+      <p class="home-empty-tip">默认使用 OJ 账号 novice，可在「OJ」页切换账号</p>
+    </div>`;
     const stus = DB.classStudents(c.id);
     const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
     V.sid = running ? running.id : null;
     const bind = c.ojClassNo ? S.ojClasses.find(b => b.id === String(c.ojClassNo)) : null;
+    const meta = [c.ojClassNo ? 'OJ 班号 ' + U.esc(c.ojClassNo) : '', bind && bind.lastSyncAt ? '名单同步 ' + new Date(bind.lastSyncAt).toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ') || '尚未同步名单';
     const recent = S.sessions.filter(s => s.classId === c.id).sort((a,b) => (b.date + (b.startTime||'')).localeCompare(a.date + (a.startTime||''))).slice(0, 12);
     return `
-      <div class="card">
-        <div class="row-between">
-          <div><h3 class="card-t" style="margin:0">${U.esc(c.name)} <span class="muted small">${stus.length} 人</span></h3>
-            <div class="muted small">${[c.ojClassNo ? 'OJ 班号 ' + U.esc(c.ojClassNo) : '', bind && bind.lastSyncAt ? '名单同步 ' + new Date(bind.lastSyncAt).toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ')}</div></div>
-          ${running ? '<span class="badge late">点名进行中</span>' : ''}
+      <div class="class-head">
+        <div class="grow">
+          <h2>${U.esc(c.name)} <span class="count">${stus.length} 人</span></h2>
+          <div class="meta">${meta}</div>
         </div>
-        ${V.homeMsg ? `<div class="banner" style="margin:10px 0 0">${U.esc(V.homeMsg)}</div>` : ''}
-        ${c.ojClassNo ? `<div class="row wrap" style="margin-top:10px">
-          <button class="btn sm secondary" data-act="pull-class" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '正在拉取…' : (stus.length ? '重新拉取名单' : '拉取学生名单')}</button>
-          <button class="btn sm outline" data-act="oj-login">OJ 登录</button>
-          <span class="muted small">从 OJ 拉取学生账号和姓名</span>
-        </div>` : ''}
+        <button class="btn sm secondary" data-act="pull-class" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取'}</button>
       </div>
+      ${V.homeMsg ? `<div class="banner${/(失败|需要|当前是浏览器)/.test(V.homeMsg) ? '' : ' info'}">${U.esc(V.homeMsg)}</div>` : ''}
       ${running ? sessionPanel(running, { embedded: true }) : renderDraftSession(c, stus)}
-      <div class="card">
-        <h3 class="card-t">最近课次</h3>
-        ${recent.length ? `<div class="student-list">${recent.map(s => {
+      ${recent.length ? `<details class="section-fold" ${recent.length <= 4 ? 'open' : ''}>
+        <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
+        <div class="fold-body student-list">${recent.map(s => {
           const k = countOf(s.id);
           return `<button class="stu-row" data-act="open-session" data-id="${s.id}">
-            <div class="grow"><div class="stu-name">${U.esc(s.course)}</div>
+            <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
             <div class="stu-meta">${s.date} ${U.esc(s.startTime||'')} · 到课 ${k.present+k.late} / ${s.rosterSnapshot.length}</div></div>
             ${s.status === 'in_progress' ? '<span class="badge late">进行中</span>' : '<span class="badge present">已完成</span>'}
           </button>`;
-        }).join('')}</div>` : '<div class="empty">暂无课次记录</div>'}
-      </div>`;
+        }).join('')}</div>
+      </details>` : ''}`;
   }
 
   function renderDraftSession(c, stus) {
     if (!stus.length) {
-      return `<div class="card empty"><span class="big">☺</span>还没有学生
-        <p class="muted small">创建班级时输入班号会自动从 OJ 拉取学生账号和姓名；也可以手动添加。</p>
-        <div class="btn-grid" style="margin-top:12px">
+      return `<div class="card empty">
+        <p style="margin:0 0 4px;color:var(--text);font-weight:600">还没有学生</p>
+        <p class="muted small" style="margin:0 0 12px">创建班级后会自动从 OJ 拉取名单，也可以手动添加。</p>
+        <div class="btn-grid">
           ${c.ojClassNo ? '<button class="btn" data-act="pull-class">拉取学生名单</button>' : ''}
           <button class="btn secondary" data-act="new-student">手动添加学生</button>
-        </div></div>`;
+        </div>
+      </div>`;
     }
-    return `<div class="card">
-      <h3 class="card-t">课堂签到 <span class="muted small">${U.esc(c.name)} · ${stus.length} 人</span></h3>
-      <details class="upd-adv" style="margin-top:0;border-top:0;padding-top:0">
-        <summary>课次设置（默认今天开始，可不改）</summary>
+    return `<div class="card sign-card">
+      <div class="sign-head"><div><h3>课堂签到</h3><p class="sign-hint">点学生卡片即记为到课；右上角「⋯」可改请假、迟到、旷课</p></div></div>
+      <details class="course-fold">
+        <summary>课次设置（默认今天，可不改）</summary>
         <div class="form-grid">
           <div class="full"><label class="label">课程名称</label><input class="input" id="ss-course" value="${U.esc(c.name)}课堂" placeholder="例如：信息学入门"></div>
           <div><label class="label">日期</label><input class="input" id="ss-date" type="date" value="${U.today()}"></div>
@@ -108,15 +139,7 @@
           <div><label class="label">教室 / 备注</label><input class="input" id="ss-room" placeholder="可选"></div>
         </div>
       </details>
-      <p class="muted small" style="margin:8px 0 10px">点学生姓名 = 到课；第一次点击会自动生成本次课次。点右侧「⋯」可改请假、迟到、旷课等状态。</p>
-      <div class="student-list">${stus.map(st => `<div class="stu-row">
-        <button class="grow" style="text-align:left" data-act="tap-student" data-id="${st.id}">
-          <div class="stu-name">${U.stuNameHtml(st)}</div>
-          <div class="stu-meta">${U.esc(st.studentNo || (st.ojAccount ? 'OJ:' + st.ojAccount : ''))}</div>
-        </button>
-        ${U.statusBadge('unmarked')}
-        <button class="status-btn" data-act="status-menu" data-id="${st.id}" title="更多状态">⋯</button>
-      </div>`).join('')}</div>
+      <div class="stu-grid">${stus.map(st => studentCard(st, { status: 'unmarked' })).join('')}</div>
     </div>`;
   }
 
@@ -177,38 +200,31 @@
     const filters = [['all','全部'],['unmarked','未标记'],['present','已到'],['abnormal','异常']];
     return `
       <div class="card">
-        <div class="row-between"><div><div style="font-size:17px;font-weight:600">${U.esc(s.course)}</div>
+        <div class="row-between"><div><div style="font-size:16px;font-weight:650">${U.esc(s.course)}</div>
           <div class="muted small">${U.esc(c ? c.name : '')} · ${s.date} ${U.esc(s.startTime||'')} · ${U.esc(s.teacherName||'')}</div></div>
           ${s.status === 'in_progress' ? '<span class="badge late">进行中</span>' : '<span class="badge present">已完成</span>'}
         </div>
-        <div class="stats-line"><span class="stat-pill">已到 <b>${k.present + k.late + k.early}</b></span>
-          <span class="stat-pill">未标记 <b>${k.unmarked}</b></span>
-          <span class="stat-pill">请假 <b>${k.leave}</b></span>
-          <span class="stat-pill">旷课 <b>${k.absent}</b></span></div>
+        <div class="stats-line"><span class="stat-pill"><b>${k.present + k.late + k.early}</b>已到</span>
+          <span class="stat-pill"><b>${k.unmarked}</b>未标记</span>
+          <span class="stat-pill"><b>${k.leave}</b>请假</span>
+          <span class="stat-pill"><b>${k.absent}</b>旷课</span></div>
         <div class="progress"><i style="width:${s.rosterSnapshot.length ? Math.round(marked / s.rosterSnapshot.length * 100) : 0}%"></i></div>
         <div class="toolbar">
           <input class="input" id="ss-q" placeholder="搜索姓名 / 学号 / OJ账号" value="${U.esc(V.q)}">
           ${s.status === 'in_progress' ? '<button class="btn sm secondary" data-act="all-present">一键全到</button>' : ''}
           <button class="btn sm outline" data-act="makeup-panel">补签</button>
           <button class="btn sm outline" data-act="perf-panel">课堂表现</button>
-          ${s.status === 'in_progress' ? '<button class="btn sm" data-act="finish-panel">完成点名</button>' : '<button class="btn sm secondary" data-act="finish-panel">改签/说明</button>'}
+          ${s.status === 'in_progress' ? '<button class="btn sm" data-act="finish-panel">完成点名</button>' : '<button class="btn sm secondary" data-act="finish-panel">改签 / 说明</button>'}
         </div>
         <div class="filter-row">${filters.map(([key,label]) => `<button class="chip ${V.filter===key?'active':''}" data-act="session-filter" data-key="${key}">${label}</button>`).join('')}</div>
-        <p class="muted small" style="margin:4px 0 10px">点姓名 = 到课 / 撤销；点右侧「⋯」可改请假、迟到、旷课等状态（不会自动重排列表）</p>
-        <div class="student-list">
+        <p class="sign-hint" style="margin:2px 0 0">点卡片 = 到课 / 撤销；右上角「⋯」改请假、迟到、旷课</p>
+        <div class="stu-grid">
           ${rows.length ? rows.map(st => {
             const a = DB.attOf(sid, st.id); const stt = a?.status || 'unmarked';
-            const cls = stt === 'present' ? 'done' : stt === 'absent' ? 'absent' : stt === 'late' ? 'makeup' : '';
             const note = a?.markType === 'makeup' ? `补签${a.lateMinutes ? ' · 迟到' + a.lateMinutes + '分钟' : ''}`
-              : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : (st.studentNo || st.ojAccount || '');
-            return `<div class="stu-row ${cls}">
-              <button class="grow" style="text-align:left" data-act="tap-student" data-id="${st.id}">
-                <div class="stu-name">${U.stuNameHtml(st)}</div><div class="stu-meta">${U.esc(note)}</div>
-              </button>
-              ${U.statusBadge(stt)}
-              <button class="status-btn" data-act="status-menu" data-id="${st.id}" title="更多状态">⋯</button>
-            </div>`;
-          }).join('') : '<div class="empty">没有符合条件的学生</div>'}
+              : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : (st.studentNo || '');
+            return studentCard(st, { status: stt, title: note });
+          }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
         </div>
         <div class="divider"></div>
         <button class="btn secondary sm block" data-act="export-session" data-id="${sid}">导出本次签到表（Excel）</button>
@@ -442,14 +458,12 @@
         <button class="btn outline" data-act="download-template">下载导入模板</button>
         <button class="btn outline" data-act="export-roster">导出花名册</button>
       </div>
-      <div class="student-list">${stus.map(st => `<div class="stu-row">
-        <button class="grow" style="text-align:left" data-act="edit-student" data-id="${st.id}">
-          <div class="stu-name">${U.stuNameHtml(st)} ${st.status!=='在读'?`<span class="badge">${U.esc(st.status)}</span>`:''}</div>
-          <div class="stu-meta">${[st.studentNo, st.grade, st.school, S.settings.maskPhone ? U.maskPhone(st.phone) : st.phone, st.ojAccount ? 'OJ:'+st.ojAccount : ''].filter(Boolean).map(U.esc).join(' · ') || '点击补全档案'}</div>
-        </button>
-        <button class="status-btn" data-act="del-student" data-id="${st.id}" title="删除">×</button>
-      </div>`).join('') || '<div class="empty">暂无学生，可从首页拉取 OJ 名单或手动新增</div>'}</div>
-      <p class="muted small">提示：姓名留空的学生会显示「未填姓名」。在软件里修改姓名只保存本机，重新拉取时以本机已改姓名为准，不会修改 OJ 网站。</p>
+      <div class="stu-grid">${stus.map(st => {
+        const phone = S.settings.maskPhone ? U.maskPhone(st.phone) : (st.phone || '');
+        const extra = phone || [st.grade, st.school].filter(Boolean).join(' ') || (st.status && st.status !== '在读' ? st.status : '');
+        return studentCard(st, { act: 'edit-student', moreAct: 'del-student', moreLabel: '删除', badge: false, extra, title: '点击编辑档案' });
+      }).join('') || '<div class="empty" style="grid-column:1/-1">暂无学生，可从首页拉取 OJ 名单或手动新增</div>'}</div>
+      <p class="muted small" style="margin:10px 0 0">姓名留空会显示「未填姓名」。软件内改名只保存本机，重新拉取时以手改姓名为准。</p>
     </div>`;
   }
 
@@ -509,12 +523,12 @@
       <div class="card">
         <h3 class="card-t">OJ 联动 <span class="badge ${native ? 'present' : ''}">${native ? 'APK 已就绪' : '仅查看本机快照'}</span></h3>
         <p class="muted small">站点：${U.esc(st.settings.ojBaseUrl)}｜班级链接：${U.esc(OJ.urlOf.class(curNo || '{class_id}'))}</p>
-        <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜。不写死账号密码，不修改 OJ 网站数据。</p>
+        <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜。默认使用 OJ 账号 <b>${U.esc(st.settings.ojDefaultAccount || 'novice')}</b>，首次验证后保持登录；只读网站数据，不修改网站。</p>
         <div class="btn-grid" style="margin-top:10px">
-          <button class="btn" data-act="oj-login">打开 OJ 登录 / 切换账号</button>
-          <button class="btn secondary" data-act="oj-sync" data-id="${U.esc(curNo)}" ${curNo ? '' : 'disabled'}>重新拉取班级数据</button>
+          <button class="btn" data-act="oj-sync" data-id="${U.esc(curNo)}" ${curNo ? '' : 'disabled'}>重新拉取班级数据</button>
+          <button class="btn secondary" data-act="oj-login">切换 OJ 账号</button>
         </div>
-        ${V.ojMsg ? `<div class="banner" style="margin-top:10px;margin-bottom:0">${U.esc(V.ojMsg)}</div>` : ''}
+        ${V.ojMsg ? `<div class="banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}" style="margin-top:10px;margin-bottom:0">${U.esc(V.ojMsg)}</div>` : ''}
       </div>
 
       <div class="card">
@@ -619,14 +633,14 @@
 
   async function runOjSync(classNo) {
     if (!OJ.isNative()) {
-      V.ojMsg = '当前是浏览器预览，实际抓取需在 APK 内打开 OJ 登录后进行；这里可查看已同步的本机快照。';
+      V.ojMsg = '当前是浏览器预览，实际拉取需在 APK 内完成；这里可查看已同步的本机快照。';
       render(); return;
     }
     V.ojBusy = true; V.ojMsg = `正在拉取班级 ${classNo} 的学生名单与全部作业…`; render();
     const binding = S.ojClasses.find(c => c.id === String(classNo));
     try {
       const r = await OJ.syncClass(classNo, { localClassId: binding && binding.localClassId });
-      if (!r.ok) V.ojMsg = `拉取失败（${r.stage || '未知'}）：${r.reason || '请先在 OJ 登录'}`;
+      if (!r.ok) V.ojMsg = `拉取失败（${r.stage || '未知'}）：${r.reason || '请先在「OJ」页完成验证'}`;
       else {
         V.ojMsg = `同步完成：成员 ${r.memberStat.total}（新增 ${r.memberStat.added}、按网站更新姓名 ${r.memberStat.siteNameUpdated || 0}、保留本机姓名 ${r.memberStat.localNameKept || 0}、未填姓名 ${r.memberStat.blankName || 0}、网站已无 ${r.memberStat.missing}），作业 ${r.hwStat.total} 项`
           + (r.rankStat ? `；最新作业排行榜 ${r.rankStat.userCount} 人` : '');
@@ -634,7 +648,7 @@
         await DB.saveUi();
       }
     } catch (e) {
-      V.ojMsg = e.code === 'NEED_LOGIN' ? '请先点「打开 OJ 登录」完成验证与登录，再点「重新拉取」' : ('同步失败：' + e.message);
+      V.ojMsg = e.code === 'NEED_LOGIN' ? '需要完成一次 OJ 验证，请在「OJ」页点「切换 OJ 账号」登录后再拉取' : ('同步失败：' + e.message);
     } finally { V.ojBusy = false; render(); }
   }
 
@@ -687,12 +701,17 @@
     </div>
     <div class="card">
       <h3 class="card-t">OJ 班级号联动 <span class="badge present">已启用</span></h3>
-      <p class="muted small">已按样例链接设定模板；cpolar 换域名或网站改版时可直接改模板，无需重打 APK。建议在「OJ」页绑定班级号。</p>
-      <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
-      <label class="label">班级页模板（{class_id}）</label><input class="input" id="se-oj-class" value="${U.esc(s.ojClassTemplate)}" placeholder="/teamnew/{class_id}">
-      <label class="label">班级作业列表模板（{class_id} / {page}）</label><input class="input" id="se-oj-hws" value="${U.esc(s.ojClassHomeworksTemplate)}" placeholder="/teamnew/{class_id}/homeworks?page={page}">
-      <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
-      <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
+      <p class="muted small" style="margin-top:0">默认使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；首次验证后会保持登录，无需重复登录。创建班级时可从该账号在 OJ 创建的班级里直接点选，仅需切换其他账号时再登录。</p>
+      <button class="btn secondary sm" data-act="oj-login">切换 OJ 账号</button>
+      <details class="more-opt">
+        <summary>高级：站点与链接模板</summary>
+        <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
+        <label class="label">我的班级列表模板（选班用）</label><input class="input" id="se-oj-teams" value="${U.esc(s.ojTeamsTemplate || DB.DEFAULT_SETTINGS.ojTeamsTemplate)}" placeholder="/teamsnew">
+        <label class="label">班级页模板（{class_id}）</label><input class="input" id="se-oj-class" value="${U.esc(s.ojClassTemplate)}" placeholder="/teamnew/{class_id}">
+        <label class="label">班级作业列表模板（{class_id} / {page}）</label><input class="input" id="se-oj-hws" value="${U.esc(s.ojClassHomeworksTemplate)}" placeholder="/teamnew/{class_id}/homeworks?page={page}">
+        <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
+        <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
+      </details>
       <label class="label">当前本机班级的 OJ 班级号</label><input class="input" id="se-oj-no" value="${U.esc(c?.ojClassNo||'')}" placeholder="例如：306">
       <button class="btn secondary block" style="margin-top:10px" data-act="save-oj">保存 OJ 配置</button>
       ${link ? `<div class="divider"></div><div class="muted small">拼出的班级链接：<br><span class="link">${U.esc(link)}</span></div>
@@ -723,34 +742,126 @@
     }
     const no = String(c.ojClassNo);
     V.ojBusy = true; V.homeMsg = `正在从 OJ 拉取班级 ${no} 的学生名单…`; render();
+    let needLogin = false;
     try {
       const r = await OJ.syncClass(no, { localClassId: c.id, membersOnly: true });
-      if (!r.ok) V.homeMsg = `拉取名单失败（${r.stage || '未知'}）：${r.reason || '请先完成 OJ 登录'}`;
+      if (!r.ok) V.homeMsg = `拉取名单失败（${r.stage || '未知'}）：${r.reason || '请先完成 OJ 验证'}`;
       else {
         const s = r.memberStat;
         V.homeMsg = `已从 OJ 拉取 ${s.total} 名学生：新增 ${s.added}，按网站更新姓名 ${s.siteNameUpdated || 0}，保留本机姓名 ${s.localNameKept || 0}，未填姓名 ${s.blankName || 0}`
           + (s.missing ? `，网站已无 ${s.missing}` : '') + (r.className ? ` · ${r.className}` : '');
       }
     } catch (e) {
-      V.homeMsg = e.code === 'NEED_LOGIN'
-        ? '需要先在 OJ 登录页完成人机验证与登录，然后点「重新拉取名单」。'
-        : ('拉取名单失败：' + e.message);
+      if (e.code === 'NEED_LOGIN') {
+        needLogin = true;
+        V.homeMsg = `首次从 OJ 拉取需完成一次验证：已打开登录页（默认账号 ${S.settings.ojDefaultAccount || 'novice'} 已预填），完成后返回点「重新拉取」。`;
+      } else V.homeMsg = '拉取名单失败：' + e.message;
     } finally { V.ojBusy = false; render(); }
+    if (needLogin) { try { await OJ.openLogin(); } catch (_) {} }
   }
 
   /* ---------- 班级弹窗 ---------- */
-  function classForm(c) {
+  function localClassesByNo() {
+    const map = {};
+    S.classes.forEach(c => { if (c.ojClassNo) map[String(c.ojClassNo)] = c; });
+    return map;
+  }
+  function renderTeamOptions(box, teams, selectedId) {
+    if (!box) return;
+    if (!teams.length) {
+      box.innerHTML = '<p class="muted small pick-empty">当前 OJ 账号还没有创建班级，可以直接在下方输入班号。</p>';
+      return;
+    }
+    const locals = localClassesByNo();
+    box.innerHTML = teams.map(t => {
+      const added = !!locals[t.id];
+      return `<button type="button" class="team-opt${t.id === selectedId ? ' active' : ''}${added ? ' added' : ''}" data-team-id="${U.esc(t.id)}" data-team-name="${U.esc(t.name)}" title="${U.esc(t.name)}（班号 ${U.esc(t.id)}）">
+        <span class="team-opt-name">${U.esc(t.name)}</span>
+        <span class="team-opt-id">#${U.esc(t.id)}</span>
+        ${added ? '<span class="team-opt-tag">已添加</span>' : ''}
+      </button>`;
+    }).join('');
+  }
+  function classForm(c, opts = {}) {
     const s = c || {};
     const isNew = !c;
-    U.modal(`<h3>${isNew ? '新建班级' : '编辑班级'}</h3>
+    U.modal(`<h3>${isNew ? '创建班级' : '编辑班级'}</h3>
       <label class="label">OJ 班级号 *</label>
-      <input class="input" id="c-oj" inputmode="numeric" placeholder="例如：306（输入班号后自动从 OJ 拉取学生账号和姓名）" value="${U.esc(s.ojClassNo||'')}">
-      <p class="muted small">学生名单来自 OJ 班级页；网站没写真实姓名的学生会先显示「未填姓名」，可稍后在软件里补，或网站补填后重新拉取。</p>
-      <label class="label">班级名称（可留空）</label><input class="input" id="c-name" value="${U.esc(s.name||'')}" placeholder="留空则使用 OJ 网站上的班级名">
-      <label class="label">年级（可选）</label><input class="input" id="c-grade" value="${U.esc(s.grade||'')}">
-      <label class="label">备注（可选）</label><input class="input" id="c-note" value="${U.esc(s.note||'')}">
+      <input class="input" id="c-oj" inputmode="numeric" placeholder="输入数字班号，例如 306" value="${U.esc(s.ojClassNo||'')}">
+      <p class="muted small" style="margin:6px 0 0">保存后用默认账号 ${U.esc(S.settings.ojDefaultAccount || 'novice')} 自动拉取学生账号和姓名；首次需完成一次 OJ 验证，之后无需再登录。</p>
+      ${isNew ? `<div class="pick-box">
+        <div class="pick-head">
+          <button type="button" class="btn secondary sm" id="c-teams-load">读取我的 OJ 班级</button>
+          <span class="muted small" id="c-teams-tip">不用记班号，从当前 OJ 账号创建的班级里点选</span>
+        </div>
+        <div class="team-pick" id="c-teams"></div>
+      </div>` : ''}
+      <details class="more-opt">
+        <summary>更多选项（班级名称、年级、备注）</summary>
+        <label class="label">班级名称</label><input class="input" id="c-name" value="${U.esc(s.name||'')}" placeholder="可留空，默认使用 OJ 网站班级名">
+        <label class="label">年级（可选）</label><input class="input" id="c-grade" value="${U.esc(s.grade||'')}">
+        <label class="label">备注（可选）</label><input class="input" id="c-note" value="${U.esc(s.note||'')}">
+      </details>
       <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>${isNew ? '创建并拉取名单' : '保存'}</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
+      setTimeout(() => { const el = m.querySelector('#c-oj'); if (el && isNew && !opts.autoLoad) el.focus(); }, 50);
+      const teamsBox = m.querySelector('#c-teams');
+      const teamsBtn = m.querySelector('#c-teams-load');
+      const teamsTip = m.querySelector('#c-teams-tip');
+      let teamsLoaded = false;
+      const loadTeams = async (force) => {
+        if (!teamsBtn || !teamsBox) return;
+        teamsBtn.disabled = true; teamsBtn.textContent = '读取中…';
+        teamsBox.innerHTML = '<p class="muted small pick-empty">正在读取当前 OJ 账号创建的班级…</p>';
+        if (teamsTip) teamsTip.textContent = '';
+        try {
+          if (!OJ.isNative()) throw new Error('当前是浏览器预览，读取 OJ 班级需在 APK 内使用');
+          const r = await OJ.listTeams({ force: !!force });
+          if (!m.isConnected) return;
+          teamsLoaded = true;
+          renderTeamOptions(teamsBox, r.created || [], (m.querySelector('#c-oj').value || '').trim());
+          if (teamsTip) teamsTip.textContent = (r.created || []).length ? `共 ${r.created.length} 个班级，点选即填入班号` : '';
+          teamsBtn.textContent = (r.created || []).length ? '刷新列表' : '重新读取';
+        } catch (e) {
+          if (!m.isConnected) return;
+          if (e.code === 'NEED_LOGIN') {
+            teamsBox.innerHTML = `<p class="pick-msg">需要先登录 OJ：已打开登录页（默认账号 ${U.esc(S.settings.ojDefaultAccount || 'novice')} 已预填），完成登录后返回，再点「重新读取」。</p>`;
+            teamsBtn.textContent = '重新读取';
+            try { await OJ.openLogin(); } catch (_) {}
+          } else {
+            teamsBox.innerHTML = `<p class="pick-msg">${U.esc(e.message || '读取失败')}</p>`;
+            teamsBtn.textContent = '重试';
+          }
+        } finally {
+          if (m.isConnected) teamsBtn.disabled = false;
+        }
+      };
+      if (teamsBtn && teamsBox) {
+        teamsBtn.onclick = () => loadTeams(teamsLoaded);
+        teamsBox.onclick = async e => {
+          const opt = e.target.closest('.team-opt'); if (!opt) return;
+          const id = opt.dataset.teamId, tname = opt.dataset.teamName || '';
+          const local = localClassesByNo()[id];
+          if (local) {
+            S.ui.activeClassId = local.id;
+            await DB.saveUi();
+            V.sub = null; V.sid = null; V.homeMsg = ''; V.ojMsg = '';
+            U.closeModal(); render(); U.toast(`已切换到「${local.name}」`);
+            return;
+          }
+          const ojInput = m.querySelector('#c-oj');
+          ojInput.value = id;
+          const nameInput = m.querySelector('#c-name');
+          if (nameInput && !nameInput.value.trim()) nameInput.value = tname;
+          teamsBox.querySelectorAll('.team-opt').forEach(x => x.classList.toggle('active', x === opt));
+          if (teamsTip) teamsTip.textContent = `已选择「${tname}」（班号 ${id}），点下方「创建并拉取名单」`;
+        };
+        const ojInput0 = m.querySelector('#c-oj');
+        if (ojInput0) ojInput0.addEventListener('input', () => {
+          teamsBox.querySelectorAll('.team-opt.active').forEach(x => { if (x.dataset.teamId !== ojInput0.value.trim()) x.classList.remove('active'); });
+        });
+      }
+      if (opts.autoLoad && teamsBtn) loadTeams(false);
       m.querySelector('[data-ok]').onclick = async () => {
         const no = m.querySelector('#c-oj').value.trim();
         if (!/^\d+$/.test(no)) { U.toast('请输入纯数字班号，例如 306'); return; }
@@ -788,6 +899,7 @@
       }
       else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.homeMsg = ''; render(); }
       else if (a === 'new-class') classForm(null);
+      else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
       else if (a === 'pull-class') { const c = DB.activeClass(); if (c) await syncClassFromHome(c); }
       else if (a === 'start-session') {
         const c = DB.activeClass(); const stus = DB.classStudents(c.id);
@@ -866,6 +978,7 @@
       else if (a === 'save-oj') {
         Object.assign(S.settings, {
           ojBaseUrl: $('#se-oj-base').value.trim() || DB.DEFAULT_SETTINGS.ojBaseUrl,
+          ojTeamsTemplate: $('#se-oj-teams').value.trim() || DB.DEFAULT_SETTINGS.ojTeamsTemplate,
           ojClassTemplate: $('#se-oj-class').value.trim() || DB.DEFAULT_SETTINGS.ojClassTemplate,
           ojClassHomeworksTemplate: $('#se-oj-hws').value.trim() || DB.DEFAULT_SETTINGS.ojClassHomeworksTemplate,
           ojProblemTemplate: $('#se-oj-prob').value.trim() || DB.DEFAULT_SETTINGS.ojProblemTemplate,
@@ -899,9 +1012,10 @@
       }
       else if (a === 'oj-login') {
         try {
+          const acc = S.settings.ojDefaultAccount || 'novice';
+          V.ojMsg = `已打开 OJ 登录页（默认账号 ${acc} 已预填）。完成验证与登录后返回，再点「重新拉取」；登录态保存在本机，之后无需重复登录。`;
+          if (V.tab === 'home') V.homeMsg = V.ojMsg;
           await OJ.openLogin();
-          const msg = '已打开 OJ 登录页，请人工完成验证与登录；密码不会保存在 APK 里。登录后返回点「重新拉取名单/重新拉取班级数据」。';
-          V.ojMsg = msg; if (V.tab === 'home') V.homeMsg = msg;
         }
         catch (e) { V.ojMsg = e.message; if (V.tab === 'home') V.homeMsg = e.message; }
         render();
@@ -942,7 +1056,7 @@
           try {
             const r = await OJ.fetchHomeworkDetail(V.ojClassNo, id);
             V.ojMsg = r.ok ? `已刷新排行榜：${r.rankStat.userCount} 人，匹配本机档案 ${r.rankStat.matched} 人` : ('排行榜拉取失败：' + r.reason);
-          } catch (e) { V.ojMsg = e.code === 'NEED_LOGIN' ? '请先点「打开 OJ 登录」完成登录' : ('拉取失败：' + e.message); }
+          } catch (e) { V.ojMsg = e.code === 'NEED_LOGIN' ? '需要先在「OJ」页完成一次登录验证' : ('拉取失败：' + e.message); }
         }
         render();
       }

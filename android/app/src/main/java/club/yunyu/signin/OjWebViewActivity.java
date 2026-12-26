@@ -33,10 +33,13 @@ public class OjWebViewActivity extends AppCompatActivity {
     private String mode = "detect";
     private String source = "";
     private boolean autoClose = true;
+    private String prefillUser = "";
 
-    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose) {
+    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser) {
         OjWebViewActivity cur = CURRENT.get();
         if (cur != null && !cur.isFinishing() && !cur.isDestroyed()) {
+            /* 复用已打开的 WebView 时也要更新预填账号，否则登录页拿不到默认账号 */
+            cur.prefillUser = prefillUser == null ? "" : prefillUser;
             cur.navigate(callId, url, mode, source, autoClose);
             return;
         }
@@ -46,6 +49,7 @@ public class OjWebViewActivity extends AppCompatActivity {
         i.putExtra("mode", mode);
         i.putExtra("source", source);
         i.putExtra("autoClose", autoClose);
+        i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
         ctx.startActivity(i);
     }
 
@@ -81,13 +85,28 @@ public class OjWebViewActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 urlLabel.setText(url);
+                if (url != null && url.contains("/login")) prefillLogin(v);
+                try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
                 v.postDelayed(OjWebViewActivity.this::injectParser, 800);
             }
         });
 
         Intent i = getIntent();
+        prefillUser = i.getStringExtra("prefillUser");
+        if (prefillUser == null) prefillUser = "";
         navigate(i.getStringExtra("callId"), i.getStringExtra("url"), i.getStringExtra("mode"),
                 i.getStringExtra("source"), i.getBooleanExtra("autoClose", true));
+    }
+
+    /* 默认账号（如 novice）预填用户名，仅省去手输账号；密码与验证码仍由用户人工完成 */
+    private void prefillLogin(WebView v) {
+        if (prefillUser == null || prefillUser.isEmpty()) return;
+        String js = "(function(){var u=" + JSONObject.quote(prefillUser) + ";try{"
+                + "var el=document.getElementById('username');"
+                + "if(el&&!el.value){el.value=u;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));"
+                + "var p=document.getElementById('password');if(p)setTimeout(function(){try{p.focus();}catch(e){}},300);}"
+                + "}catch(e){}})();";
+        v.evaluateJavascript(js, null);
     }
 
     private void navigate(String callId, String url, String mode, String source, boolean autoClose) {

@@ -87,21 +87,47 @@ const server = http.createServer((req, res) => {
       throw new Error('等待超时: ' + label + ' 状态=' + JSON.stringify(dbg) + ' 错误=' + JSON.stringify(errors));
     };
     await wait('document.querySelector("#su-name")', '首次引导页');
+    const takeShot = async name => {
+      if (!process.env.SHOT) return;
+      fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await sleep(100);
+      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(ROOT, '.shots', name + '.png'), Buffer.from(shot.result.data, 'base64'));
+    };
+    await takeShot('setup');
 
     console.log('1. 老师署名引导（已去掉学期）');
     assert(await ev(`return typeof U.semesterOf === 'undefined' && typeof U.semesterOptions === 'undefined' && typeof U.semesterLabel === 'undefined'`), '学期工具函数已移除');
     assert(await ev(`return !document.querySelector('#su-semester') && !document.querySelector('#view').textContent.includes('学期')`), '首次引导不再出现学期选项');
+    const setupInfo = await ev(`const wrap=document.querySelector('.setup-wrap'); const box=document.querySelector('.setup-box'); const icon=document.querySelector('.setup-icon'); const cs=getComputedStyle(wrap); const r=box.getBoundingClientRect(); return {img:!!icon && icon.getAttribute('src').includes('img/app-icon.png'), display:cs.display, align:cs.alignItems, justify:cs.justifyContent, top:Math.round(r.top), bottomGap:Math.round(window.innerHeight-r.bottom), noHero:!document.querySelector('.setup-hero')};`);
+    assert(setupInfo.img && setupInfo.display === 'flex' && setupInfo.align === 'center' && setupInfo.justify === 'center', '首次引导为居中布局且展示应用图标');
+    assert(setupInfo.noHero && Math.abs(setupInfo.top - setupInfo.bottomGap) < 80, '首次引导上下留白均衡，无大块顶部占位');
+
+    // 进入后的首页初始空状态
+    
     await ev(`document.querySelector('#su-name').value='张明';
       document.querySelector('[data-act="setup-save"]').click();`);
     await wait('document.querySelector("#nav") && !document.querySelector("#nav").classList.contains("hidden")', '主界面');
     const tline = await ev(`return document.querySelector('#teacher-line').textContent`);
     assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
     assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
+    assert(await ev(`return document.querySelector('.home-empty') && document.querySelector('#class-bar').classList.contains('hidden') && document.querySelector('#view').textContent.includes('创建班级')`), '首次进入首页为空状态并引导创建班级');
+    assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount === 'novice'`), '默认 OJ 账号为 novice');
+    assert(await ev(`return !!document.querySelector('.home-empty [data-act="pick-oj-class"]')`), '首页空状态提供「从我的 OJ 班级选择」入口');
+    await ev(`document.querySelector('[data-act="pick-oj-class"]').click();`);
+    await wait('document.querySelector("#c-oj")', '选择班级弹窗');
+    await wait(`document.querySelector('#c-teams') && document.querySelector('#c-teams').textContent.includes('浏览器预览')`, '浏览器预览下选择班级给出提示');
+    assert(await ev(`return !!document.querySelector('#c-teams-load')`), '建班弹窗含「读取我的 OJ 班级」按钮');
+    await ev(`document.querySelector('.modal [data-close]').click();`);
+    await takeShot('home-empty');
 
     console.log('2. 新建班级（输入班号自动绑定 OJ）');
     await ev(`document.querySelector('[data-act="new-class"]').click();`);
     await wait('document.querySelector("#c-oj")', '班级弹窗');
     assert(await ev(`return !document.querySelector('#c-sem') && !document.querySelector('.modal').textContent.includes('学期')`), '新建班级弹窗不再包含学期选项');
+    assert(await ev(`return document.querySelector('.modal').textContent.includes('默认账号 novice')`), '建班弹窗提示默认账号 novice 自动拉取');
+    await takeShot('class-modal');
     await ev(`document.querySelector('#c-name').value='高一3班';
       document.querySelector('#c-oj').value='306';
       document.querySelector('.modal [data-ok]').click();`);
@@ -123,17 +149,15 @@ const server = http.createServer((req, res) => {
     }
     assert(await ev(`return window.__YS.DB.state.students.length === 4`), '4 名学生已入库');
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
+    await takeShot('students');
 
     console.log('4. 进入班级直接显示学生并签到（首次点击自动建课次）');
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(120);
     assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
-    if (process.env.SHOT) {
-      fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
-      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      const shot = await send('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.join(ROOT, '.shots', 'session.png'), Buffer.from(shot.result.data, 'base64'));
-    }
+    const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const main=card.querySelector('.stu-card-main'); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight};`);
+    assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '108px', '学生用一行 4 个长方形卡片展示姓名/账号/更多状态');
+    await takeShot('home-cards');
     await ev(`const bs=[...document.querySelectorAll('[data-act="tap-student"]')]; bs[0].click(); bs[1].click();`);
     await sleep(350);
     assert(await ev(`return window.__YS.DB.state.sessions.length===1 && window.__YS.DB.state.sessions[0].status==='in_progress' && window.__YS.DB.state.sessions[0].rosterSnapshot.length===4`), '首次点击自动生成进行中的课次');
@@ -147,6 +171,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('#lv-reason').value='感冒'; document.querySelector('.modal [data-ok]').click();`);
     await sleep(150);
     assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='leave'&&a.leaveReason==='感冒')`), '请假登记成功');
+    await takeShot('session-cards');
     await ev(`document.querySelector('[data-act="finish-panel"]').click();`);
     await wait('document.querySelector("input[name=up]")', '未标记确认弹窗');
     assert((await ev(`return document.querySelector('.modal').textContent`)).includes('还有 1 人未标记'), '提示未标记人数');
@@ -178,7 +203,10 @@ const server = http.createServer((req, res) => {
 
     console.log('8. Excel 导出（带老师署名）');
     await ev(`window.__captured=[]; XLSX.writeFile=(wb,name)=>{window.__captured.push({wb,name});};`);
-    await ev(`document.querySelector('[data-tab="export"]').click(); document.querySelector('[data-act="export-all"]').click();`);
+    await ev(`document.querySelector('[data-tab="export"]').click();`);
+    await sleep(100);
+    await takeShot('export');
+    await ev(`document.querySelector('[data-act="export-all"]').click();`);
     await sleep(200);
     const book = await ev(`return {n:window.__captured.length, name:window.__captured[0]?.name, sheets:window.__captured[0]?.wb.SheetNames, sig:window.__captured[0]?.wb.Sheets['花名册']?.A2?.v};`);
     assert(book.n >= 1 && book.sheets.length === 5, '生成 5 个 Sheet 的综合报表');
@@ -197,7 +225,8 @@ const server = http.createServer((req, res) => {
       ['class', 'class.html', '/teamnew/306', 'class'],
       ['homeworks', 'homeworks.html', '/teamnew/306/homeworks?page=1', 'class_homeworks'],
       ['problem', 'problem.html', '/homework/4865/problem', 'homework_problem'],
-      ['ranklist', 'ranklist.html', '/homework/4865/ranklist', 'ranklist']
+      ['ranklist', 'ranklist.html', '/homework/4865/ranklist', 'ranklist'],
+      ['teams', 'teamsnew.html', '/teamsnew', 'teams']
     ];
     const FIXTURES = {};
     for (const [k, file, route, mode] of fixtureSpec) {
@@ -229,6 +258,10 @@ const server = http.createServer((req, res) => {
     assert(parsed.homeworks.totalPages === 4 && parsed.homeworks.homeworks.length === 10 && parsed.homeworks.homeworks[0].hwId === '4865', '班级作业列表与分页解析正确');
     assert(parsed.problem.problems.length === 7 && parsed.problem.problems[0].label === 'A', '作业题目列表解析正确');
     assert(parsed.ranklist.rows.length === 3 && parsed.ranklist.columns.length === 7 && parsed.ranklist.rows[1].ojUsername === 'wc137', '排行榜姓名/账号/题目列解析正确');
+    assert(parsed.teams.ok === true && parsed.teams.created.length === 24, '班级列表页「我创建的组」解析出 24 个班级');
+    assert(parsed.teams.created[0].id === '353' && parsed.teams.created[0].name === 'lyh2026'
+      && parsed.teams.created.some(x => x.id === '306' && x.name === 'wc2026秋季零基础班')
+      && !parsed.teams.created.some(x => x.name === '所有用户' || x.id === '1'), '班级编号与名称正确，且不包含「所有用户」');
     await send('Runtime.evaluate', { expression: 'window.__PARSED=' + JSON.stringify(parsed) });
 
     console.log('11. 班级号绑定与名单差异合并');
@@ -270,6 +303,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-tab="oj"]').click()`);
     const ojViewText = await ev(`return document.querySelector('#view').textContent.slice(0,600)`);
     assert(ojViewText.includes('wc2026秋季零基础班'), 'OJ 联动页正常渲染' + (ojViewText.includes('wc2026') ? '' : ' [view=' + ojViewText.slice(0, 200) + ' errors=' + errors.join(' | ') + ']'));
+    await takeShot('oj');
     await ev(`window.__captured=[]`);
     await ev(`document.querySelector('[data-act="oj-export"]').click()`);
     const ojbook = await ev(`return {n:window.__captured.length,name:window.__captured[0]?.name,sheets:window.__captured[0]?.wb.SheetNames,sig:window.__captured[0]?.wb.Sheets['作业汇总']?.A2?.v};`);
@@ -358,13 +392,17 @@ const server = http.createServer((req, res) => {
     console.log('17. 按班号建班自动拉取、姓名留空/网站补名/本机改名');
     await ev(`window.__OJ_MEMBERS=[{name:'',ojUsername:'wc201',userId:'201'},{name:'',ojUsername:'wc202',userId:'202'}];
       window.__OJ_CLASS_NAME='周末提高班 307';
+      window.__OJ_TEAMS=[{id:'353',name:'lyh2026'},{id:'306',name:'wc2026秋季零基础班'},{id:'307',name:'周末提高班 307'}];
+      window.__teamsFetches=0; window.__ojFetchLast=null;
       window.Capacitor={ isNativePlatform:()=>true, Plugins:{ OjBridge:{
-        fetch: async ({mode})=>{
+        fetch: async (o)=>{
+          const mode=o.mode; window.__ojFetchLast=o;
+          if(mode==='teams'){ window.__teamsFetches++; return { ok:true, mode:'teams', created: window.__OJ_TEAMS.map(x=>Object.assign({},x)), joined: [{id:'2',name:'测试分组'}] }; }
           if(mode==='class') return { ok:true, mode:'class', className:window.__OJ_CLASS_NAME, classNo:'307',
             students: window.__OJ_MEMBERS.map(x=>Object.assign({},x)) };
           return { ok:false, reason:'unexpected mode '+mode };
         },
-        openLogin: async()=>({ok:true})
+        openLogin: async(opts)=>{ window.__loginOpts=opts; return {ok:true}; }
       }}};
       document.querySelector('[data-tab="home"]').click();
       return true;`);
@@ -376,6 +414,8 @@ const server = http.createServer((req, res) => {
     await wait(`(()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); return c && window.__YS.DB.classStudents(c.id).length===2 && !window.__YS.V.ojBusy && (window.__YS.V.homeMsg||'').includes('已从 OJ 拉取');})()`, '建班自动拉取名单', 80);
     const cls307 = await ev(`return (()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); const st=window.__YS.DB.classStudents(c.id); return {id:c.id,name:c.name,hasSem:Object.prototype.hasOwnProperty.call(c,'semester'),count:st.length,names:st.map(x=>x.name),accounts:st.map(x=>x.ojAccount),bound:window.__YS.DB.state.ojClasses.find(b=>b.id==='307').localClassId===c.id};})()`);
     assert(cls307.name === '周末提高班 307' && cls307.count === 2 && cls307.bound && !cls307.hasSem, '输入班号建班后自动拉取学生并采用 OJ 班级名（无学期字段）');
+    await ev(`return window.__YS.OJ.openLogin()`);
+    assert(await ev(`return window.__loginOpts && window.__loginOpts.prefillUser === 'novice'`), '打开 OJ 登录页时默认预填账号 novice');
     assert(cls307.names.every(n => n === '') && cls307.accounts.includes('wc201') && cls307.accounts.includes('wc202'), '网站没写真实姓名时姓名留空，保留 OJ 账号');
     assert(await ev(`return document.querySelectorAll('.stu-name .muted').length >= 2 && document.querySelector('#view').textContent.includes('未填姓名') && document.querySelector('#view').textContent.includes('OJ:wc201')`), '进入新班级首页直接显示学生列表，留空显示「未填姓名」');
     await ev(`window.__OJ_MEMBERS=[{name:'张三',ojUsername:'wc201',userId:'201'},{name:'李四',ojUsername:'wc202',userId:'202'}];
@@ -384,7 +424,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2`), '网站后续补填/修改姓名，重新拉取自动更新本机姓名');
     await ev(`document.querySelector('[data-tab="students"]').click();`);
     await sleep(150);
-    await ev(`const rows=[...document.querySelectorAll('[data-act="edit-student"]')]; const r=rows.find(x=>x.closest('.stu-row').textContent.includes('wc201')); r.click(); return true;`);
+    await ev(`const rows=[...document.querySelectorAll('[data-act="edit-student"]')]; const r=rows.find(x=>x.closest('.stu-card').textContent.includes('wc201')); r.click(); return true;`);
     await wait('document.querySelector("#f-name")', '编辑学生弹窗');
     await ev(`document.querySelector('#f-name').value='张三丰'; document.querySelector('.modal [data-ok]').click();`);
     await sleep(300);
@@ -398,6 +438,31 @@ const server = http.createServer((req, res) => {
     await ev(`const rows=[...document.querySelectorAll('[data-act="tap-student"]')]; rows[0].click();`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.status==='in_progress')`, '新班级点击学生直接签到');
     assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>{const s=window.__YS.DB.sessionOf(a.sessionId); return s && s.classId===window.__YS.DB.state.ui.activeClassId && a.status==='present';}).length===1`), '新班级点学生姓名即记到课（自动建课次）');
+
+    console.log('18. 从「我创建的 OJ 班级」选择班级（不用记班号）');
+    await ev(`document.querySelector('[data-tab="home"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('[data-act="new-class"]').click();`);
+    await wait('document.querySelector("#c-teams-load")', '建班弹窗的选班按钮');
+    await ev(`document.querySelector('#c-teams-load').click();`);
+    await wait(`document.querySelectorAll('#c-teams .team-opt').length === 3`, '读取我创建的 OJ 班级列表');
+    await takeShot('team-pick');
+    const pick = await ev(`const opts=[...document.querySelectorAll('#c-teams .team-opt')]; return {n:opts.length, names:opts.map(o=>o.dataset.teamName), ids:opts.map(o=>o.dataset.teamId), added:opts.filter(o=>o.classList.contains('added')).map(o=>o.dataset.teamId).sort(), tip:document.querySelector('#c-teams-tip').textContent, prefill:window.__ojFetchLast && window.__ojFetchLast.prefillUser, fetchUrl:window.__ojFetchLast && window.__ojFetchLast.url};`);
+    assert(pick.n === 3 && pick.names.join(',') === 'lyh2026,wc2026秋季零基础班,周末提高班 307', '列出当前 OJ 账号创建的班级（名称 + 班号）');
+    assert(pick.added.join(',') === '306,307', '已在本机的班级标记为已添加');
+    assert(pick.prefill === 'novice' && /\/teamsnew$/.test(pick.fetchUrl), '读取班级列表时带上默认账号 novice 并访问 /teamsnew');
+    await ev(`document.querySelector('#c-teams .team-opt[data-team-id="353"]').click();`);
+    const sel = await ev(`return {oj:document.querySelector('#c-oj').value, name:document.querySelector('#c-name').value, active:document.querySelector('#c-teams .team-opt.active')?.dataset.teamId, tip:document.querySelector('#c-teams-tip').textContent};`);
+    assert(sel.oj === '353' && sel.name === 'lyh2026' && sel.active === '353' && sel.tip.includes('已选择'), '点选班级自动填入班号和班级名称');
+    await ev(`document.querySelector('#c-teams .team-opt[data-team-id="306"]').click();`);
+    await sleep(250);
+    assert(await ev(`return !document.querySelector('.modal') && window.__YS.DB.state.classes.find(c=>c.ojClassNo==='306').id === window.__YS.DB.state.ui.activeClassId`), '点选已添加的班级直接切换进入');
+    await ev(`document.querySelector('[data-act="new-class"]').click();`);
+    await wait('document.querySelector("#c-teams-load")', '再次打开建班弹窗');
+    await ev(`document.querySelector('#c-teams-load').click();`);
+    await wait(`document.querySelectorAll('#c-teams .team-opt').length === 3`, '再次读取班级列表');
+    assert(await ev(`return window.__teamsFetches === 1`), '5 分钟内再次打开选班列表复用缓存，不重复打开 WebView');
+    await ev(`document.querySelector('.modal [data-close]').click();`);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

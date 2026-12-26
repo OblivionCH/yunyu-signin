@@ -1,6 +1,6 @@
 /* 云屿签到 · OJ 页面解析器
  * 纯 DOM 解析，无外部依赖，可在浏览器 / Android WebView 页面上下文直接执行。
- * 用法：window.YUNYU_OJ_PARSE(mode)，mode = detect | class | class_homeworks | homework_problem | ranklist
+ * 用法：window.YUNYU_OJ_PARSE(mode)，mode = detect | class | class_homeworks | homework_problem | ranklist | teams
  */
 (function (root) {
   const txt = el => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
@@ -164,7 +164,47 @@
     return Object.assign({ ok: true, mode: 'ranklist', hwId: b.homeworkId, hwName, columns, rows, userCount: rows.length }, b);
   }
 
-  const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem, ranklist: parseRanklist };
+  /* 班级列表页 /teamsnew：读取「我创建的组」与「我加入的组」，供建班时直接点选，免记班号。
+   * 站点结构：.created-groups-wrap > a.created-group-btn[href="/teamnew/{id}"]（橙色按钮，带 edit 图标）
+   *           .joined-groups-wrap  > a.joined-group-btn（包含「所有用户」/teamnew/1，已排除） */
+  function parseTeams() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    const idOf = a => pathNum(/\/teamnew\/(\d+)/, a.getAttribute('href') || '');
+    const toList = els => {
+      const out = [];
+      (els || []).forEach(a => {
+        const id = idOf(a);
+        if (!id || id === '1' || id === '0') return;
+        const name = txt(a).replace(/^✎\s*/, '').trim();
+        if (!name || out.some(x => x.id === id)) return;
+        out.push({ id, name });
+      });
+      return out;
+    };
+    const createdWrap = document.querySelector('.created-groups-wrap');
+    const joinedWrap = document.querySelector('.joined-groups-wrap');
+    let created = toList(createdWrap ? createdWrap.querySelectorAll('a[href*="/teamnew/"]') : []);
+    /* 结构变动兜底：定位标题「我创建的组」后紧邻的容器，再取其中 /teamnew/{id} 链接 */
+    if (!created.length) {
+      const head = Array.from(document.querySelectorAll('div, h3, h4, summary, p')).find(el => {
+        if (el.children.length > 2) return false;
+        return txt(el).replace(/[^\u4e00-\u9fa5]/g, '') === '我创建的组';
+      });
+      if (head) {
+        const box = head.nextElementSibling || head.parentElement;
+        if (box) created = toList(box.querySelectorAll('a[href*="/teamnew/"]'));
+      }
+    }
+    const joined = toList(joinedWrap ? joinedWrap.querySelectorAll('a[href*="/teamnew/"]') : []);
+    const bodyText = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+    if (!createdWrap && !created.length && !/我创建的组/.test(bodyText)) {
+      return fail('未找到「我创建的组」列表（页面结构可能已更新）');
+    }
+    return Object.assign({ ok: true, mode: 'teams', created, joined, total: created.length }, b);
+  }
+
+  const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem, ranklist: parseRanklist, teams: parseTeams };
   root.YUNYU_OJ_PARSE = function (mode) {
     try { return (PARSERS[mode] || detect)(); }
     catch (e) { return fail('解析异常：' + (e && e.message ? e.message : String(e))); }

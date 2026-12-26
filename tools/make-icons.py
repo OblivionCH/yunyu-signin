@@ -57,6 +57,11 @@ for density, s in SIZES.items():
     legacy(s, True).save(os.path.join(folder, 'ic_launcher_round.png'))
     foreground(s).save(os.path.join(folder, 'ic_launcher_foreground.png'))
 
+# 网页端同款图标（首次引导 / 顶栏 / 空状态）
+WEB_IMG = os.path.join(os.path.dirname(__file__), '..', 'web', 'img')
+os.makedirs(WEB_IMG, exist_ok=True)
+legacy(192, False).save(os.path.join(WEB_IMG, 'app-icon.png'))
+
 with open(os.path.join(RES, 'values', 'ic_launcher_background.xml'), 'w', encoding='utf-8') as f:
     f.write('<resources>\n    <color name="ic_launcher_background">#2563EB</color>\n</resources>\n')
 print('icons generated')

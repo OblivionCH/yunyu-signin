@@ -12,6 +12,7 @@ window.OJ = (() => {
   };
   const urlOf = {
     login: () => cleanBase() + (S().settings.ojLoginTemplate || '/login'),
+    teams: () => cleanBase() + ((S().settings.ojTeamsTemplate || '/teamsnew').startsWith('/') ? '' : '/') + (S().settings.ojTeamsTemplate || '/teamsnew'),
     class: id => tpl('ojClassTemplate', { class_id: id }),
     homeworks: (id, page) => tpl('ojClassHomeworksTemplate', { class_id: id, page: page || 1 }),
     problem: hwId => tpl('ojProblemTemplate', { hw_id: hwId }),
@@ -33,22 +34,44 @@ window.OJ = (() => {
     return PARSER_SRC;
   };
 
+  let TEAMS_CACHE = null;
+  const prefillUser = () => S().settings.ojDefaultAccount || 'novice';
   async function openLogin() {
     if (!bridge()) throw new Error('OJ 登录需在 APK 内使用；本页面仅支持离线查看已同步数据');
-    return bridge().openLogin({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser() });
+    TEAMS_CACHE = null; // 换号或重新登录后，下次读取班级列表必须取最新
+    return bridge().openLogin({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser(), prefillUser: prefillUser() });
   }
   async function detect() {
     if (!bridge()) return { ok: false, reason: 'web_only', loggedIn: false };
-    return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false });
+    return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false, prefillUser: prefillUser() });
   }
   async function fetchPage(url, mode) {
     const b = bridge();
     if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
-    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true });
+    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser() });
     if (r && r.ok === false && (r.isLogin || r.isVerify)) {
-      const e = new Error('需要先在 OJ 登录页完成验证与登录'); e.code = 'NEED_LOGIN'; throw e;
+      const e = new Error('需要先在 OJ 登录页完成一次验证'); e.code = 'NEED_LOGIN'; throw e;
     }
     return r;
+  }
+
+  /* 当前登录 OJ 账号创建的班级列表（/teamsnew 的「我创建的组」），供建班时直接点选，免记班号。
+   * 缓存 5 分钟，避免反复开关弹窗都触发 WebView 读取；换号登录时清空。 */
+  async function listTeams(opts = {}) {
+    if (!opts.force && TEAMS_CACHE && Date.now() - TEAMS_CACHE.at < 5 * 60 * 1000) return TEAMS_CACHE.data;
+    const r = await fetchPage(urlOf.teams(), 'teams');
+    if (!r || r.ok === false) {
+      const e = new Error((r && r.reason) || '读取我的 OJ 班级失败');
+      e.code = 'PARSE_FAIL';
+      throw e;
+    }
+    const data = {
+      created: Array.isArray(r.created) ? r.created : [],
+      joined: Array.isArray(r.joined) ? r.joined : [],
+      at: Date.now()
+    };
+    TEAMS_CACHE = { at: Date.now(), data };
+    return data;
   }
 
   /* ---------- 本地合并：班级成员 ----------
@@ -358,6 +381,6 @@ window.OJ = (() => {
     return { byHomework, byStudent, byProblem, currentHomework: curHw, boundCount: bound.length, studentCount: stus.length };
   }
 
-  return { urlOf, isNative, bridge, openLogin, detect, fetchPage, syncClass, fetchHomeworkDetail,
+  return { urlOf, isNative, bridge, openLogin, detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
            applyMembers, applyHomeworks, applyRank, resolveDiff, summary, ensureParser };
 })();

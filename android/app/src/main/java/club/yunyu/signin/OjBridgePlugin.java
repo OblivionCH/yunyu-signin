@@ -42,6 +42,7 @@ public class OjBridgePlugin extends Plugin {
     public void openLogin(PluginCall call) {
         String loginUrl = call.getString("loginUrl");
         String source = call.getString("source", "");
+        String prefillUser = call.getString("prefillUser", "");
         if (loginUrl == null || loginUrl.isEmpty()) {
             call.reject("缺少 OJ 登录地址");
             return;
@@ -53,6 +54,7 @@ public class OjBridgePlugin extends Plugin {
         i.putExtra("mode", "detect");
         i.putExtra("source", source);
         i.putExtra("autoClose", false);
+        i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
         getBridge().getActivity().startActivity(i);
     }
 
@@ -67,6 +69,7 @@ public class OjBridgePlugin extends Plugin {
             return;
         }
         String callId = register(call);
-        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose);
+        String prefillUser = call.getString("prefillUser", "");
+        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser);
     }
 }
