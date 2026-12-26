@@ -1,9 +1,15 @@
 package club.yunyu.signin;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -24,6 +30,12 @@ import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
 
+/**
+ * OJ 页面抓取容器。
+ * - 静默模式（silent）：供后台拉取名单/班级/作业/排行榜使用，透明无动画、WebView 全透明且不抢焦点，
+ *   用户看不到页面跳转；遇到登录/验证页时立即返回结果并关闭，由前端弹出可见登录页。
+ * - 可见模式（openLogin）：正常展示登录页与顶部返回栏。
+ */
 public class OjWebViewActivity extends AppCompatActivity {
     private static WeakReference<OjWebViewActivity> CURRENT = new WeakReference<>(null);
 
@@ -33,12 +45,13 @@ public class OjWebViewActivity extends AppCompatActivity {
     private String mode = "detect";
     private String source = "";
     private boolean autoClose = true;
+    private boolean silent = false;
     private String prefillUser = "";
 
-    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser) {
+    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser, boolean silent) {
         OjWebViewActivity cur = CURRENT.get();
-        if (cur != null && !cur.isFinishing() && !cur.isDestroyed()) {
-            /* 复用已打开的 WebView 时也要更新预填账号，否则登录页拿不到默认账号 */
+        if (cur != null && !cur.isFinishing() && !cur.isDestroyed() && cur.silent == silent) {
+            /* 复用同模式的 WebView 时同步预填账号，避免登录页拿不到默认账号 */
             cur.prefillUser = prefillUser == null ? "" : prefillUser;
             cur.navigate(callId, url, mode, source, autoClose);
             return;
@@ -49,21 +62,54 @@ public class OjWebViewActivity extends AppCompatActivity {
         i.putExtra("mode", mode);
         i.putExtra("source", source);
         i.putExtra("autoClose", autoClose);
+        i.putExtra("silent", silent);
         i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
         ctx.startActivity(i);
+        if (silent && ctx instanceof Activity) {
+            try { ((Activity) ctx).overridePendingTransition(0, 0); } catch (Exception ignored) {}
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_oj_webview);
         CURRENT = new WeakReference<>(this);
-        web = findViewById(R.id.oj_web);
-        urlLabel = findViewById(R.id.oj_url);
-        Button back = findViewById(R.id.oj_back);
-        back.setOnClickListener(v -> finish());
+        Intent i = getIntent();
+        silent = i.getBooleanExtra("silent", false);
+        prefillUser = i.getStringExtra("prefillUser");
+        if (prefillUser == null) prefillUser = "";
 
+        if (silent) {
+            /* 不加载可见布局：窗口透明 + 1 个透明 WebView，完成抓取后立即结束，无白屏、无转场 */
+            applySilentWindow();
+            web = new WebView(this);
+            web.setAlpha(0f);
+            web.setBackgroundColor(Color.TRANSPARENT);
+            setContentView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            setContentView(R.layout.activity_oj_webview);
+            web = findViewById(R.id.oj_web);
+            urlLabel = findViewById(R.id.oj_url);
+            Button back = findViewById(R.id.oj_back);
+            back.setOnClickListener(v -> finish());
+        }
+        configureWeb();
+        navigate(i.getStringExtra("callId"), i.getStringExtra("url"), i.getStringExtra("mode"),
+                i.getStringExtra("source"), i.getBooleanExtra("autoClose", true));
+    }
+
+    private void applySilentWindow() {
+        try {
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            w.setDimAmount(0f);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        } catch (Exception ignored) {}
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureWeb() {
         WebSettings ws = web.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
@@ -75,7 +121,7 @@ public class OjWebViewActivity extends AppCompatActivity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new Bridge(), "YunyuBridge");
-        web.setWebChromeClient(new WebChromeClient());
+        if (!silent) web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
@@ -84,18 +130,12 @@ public class OjWebViewActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                urlLabel.setText(url);
-                if (url != null && url.contains("/login")) prefillLogin(v);
+                if (!silent && urlLabel != null) urlLabel.setText(url);
+                if (!silent && url != null && url.contains("/login")) prefillLogin(v);
                 try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
                 v.postDelayed(OjWebViewActivity.this::injectParser, 800);
             }
         });
-
-        Intent i = getIntent();
-        prefillUser = i.getStringExtra("prefillUser");
-        if (prefillUser == null) prefillUser = "";
-        navigate(i.getStringExtra("callId"), i.getStringExtra("url"), i.getStringExtra("mode"),
-                i.getStringExtra("source"), i.getBooleanExtra("autoClose", true));
     }
 
     /* 默认账号（如 novice）预填用户名，仅省去手输账号；密码与验证码仍由用户人工完成 */
@@ -115,7 +155,7 @@ public class OjWebViewActivity extends AppCompatActivity {
         this.mode = mode == null ? "detect" : mode;
         this.source = source == null ? "" : source;
         this.autoClose = autoClose;
-        urlLabel.setText(url);
+        if (urlLabel != null) urlLabel.setText(url);
         web.loadUrl(url);
     }
 
@@ -132,6 +172,7 @@ public class OjWebViewActivity extends AppCompatActivity {
         @JavascriptInterface
         public void postResult(String json) {
             runOnUiThread(() -> {
+                if (callId == null || callId.isEmpty()) return;
                 JSObject res = new JSObject();
                 try {
                     JSONObject raw = new JSONObject(json);
@@ -140,24 +181,20 @@ public class OjWebViewActivity extends AppCompatActivity {
                 } catch (Exception e) { res.put("ok", false); res.put("reason", "解析结果格式错误"); }
                 boolean needLogin = !res.optBoolean("ok", false) &&
                         (res.optBoolean("isLogin", false) || res.optBoolean("isVerify", false));
-                boolean stay = !autoClose || needLogin;
-                if (needLogin) Toast.makeText(OjWebViewActivity.this, "请在此页面完成 OJ 登录后再重试", Toast.LENGTH_LONG).show();
-                if (!stay && !callId.isEmpty()) {
-                    String doneId = callId;
-                    callId = "";
-                    OjBridgePlugin.resolve(doneId, res);
-                    finish();
-                } else {
-                    OjBridgePlugin.resolve(callId, res);
-                    callId = "";
-                }
+                /* 静默抓取：无论成功还是遇到登录页，立即返回结果并关闭，不把透明页留在前台 */
+                boolean stay = !autoClose || (needLogin && !silent);
+                if (needLogin && !silent) Toast.makeText(OjWebViewActivity.this, "请在此页面完成 OJ 登录后再重试", Toast.LENGTH_LONG).show();
+                String doneId = callId;
+                callId = "";
+                OjBridgePlugin.resolve(doneId, res);
+                if (!stay) finish();
             });
         }
     }
 
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
+        if (!silent && web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 

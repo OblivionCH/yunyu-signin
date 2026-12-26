@@ -21,17 +21,17 @@ const server = http.createServer((req, res) => {
     fs.createReadStream(fp).pipe(res); return;
   }
   if (p === '/__mock/version.json') {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.3.0');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_9.9.9');
     const sha = require('crypto').createHash('sha256').update(payload).digest('hex');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      version: '2.3.0', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
-      apk: { name: 'yunyu-signin-2.3.0.apk', size: payload.length, sha256: sha }
+      version: '9.9.9', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
+      apk: { name: 'yunyu-signin-9.9.9.apk', size: payload.length, sha256: sha }
     }));
     return;
   }
   if (p.startsWith('/__mock/download/')) {
-    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.3.0');
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_9.9.9');
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
     res.end(payload); return;
   }
@@ -113,6 +113,8 @@ const server = http.createServer((req, res) => {
     assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
     assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
     assert(await ev(`return document.querySelector('.home-empty') && document.querySelector('#class-bar').classList.contains('hidden') && document.querySelector('#view').textContent.includes('创建班级')`), '首次进入首页为空状态并引导创建班级');
+    assert(await ev(`return document.querySelectorAll('.nav-item').length === 5 && !document.querySelector('[data-tab="students"]') && document.querySelector('.nav-item.active')?.dataset.tab === 'home'`), '学生不再单独占底栏模块，首页即点名页');
+    assert(await ev(`return window.__YS.V.tab === 'home' && !window.__YS.V.sub`), '填写老师姓名后直接进入点名页');
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount === 'novice'`), '默认 OJ 账号为 novice');
     assert(await ev(`return !!document.querySelector('.home-empty [data-act="pick-oj-class"]')`), '首页空状态提供「从我的 OJ 班级选择」入口');
     await ev(`document.querySelector('[data-act="pick-oj-class"]').click();`);
@@ -136,9 +138,11 @@ const server = http.createServer((req, res) => {
     assert((await ev(`return document.querySelector('.chip.active').textContent`)).includes('高一3班'), '班级创建并选中');
     assert(await ev(`return window.__YS.DB.state.classes.length===1 && window.__YS.DB.state.classes[0].ojClassNo==='306' && window.__YS.DB.state.ojClasses.some(b=>b.id==='306'&&b.localClassId===window.__YS.DB.state.classes[0].id)`), '班号自动绑定 OJ 班级并关联本机班级');
 
-    console.log('3. 新增 4 名学生');
+    console.log('3. 新增 4 名学生（从点名页进入学生档案，学生不再单独占底栏模块）');
+    await ev(`document.querySelector('[data-act="open-students"]').click();`);
+    await wait('document.querySelector("#stu-q") && document.querySelector(".page-head").textContent.includes("学生档案")', '学生档案子页');
+    assert(await ev(`return !!window.__YS.V.sub && document.querySelector('#btn-back') && !document.querySelector('#btn-back').classList.contains('hidden')`), '学生档案作为点名页子页打开并显示返回按钮');
     for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
-      await ev(`document.querySelector('[data-tab="students"]').click();`);
       await ev(`document.querySelector('[data-act="new-student"]').click();`);
       await wait('document.querySelector("#f-name")', '学生弹窗');
       await ev(`document.querySelector('#f-name').value='${name}';
@@ -150,13 +154,17 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.students.length === 4`), '4 名学生已入库');
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
     await takeShot('students');
+    await ev(`document.querySelector('#btn-back').click();`);
+    await sleep(120);
+    assert(await ev(`return !window.__YS.V.sub && !!document.querySelector('.sign-card[data-act], .sign-card') && !!document.querySelector('[data-act="open-students"]')`), '返回点名页');
 
     console.log('4. 进入班级直接显示学生并签到（首次点击自动建课次）');
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(120);
     assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
-    const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const main=card.querySelector('.stu-card-main'); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight};`);
-    assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '108px', '学生用一行 4 个长方形卡片展示姓名/账号/更多状态');
+    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !!document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/拉取与学生档案并入课堂签到卡');
+    const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
+    assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
     await takeShot('home-cards');
     await ev(`const bs=[...document.querySelectorAll('[data-act="tap-student"]')]; bs[0].click(); bs[1].click();`);
     await sleep(350);
@@ -324,7 +332,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return !!document.querySelector('#updater-body')`), '设置页含检查更新面板');
     assert(await ev(`return !document.querySelector('#se-semester') && !document.querySelector('#view').textContent.includes('学期')`), '设置页不再出现学期输入项');
     const mf = await ev(`return window.__YS.Updater.check(true)`);
-    assert(mf && mf.version === '2.3.0' && mf.code === 99, '从版本清单识别新版本');
+    assert(mf && mf.version === '9.9.9' && mf.code === 99, '从版本清单识别新版本');
     assert(await ev(`return window.__YS.Updater.hasUpdate() && !!document.querySelector('.upd-banner')`), '发现新版本显示顶部更新横幅');
     if (process.env.SHOT) {
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
@@ -334,29 +342,29 @@ const server = http.createServer((req, res) => {
     }
     await ev(`return window.__YS.Updater.download(false)`);
     await sleep(200);
-    assert(await ev(`return window.__dl.includes('yunyu-signin-2.3.0.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
+    assert(await ev(`return window.__dl.includes('yunyu-signin-9.9.9.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
     const bad = await ev(`return (async()=>{
       const u=window.__YS.Updater;
       u._debugSet({state:'available',mirror:'',percent:0,message:''},
-        {version:'2.3.0',code:99,notes:'',apk:{name:'yunyu-signin-2.3.0.apk',size:33,sha256:'deadbeef'}});
+        {version:'9.9.9',code:99,notes:'',apk:{name:'yunyu-signin-9.9.9.apk',size:33,sha256:'deadbeef'}});
       await u.download(false);
       return u.getStatus();
     })()`);
     assert(bad.state === 'error' && /校验失败|所有镜像均失败/.test(bad.message), 'SHA-256 不符时拒绝安装' + ' [status=' + JSON.stringify(bad) + ']');
 
     console.log('16. 更新体验（2.1.0：按版本忽略 / 并发去重 / 授权返回自动续装 / 旧标记迁移）');
-    const mBase = { version: '2.3.0', code: 99, notes: '', apk: { name: 'yunyu-signin-2.3.0.apk', size: 1, sha256: 'ab' } };
+    const mBase = { version: '9.9.9', code: 99, notes: '', apk: { name: 'yunyu-signin-9.9.9.apk', size: 1, sha256: 'ab' } };
     await ev(`localStorage.removeItem('signin_update_dismiss');
       window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)});
       return true;`);
     assert(await ev(`return !!document.querySelector('.upd-banner')`), '重置后显示新版本横幅');
     await ev(`document.querySelector('#update-banner [data-upd="close"]').click(); return true;`);
-    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === '2.3.0' && document.querySelector('#update-banner').innerHTML === ''`), '忽略后按版本号记录且横幅消失');
+    assert(await ev(`return localStorage.getItem('signin_update_dismiss') === '9.9.9' && document.querySelector('#update-banner').innerHTML === ''`), '忽略后按版本号记录且横幅消失');
     await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mBase)}); return true;`);
     assert(await ev(`return document.querySelector('#update-banner').innerHTML === ''`), '同一版本再次出现仍保持忽略');
-    const mNext = { version: '2.4.0', code: 100, notes: '', apk: { name: 'yunyu-signin-2.4.0.apk', size: 1, sha256: 'cd' } };
+    const mNext = { version: '9.9.10', code: 100, notes: '', apk: { name: 'yunyu-signin-9.9.10.apk', size: 1, sha256: 'cd' } };
     await ev(`window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''}, ${JSON.stringify(mNext)}); return true;`);
-    assert(await ev(`return (document.querySelector('#update-banner').innerHTML||'').includes('2.4.0')`), '出现更高版本时横幅重新提示');
+    assert(await ev(`return (document.querySelector('#update-banner').innerHTML||'').includes('9.9.10')`), '出现更高版本时横幅重新提示');
 
     await ev(`window.__mfReq=0; const __of=window.fetch;
       window.fetch=(...a)=>{ if(String(a[0]).includes('/__mock/version.json')) window.__mfReq++; return __of.call(window,...a); };
@@ -422,7 +430,7 @@ const server = http.createServer((req, res) => {
       document.querySelector('[data-act="pull-class"]').click(); return true;`);
     await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc201'&&s.name==='张三') && st.some(s=>s.ojAccount==='wc202'&&s.name==='李四') && !window.__YS.V.ojBusy;})()`, '网站补齐姓名后重新拉取');
     assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2`), '网站后续补填/修改姓名，重新拉取自动更新本机姓名');
-    await ev(`document.querySelector('[data-tab="students"]').click();`);
+    await ev(`document.querySelector('[data-act="open-students"]').click();`);
     await sleep(150);
     await ev(`const rows=[...document.querySelectorAll('[data-act="edit-student"]')]; const r=rows.find(x=>x.closest('.stu-card').textContent.includes('wc201')); r.click(); return true;`);
     await wait('document.querySelector("#f-name")', '编辑学生弹窗');
@@ -463,6 +471,68 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelectorAll('#c-teams .team-opt').length === 3`, '再次读取班级列表');
     assert(await ev(`return window.__teamsFetches === 1`), '5 分钟内再次打开选班列表复用缓存，不重复打开 WebView');
     await ev(`document.querySelector('.modal [data-close]').click();`);
+
+    console.log('19. 统计：班级作业列表 / 每次作业完成情况 / 学生作业汇总');
+    await ev(`document.querySelector('[data-act="pick-class"]') && [...document.querySelectorAll('[data-act="pick-class"]')].find(b=>b.textContent.includes('307')).click(); return true;`);
+    await sleep(150);
+    await ev(`window.__stHwFetches=0; window.__stRankFetches=[];
+      window.__YS.OJ.bridge().fetch = async (o)=>{
+        const mode=o.mode;
+        if(mode==='class_homeworks'){ window.__stHwFetches++; return { ok:true, mode:'class_homeworks', classNo:'307', page:1, totalPages:1, homeworks:[
+          { hwId:'9002', name:'12.20 作业', startTime:'2026-12-20 00:00:00', endTime:'2026-12-27 00:00:00', desc:'' },
+          { hwId:'9001', name:'12.13 作业', startTime:'2026-12-13 00:00:00', endTime:'2026-12-20 00:00:00', desc:'' }
+        ] }; }
+        if(mode==='ranklist'){
+          window.__stRankFetches.push(o.url);
+          if(o.url.includes('9001')) return { ok:true, mode:'ranklist', hwId:'9001', hwName:'12.13 作业', columns:[{key:'1',label:'A.加法'},{key:'2',label:'B.减法'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:200, solved:2, problems:{'1':'100','2':'100'} },
+            { rank:'2', name:'李四改', ojUsername:'wc202', userId:'202', score:100, solved:1, problems:{'1':'100','2':''} }
+          ] };
+          return { ok:true, mode:'ranklist', hwId:'9002', hwName:'12.20 作业', columns:[{key:'1',label:'A.乘法'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:0, solved:0, problems:{'1':''} },
+            { rank:'2', name:'李四改', ojUsername:'wc202', userId:'202', score:0, solved:0, problems:{'1':''} }
+          ] };
+        }
+        return { ok:false, reason:'unexpected mode '+mode };
+      };
+      return true;`);
+    await ev(`document.querySelector('[data-tab="stats"]').click();`);
+    await sleep(150);
+    assert(await ev(`return document.querySelector('.seg.active')?.textContent === '作业完成' && document.querySelector('#view').textContent.includes('还没有作业数据') && !!document.querySelector('[data-act="hw-sync"]')`), '统计页默认展示作业完成，尚未同步时给出引导');
+    await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
+    await wait(`!window.__YS.V.statsBusy && window.__YS.DB.state.ojHomeworks.filter(h=>h.classNo==='307').length===2`, '同步班级作业与全部排行榜', 80);
+    await sleep(150);
+    const statSync = await ev(`return {hwFetches:window.__stHwFetches, ranks:window.__stRankFetches.length, rows:window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length, msg:window.__YS.V.statsMsg, rowsUi:document.querySelectorAll('.hw-row').length, hwNames:[...document.querySelectorAll('.hw-row .hw-name')].map(x=>x.textContent)};`);
+    assert(statSync.hwFetches === 1 && statSync.ranks === 2 && statSync.rows === 4, `同步作业列表并按班级筛出全部作业排行榜（作业列表 1 次，排行榜 ${statSync.ranks} 次，快照 ${statSync.rows} 条）`);
+    assert(statSync.rowsUi === 2 && statSync.hwNames[0] === '12.20 作业' && statSync.hwNames[1] === '12.13 作业', '统计页列出该班全部作业（按时间倒序）');
+    assert(statSync.msg.includes('2 项') && statSync.msg.includes('2 项'), '同步结果提示作业与排行数量');
+    const inc = await ev(`return window.__YS.OJ.syncAllRanks('307', { fetchList:false })`);
+    assert(inc.ok && inc.targets === 0 && inc.synced === 0, '已同步的作业不重复拉取排行榜（增量）');
+    assert(await ev(`return window.__stRankFetches.length === 2`), '增量同步未发起额外排行榜请求');
+
+    await ev(`const rows=[...document.querySelectorAll('.hw-row')]; rows[1].click();`);
+    await sleep(150);
+    assert(await ev(`return window.__YS.V.hwSel === '9001' && document.querySelector('.hw-row.active .hw-name')?.textContent === '12.13 作业'`), '点选某次作业查看完成情况');
+    const detail = await ev(`const d=document.querySelector('.hw-detail'); return {text:d.textContent, statNums:[...d.querySelectorAll('.stats-line .stat-pill b')].map(x=>x.textContent), okDots:d.querySelectorAll('.prob-dots i.ok').length, allDots:d.querySelectorAll('.prob-dots i').length, studentRows:d.querySelectorAll('.hw-stu-row').length, chips:[...d.querySelectorAll('.prob-chip')].map(x=>x.textContent)};`);
+    assert(detail.statNums[0] === '1' && detail.statNums[1] === '1' && detail.statNums[2] === '0', `单次作业统计：全部完成 ${detail.statNums[0]}、部分完成 ${detail.statNums[1]}、未完成 ${detail.statNums[2]}`);
+    assert(detail.okDots === 3 && detail.allDots === 4 && detail.studentRows === 2 && detail.chips.length === 2, '单次作业学生做题明细（每题通过标记、通过人数）正确');
+    assert(detail.text.includes('张三丰') && detail.text.includes('李四改'), '作业详情显示学生姓名');
+    await takeShot('stats-homework');
+    await ev(`document.querySelector('.hw-detail').scrollIntoView({block:'start'}); return true;`);
+    await sleep(120);
+    await takeShot('stats-detail');
+    await ev(`const t=document.querySelector('.sum-table'); t.scrollIntoView({block:'center'}); return true;`);
+    await sleep(150);
+    const overall = await ev(`const t=document.querySelector('.sum-table'); return {text:t.textContent, rows:[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\s+/g,' ').trim()))};`);
+    assert(overall.rows.length === 2 && overall.rows[0][1].includes('1/2') && overall.rows[0][2].includes('2/3') && overall.rows[0][3].includes('50%') && overall.rows[1][1].includes('0/2') && overall.rows[1][2].includes('1/3') && overall.rows[1][3].includes('0%'), '学生作业汇总：完成作业数/完成题目数/完成率正确（张三丰 1/2、2/3、50%；李四改 0/2、1/3、0%）');
+    await takeShot('stats-summary');
+    await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click();`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('学生出勤明细') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常');
+    await takeShot('stats-attendance');
+    await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
+    await sleep(120);
+    assert(await ev(`return !!document.querySelector('.hw-list') && !!document.querySelector('.hw-detail') && !!document.querySelector('.sum-table')`), '切回作业完成后视图保持');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

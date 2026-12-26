@@ -43,12 +43,12 @@ window.OJ = (() => {
   }
   async function detect() {
     if (!bridge()) return { ok: false, reason: 'web_only', loggedIn: false };
-    return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false, prefillUser: prefillUser() });
+    return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false, prefillUser: prefillUser(), silent: false });
   }
   async function fetchPage(url, mode) {
     const b = bridge();
     if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
-    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser() });
+    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true });
     if (r && r.ok === false && (r.isLogin || r.isVerify)) {
       const e = new Error('需要先在 OJ 登录页完成一次验证'); e.code = 'NEED_LOGIN'; throw e;
     }
@@ -230,8 +230,11 @@ window.OJ = (() => {
       });
     }
     const hw = S().ojHomeworks.find(x => x.hwId === hwId);
-    if (hw && parsed.columns && parsed.columns.length) {
-      hw.problems = parsed.columns.map(c => ({ index: c.key, label: c.label, title: c.label.replace(/^[A-Z]\./, '') }));
+    if (hw) {
+      if (parsed.columns && parsed.columns.length) {
+        hw.problems = parsed.columns.map(c => ({ index: c.key, label: c.label, title: c.label.replace(/^[A-Z]\./, '') }));
+      }
+      hw.ranksSyncedAt = capturedAt;
       await DB.put('ojHomeworks', hw);
     }
     const bound = (S().students || []).filter(s => s.ojAccount);
@@ -381,6 +384,159 @@ window.OJ = (() => {
     return { byHomework, byStudent, byProblem, currentHomework: curHw, boundCount: bound.length, studentCount: stus.length };
   }
 
+
+  /* ---------- 作业列表与全部排行榜同步（统计页用） ---------- */
+  async function fetchHomeworkList(classNo) {
+    const id = String(classNo);
+    let all = [], page = 1, totalPages = 1;
+    while (page <= Math.min(totalPages, 10)) {
+      const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks');
+      if (!h.ok) return { ok: false, reason: h.reason, stage: 'homeworks', page, homeworks: all };
+      if (!h.homeworks || !h.homeworks.length) break;
+      all = all.concat(h.homeworks);
+      totalPages = Math.max(1, Number(h.totalPages) || 1);
+      page++;
+      if (page <= Math.min(totalPages, 10)) await sleep(300);
+    }
+    return { ok: true, homeworks: all };
+  }
+
+  /* 同步某班的全部作业列表 + 每次作业的排行榜快照。
+   * 默认只补缺（已有快照的作业不重复拉），force=true 时全部重拉。 */
+  async function syncAllRanks(classNo, opts = {}) {
+    const id = String(classNo || '').trim();
+    if (!/^\d+$/.test(id)) throw new Error('班级号应为纯数字，例如 306');
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+    let hwTotal = S().ojHomeworks.filter(h => String(h.classNo) === id).length;
+    if (opts.fetchList !== false) {
+      onProgress({ phase: 'homeworks', index: 0, total: 0, label: '正在读取班级作业列表…' });
+      const list = await fetchHomeworkList(id);
+      if (!list.ok) return { ok: false, stage: 'homeworks', reason: list.reason };
+      hwTotal = (await applyHomeworks(id, list.homeworks)).total;
+    }
+    const hws = S().ojHomeworks.filter(h => String(h.classNo) === id)
+      .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || '') || String(b.hwId).localeCompare(String(a.hwId)));
+    const targets = hws.filter(h => {
+      if (opts.onlyHwId) return String(h.hwId) === String(opts.onlyHwId);
+      return opts.force || (!h.ranksSyncedAt && !S().ojRanks.some(r => String(r.hwId) === String(h.hwId)));
+    });
+    let synced = 0; const failed = [];
+    for (let i = 0; i < targets.length; i++) {
+      const h = targets[i];
+      onProgress({ phase: 'rank', index: i + 1, total: targets.length, hw: h, label: `正在同步排行榜 ${i + 1}/${targets.length}：${h.name}` });
+      try {
+        const rk = await fetchPage(urlOf.rank(h.hwId), 'ranklist');
+        if (rk.ok) { await applyRank(rk, id); synced++; }
+        else failed.push({ hwId: h.hwId, name: h.name, reason: rk.reason || '解析失败' });
+      } catch (e) {
+        if (e.code === 'NEED_LOGIN') throw e;
+        failed.push({ hwId: h.hwId, name: h.name, reason: e.message || '抓取失败' });
+      }
+      if (i < targets.length - 1) await sleep(250);
+    }
+    const binding = S().ojClasses.find(c => c.id === id);
+    if (binding) {
+      binding.homeworkCount = hws.length;
+      binding.lastRanksAt = Date.now();
+      await DB.put('ojClasses', binding);
+    }
+    await DB.log('同步作业排行榜', `${id}：作业 ${hwTotal} 项，本次读取 ${synced} 项${failed.length ? '，失败 ' + failed.length + ' 项' : ''}`);
+    return { ok: true, hwTotal, hws: hws.length, targets: targets.length, synced, failed };
+  }
+
+  /* ---------- 作业完成报告（统计页：全部作业 / 单次作业 / 学生汇总） ---------- */
+  const cellSolved = v => {
+    if (v == null) return false;
+    const s = String(v).trim();
+    if (!s || s === '-' || s === '—' || s === '未交' || s === '未通过' || s === '0') return false;
+    return !/^-?0+(\.0+)?$/.test(s);
+  };
+  const probShort = p => {
+    const label = String(p.label || '');
+    const m = label.match(/^([A-Za-z])(?:[.．、]|\s|\)|）)/);
+    if (m) return m[1].toUpperCase();
+    return (label.slice(0, 2) || String(p.index || '').slice(0, 2) || '?');
+  };
+  const probTitle = p => {
+    const label = String(p.label || '');
+    const t = p.title || label.replace(/^[A-Za-z][.．、]\s*/, '');
+    return t || label || String(p.index || '');
+  };
+
+  function homeworkReport(classNo, localClassId, selHwId) {
+    const st = S();
+    const cid = localClassId || (st.ojClasses.find(c => c.id === String(classNo)) || {}).localClassId || '';
+    const students = cid ? DB.classStudents(cid) : [];
+    const bound = students.filter(s => s.ojAccount);
+    const allHws = st.ojHomeworks.filter(h => !classNo || String(h.classNo) === String(classNo))
+      .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || '') || String(b.hwId).localeCompare(String(a.hwId)));
+    const rankOf = (hwId, acc) => st.ojRanks.find(r => String(r.hwId) === String(hwId) && r.account === acc);
+
+    function evalHomework(hw) {
+      const ranks = st.ojRanks.filter(r => String(r.hwId) === String(hw.hwId));
+      const capturedAt = ranks.length ? Math.max(...ranks.map(r => r.capturedAt || 0)) : 0;
+      const hasSnapshot = !!capturedAt || !!hw.ranksSyncedAt;
+      let probs = (hw.problems || []).slice();
+      if (!probs.length && ranks[0] && ranks[0].columns) probs = ranks[0].columns.map(c => ({ index: c.key, label: c.label }));
+      probs = probs.map(p => ({ index: String(p.index), label: String(p.label || p.index), short: probShort(p), title: probTitle(p) }));
+      const rows = bound.map(s => {
+        const r = rankOf(hw.hwId, s.ojAccount);
+        const cells = probs.map(p => cellSolved(r && r.problems ? r.problems[p.index] : ''));
+        const solved = r ? cells.filter(Boolean).length : 0;
+        const score = r ? r.score : '';
+        const scorePos = !!r && Number(score) > 0;
+        let status = 'none';
+        if (!r) status = 'none';
+        else if (!probs.length) status = scorePos ? 'done' : 'none';
+        else if (solved >= probs.length) status = 'done';
+        else if (solved > 0 || scorePos) status = 'partial';
+        return { student: s, account: s.ojAccount, rank: r ? r.rank : '', row: r || null, score, solved, total: probs.length, cells, status };
+      });
+      const done = rows.filter(x => x.status === 'done').length;
+      const partial = rows.filter(x => x.status === 'partial').length;
+      const none = rows.filter(x => x.status === 'none').length;
+      const scores = rows.filter(x => x.row && x.score !== '' && x.score != null).map(x => Number(x.score) || 0);
+      const solvedSum = rows.reduce((a, x) => a + x.solved, 0);
+      return {
+        hwId: String(hw.hwId), name: hw.name || ('作业 ' + hw.hwId), startTime: hw.startTime || '', endTime: hw.endTime || '', desc: hw.desc || '',
+        capturedAt, hasSnapshot, problems: probs, rows,
+        stats: {
+          bound: bound.length, unbound: students.length - bound.length,
+          done, partial, none,
+          completionRate: bound.length ? Math.round(done / bound.length * 100) : null,
+          participationRate: bound.length ? Math.round((done + partial) / bound.length * 100) : null,
+          avgScore: scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-',
+          maxScore: scores.length ? Math.max(...scores) : '-',
+          avgSolved: rows.length ? (solvedSum / rows.length).toFixed(1) : '-',
+          problemRates: probs.map((p, i) => {
+            const passed = rows.filter(x => x.cells[i]).length;
+            return { index: p.index, short: p.short, label: p.label, title: p.title, passed, total: bound.length,
+              rate: bound.length ? Math.round(passed / bound.length * 100) : null };
+          })
+        }
+      };
+    }
+
+    const reports = allHws.map(evalHomework);
+    const sel = reports.find(r => r.hwId === String(selHwId || '')) || reports[0] || null;
+    const snapped = reports.filter(r => r.hasSnapshot);
+    const overall = students.map(s => {
+      if (!s.ojAccount) return { student: s, account: '', bound: false, doneHw: 0, partialHw: 0, noneHw: 0, totalHw: snapped.length, solved: 0, totalProblems: 0, rate: null, problemRate: null };
+      let doneHw = 0, partialHw = 0, noneHw = 0, solved = 0, totalProblems = 0;
+      snapped.forEach(r => {
+        const row = r.rows.find(x => x.student.id === s.id);
+        if (!row) { noneHw++; return; }
+        if (row.status === 'done') doneHw++; else if (row.status === 'partial') partialHw++; else noneHw++;
+        solved += row.solved; totalProblems += row.total;
+      });
+      return { student: s, account: s.ojAccount, bound: true, doneHw, partialHw, noneHw, totalHw: snapped.length, solved, totalProblems,
+        rate: snapped.length ? Math.round(doneHw / snapped.length * 100) : null,
+        problemRate: totalProblems ? Math.round(solved / totalProblems * 100) : null };
+    });
+    return { homeworks: reports, selected: sel, overall, snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
+  }
+
   return { urlOf, isNative, bridge, openLogin, detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
+           syncAllRanks, homeworkReport, cellSolved,
            applyMembers, applyHomeworks, applyRank, resolveDiff, summary, ensureParser };
 })();

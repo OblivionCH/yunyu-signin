@@ -54,6 +54,7 @@ public class OjBridgePlugin extends Plugin {
         i.putExtra("mode", "detect");
         i.putExtra("source", source);
         i.putExtra("autoClose", false);
+        i.putExtra("silent", false);
         i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
         getBridge().getActivity().startActivity(i);
     }
@@ -70,6 +71,8 @@ public class OjBridgePlugin extends Plugin {
         }
         String callId = register(call);
         String prefillUser = call.getString("prefillUser", "");
-        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser);
+        /* 抓取默认走静默透明模式（不跳页面）；传 silent=false 才展示可见页面 */
+        boolean silent = call.getBoolean("silent", autoClose);
+        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser, silent);
     }
 }
