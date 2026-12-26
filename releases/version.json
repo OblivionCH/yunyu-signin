@@ -1,0 +1,12 @@
+{
+  "version": "2.0.0",
+  "code": 2,
+  "minAndroid": 8,
+  "publishedAt": "2026-12-26",
+  "notes": "云屿签到 2.0.0：单机版签到与班级号 OJ 联动（名单/作业/排行榜）。",
+  "apk": {
+    "name": "yunyu-signin-2.0.0.apk",
+    "size": 3430099,
+    "sha256": "48f52ccb17f836df15de7b4fbc34d8448a5fc373cd6cbc790fee587d12ca4f80"
+  }
+}

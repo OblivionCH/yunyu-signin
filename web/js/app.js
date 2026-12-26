@@ -22,6 +22,7 @@
     else if (V.tab === 'export') view.innerHTML = renderExport();
     else if (V.tab === 'settings') view.innerHTML = renderSettings();
     bindView();
+    if (V.tab === 'settings' && window.Updater) window.Updater.render();
   }
   function renderClassBar() {
     const bar = $('#class-bar');
@@ -625,7 +626,12 @@
       <div class="divider"></div>
       <button class="btn danger sm" data-act="wipe">清空本机全部数据</button>
     </div>
-    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 2.0.0 · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+    <div class="card">
+      <h3 class="card-t">检查更新</h3>
+      <p class="muted small">版本清单与安装包托管在 GitHub Release，下载走内置 GitHub 镜像并校验 SHA-256。</p>
+      <div id="updater-body"><p class="muted small">正在初始化…</p></div>
+    </div>
+    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 2.0.1 · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
   }
 
   /* ---------- 班级弹窗 ---------- */
@@ -839,6 +845,7 @@
     const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
   });
 
-  DB.load().then(render).catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });
-  window.__YS = { DB, V, render, OJ, EX };
+  DB.load().then(() => { render(); if (window.Updater) window.Updater.init(); })
+    .catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });
+  window.__YS = { DB, V, render, OJ, EX, Updater: window.Updater };
 })();

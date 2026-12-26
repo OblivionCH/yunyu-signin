@@ -106,3 +106,22 @@ th{color:var(--sub);font-weight:500;white-space:nowrap}
 .check-line{display:flex;align-items:center;gap:8px;padding:8px 0}
 .check-line input{width:18px;height:18px;accent-color:var(--primary)}
 @media(min-width:600px){.modal-mask{align-items:center}.modal{border-radius:18px;max-width:560px}}
+/* 应用内更新 */
+.upd-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 12px 0;padding:10px 12px;border-radius:11px;background:var(--primary-soft);border:1px solid var(--primary);color:var(--primary);font-size:13px}
+.upd-banner button{border:0;background:var(--primary);color:#fff;border-radius:7px;padding:5px 10px;font-size:12px;margin-left:6px;cursor:pointer}
+.upd-banner button[data-upd="close"]{background:transparent;color:var(--primary);padding:5px 6px}
+.upd-row{display:flex;align-items:center;justify-content:space-between;font-size:14px;padding:6px 0}
+.upd-card{background:var(--primary-soft);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin:8px 0}
+.upd-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.upd-card-head small{color:var(--sub);font-size:11px}
+.upd-progress{height:6px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0}
+.upd-progress div{height:100%;background:var(--teal);transition:width .3s}
+.upd-adv{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.upd-adv summary{cursor:pointer;color:var(--sub);font-size:13px;padding:4px 0}
+.upd-adv p{margin:6px 0}
+.mirror-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.mirror-item{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub);background:var(--bg);border-radius:8px;padding:7px 8px}
+.mirror-item i{width:8px;height:8px;border-radius:50%;background:var(--teal);flex:none}
+.mirror-item i.bad{background:#e11d48}
+.mirror-item span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mirror-item button{border:0;background:none;color:var(--sub);cursor:pointer;font-size:13px}

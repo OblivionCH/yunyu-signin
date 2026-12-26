@@ -20,6 +20,21 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     fs.createReadStream(fp).pipe(res); return;
   }
+  if (p === '/__mock/version.json') {
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.0.2');
+    const sha = require('crypto').createHash('sha256').update(payload).digest('hex');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      version: '2.0.2', code: 99, publishedAt: '2026-12-26', notes: '测试更新说明',
+      apk: { name: 'yunyu-signin-2.0.2.apk', size: payload.length, sha256: sha }
+    }));
+    return;
+  }
+  if (p.startsWith('/__mock/download/')) {
+    const payload = Buffer.from('MOCK_YUNYU_SIGNIN_APK_BYTES_2.0.2');
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
+    res.end(payload); return;
+  }
   const fp = path.join(WEB, p);
   if (!fp.startsWith(WEB) || !fs.existsSync(fp)) { res.writeHead(404); res.end('404'); return; }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
@@ -59,6 +74,13 @@ const server = http.createServer((req, res) => {
       if (r.result.exceptionDetails) throw new Error('JS 异常: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
       return r.result.result.value;
     };
+    /* 把升级检查指向本地测试镜像，避免回归测试依赖公网 */
+    await ev(`localStorage.setItem('signin_manifest_url','http://127.0.0.1:${PORT}/__mock/version.json');
+      localStorage.setItem('signin_mirrors',JSON.stringify([{name:'测试镜像',url:'http://127.0.0.1:${PORT}/__mock/download/v{version}/{file}'}]));
+      localStorage.setItem('signin_auto_update','0');
+      window.__dl=[]; const oldClick=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){ if(this.download){window.__dl.push(this.download);return;} return oldClick.call(this); };
+      return true;`);
     const wait = async (expr, label, tries = 40) => {
       for (let i = 0; i < tries; i++) { if (await ev(`return !!(${expr})`)) return; await sleep(150); }
       const dbg = await ev(`return {classes:window.__YS?.DB.state.classes.length, ui:window.__YS?.DB.state.ui, modal:document.querySelector('.modal')?.innerText.slice(0,200), view:document.querySelector('#view')?.innerText.slice(0,200)};`).catch(() => null);
@@ -242,12 +264,37 @@ const server = http.createServer((req, res) => {
     await sleep(200);
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojHomeworks.length===10`), '恢复后 OJ 数据完整');
 
+    console.log('15. 应用内检查更新（GitHub 镜像链路）');
+    await ev(`document.querySelector('[data-tab="settings"]').click()`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('#updater-body')`), '设置页含检查更新面板');
+    const mf = await ev(`return window.__YS.Updater.check(true)`);
+    assert(mf && mf.version === '2.0.2' && mf.code === 99, '从版本清单识别新版本');
+    assert(await ev(`return window.__YS.Updater.hasUpdate() && !!document.querySelector('.upd-banner')`), '发现新版本显示顶部更新横幅');
+    if (process.env.SHOT) {
+      fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      fs.writeFileSync(path.join(ROOT, '.shots', 'settings.png'), Buffer.from(shot.result.data, 'base64'));
+    }
+    await ev(`return window.__YS.Updater.download(false)`);
+    await sleep(200);
+    assert(await ev(`return window.__dl.includes('yunyu-signin-2.0.2.apk')`), '镜像下载经 SHA-256 校验后产出安装包');
+    const bad = await ev(`return (async()=>{
+      const u=window.__YS.Updater;
+      u._debugSet({state:'available',mirror:'',percent:0,message:''},
+        {version:'2.0.2',code:99,notes:'',apk:{name:'yunyu-signin-2.0.2.apk',size:33,sha256:'deadbeef'}});
+      await u.download(false);
+      return u.getStatus();
+    })()`);
+    assert(bad.state === 'error' && /校验失败|所有镜像均失败/.test(bad.message), 'SHA-256 不符时拒绝安装' + ' [status=' + JSON.stringify(bad) + ']');
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();
   } finally {
     chrome.kill('SIGKILL');
     server.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (_) {}
   }
 })().catch(e => { console.error('\n测试失败:', e.message); process.exit(1); });

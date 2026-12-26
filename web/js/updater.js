@@ -1,0 +1,374 @@
+/* 应用内检查更新：GitHub 维护版本清单与 Release 资产，APK 只走 GitHub 镜像站。
+ * - 清单来源：自定义清单 > 各镜像的 releases/latest/download/version.json > raw 兜底
+ * - 下载：原生多镜像自动切换 + SHA-256 校验 + 进度 + 未授权安装后续装；Web 端校验后保存 APK
+ */
+(function (global) {
+  const CFG = global.UPDATER_CONFIG || { appVersion: '2.0.0', githubRepo: '', mirrors: [], checkOnStart: false };
+  const LS_MIRRORS = 'signin_mirrors';
+  const LS_REPO = 'signin_github_repo';
+  const LS_MANIFEST = 'signin_manifest_url';
+  const LS_AUTO = 'signin_auto_update';
+  const LS_DISMISS = 'signin_update_dismiss';
+  const TIMEOUT = 8000;
+  const MANIFEST_TIMEOUT = 4500;
+  const COOLDOWN = 10 * 60 * 1000;
+
+  let current = null;
+  let localVersion = CFG.appVersion || '2.0.0';
+  let localCode = 0;
+  let nativeVersionLoaded = false;
+  let status = { state: 'idle', mirror: '', percent: 0, message: '' };
+  let progressBound = false;
+  const failures = new Map();
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const store = {
+    get(k, d = '') { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, String(v)); } catch (_) {} },
+    getJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return d; } },
+    setJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+  };
+  const isNative = () => !!(global.Capacitor && global.Capacitor.isNativePlatform && global.Capacitor.isNativePlatform());
+  function native() {
+    if (!isNative()) return null;
+    return (global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.SigninNative) ||
+      (global.CapacitorPlugins && global.CapacitorPlugins.SigninNative) || null;
+  }
+  const repo = () => store.get(LS_REPO, CFG.githubRepo || '');
+  const rawManifest = () => `https://raw.githubusercontent.com/${repo()}/main/releases/version.json`;
+  const configured = () => !!repo();
+  const autoEnabled = () => store.get(LS_AUTO, '1') !== '0';
+
+  function getMirrors() {
+    const custom = store.getJSON(LS_MIRRORS, null);
+    if (Array.isArray(custom)) return custom;
+    return (CFG.mirrors || []).map(m => ({ name: m.name, url: m.url }));
+  }
+  function saveMirrors(list) { store.setJSON(LS_MIRRORS, list); }
+
+  function expand(tpl, manifest) {
+    let t = String(tpl || '').trim();
+    if (!t) return '';
+    if (t.endsWith('/')) t += '{file}';
+    const v = manifest && manifest.version ? manifest.version : '';
+    const file = (manifest && manifest.apk && manifest.apk.name) || 'app.apk';
+    return t.replace(/\{repo\}/g, repo()).replace(/\{version\}/g, v)
+      .replace(/\{tag\}/g, 'v' + v).replace(/\{file\}/g, file);
+  }
+  function manifestSources() {
+    const out = [];
+    const explicit = store.get(LS_MANIFEST, '');
+    if (explicit && explicit !== rawManifest()) out.push(explicit);
+    const releaseJson = `https://github.com/${repo()}/releases/latest/download/version.json`;
+    for (const m of [...(CFG.mirrors || []), ...getMirrors()]) {
+      const tpl = String((m && m.url) || '');
+      const idx = tpl.indexOf('https://github.com');
+      if (idx > 0) {
+        const u = tpl.slice(0, idx) + releaseJson;
+        if (!out.includes(u)) out.push(u);
+      }
+    }
+    const raw = rawManifest();
+    if (!out.includes(raw)) out.push(raw);
+    return out;
+  }
+  function isMirrorAvailable(m) {
+    const f = failures.get(m.url);
+    return !f || !f.until || f.until < Date.now();
+  }
+  function markFailure(url) {
+    const f = failures.get(url) || { count: 0, until: 0 };
+    f.count++;
+    if (f.count >= 2) f.until = Date.now() + COOLDOWN;
+    failures.set(url, f);
+  }
+  function markSuccess(url) { failures.delete(url); }
+
+  function cmpVersion(a, b) {
+    const pa = String(a || '0').replace(/^v/, '').split(/[.-]/).map(x => parseInt(x, 10) || 0);
+    const pb = String(b || '0').replace(/^v/, '').split(/[.-]/).map(x => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+  function isNewer(manifest) {
+    if (!manifest) return false;
+    if (manifest.code && localCode > 0) return Number(manifest.code) > localCode;
+    return cmpVersion(manifest.version, localVersion) > 0;
+  }
+  async function fetchText(url, timeout) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout || TIMEOUT);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.text();
+    } finally { clearTimeout(timer); }
+  }
+  async function head(url, timeout) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout || TIMEOUT);
+    try { const res = await fetch(url, { method: 'HEAD', signal: ctrl.signal, cache: 'no-store' }); return res.ok; }
+    catch (_) { return false; }
+    finally { clearTimeout(timer); }
+  }
+  function validManifest(data) {
+    return data && data.version && data.apk && data.apk.name && data.apk.sha256;
+  }
+
+  async function check(silent) {
+    if (silent && (status.state === 'downloading' || status.state === 'done')) return current;
+    if (!configured()) {
+      status = { state: 'idle', mirror: '', percent: 0, message: '请先填写 GitHub 仓库（owner/repo）' };
+      render(); return null;
+    }
+    status = { state: 'checking', mirror: '', percent: 0, message: '正在通过 GitHub 镜像检查版本…' };
+    render();
+    let manifest = null, used = '';
+    for (const src of manifestSources()) {
+      try {
+        const data = JSON.parse(await fetchText(src, MANIFEST_TIMEOUT));
+        if (validManifest(data)) { manifest = data; used = src; break; }
+      } catch (_) {}
+    }
+    if (!manifest) {
+      status = { state: 'error', mirror: '', percent: 0, message: '暂时无法获取版本清单（离线或镜像不可用）' };
+      render();
+      if (!silent && global.U) global.U.toast('无法获取版本清单');
+      return null;
+    }
+    manifest._source = used;
+    current = manifest;
+    const newer = isNewer(manifest);
+    status = {
+      state: newer ? 'available' : 'latest', mirror: '', percent: 0,
+      message: newer ? `发现新版本 v${manifest.version}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}`
+    };
+    render();
+    if (newer && (silent ? autoEnabled() : true)) {
+      store.set(LS_DISMISS, '0');
+      render();
+      setTimeout(() => { if (status.state === 'available') download(silent); }, 400);
+    }
+    if (!silent && global.U) global.U.toast(status.message);
+    return manifest;
+  }
+
+  async function orderedMirrors() {
+    const list = getMirrors().filter(m => m.url && isMirrorAvailable(m));
+    const checks = await Promise.all(list.map(async m => {
+      const url = expand(m.url, current);
+      const ok = await head(url, 4500);
+      if (!ok) markFailure(m.url);
+      return { name: m.name, url, ok };
+    }));
+    const okList = checks.filter(x => x.ok);
+    return (okList.length ? okList : checks).map(x => ({ name: x.name, url: x.url }));
+  }
+  async function sha256(buffer) {
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  async function installCached() {
+    const np = native();
+    if (!np || typeof np.installCached !== 'function') return global.U && global.U.toast('当前环境不支持');
+    if (status.state === 'downloading') return;
+    status = { state: 'downloading', mirror: '', percent: 100, message: '正在调起系统安装…' };
+    render();
+    try {
+      await np.installCached();
+      status = { state: 'done', mirror: '', percent: 100, message: '已调起系统安装' };
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      status = msg.includes('INSTALL_BLOCKED::')
+        ? { state: 'ready-install', mirror: '', percent: 100, message: '仍未授权：请在系统设置中开启「允许安装未知应用」后，再点「继续安装」' }
+        : { state: 'error', mirror: '', percent: 0, message: '安装失败：' + msg };
+    }
+    render();
+  }
+
+  async function download(auto) {
+    if (status.state === 'downloading') return;
+    if (!current) return global.U && global.U.toast('请先检查更新');
+    const mirrors = await orderedMirrors();
+    if (!mirrors.length) {
+      status = { state: 'error', mirror: '', percent: 0, message: '没有可用的下载镜像，请检查或添加镜像地址' };
+      render(); return;
+    }
+    const np = native();
+    if (np && typeof np.downloadAndInstall === 'function') {
+      try {
+        status = { state: 'downloading', mirror: mirrors[0].name, percent: 0,
+          message: auto ? '发现新版本，正在通过 GitHub 镜像下载…' : '正在通过 GitHub 镜像下载…' };
+        render();
+        await np.downloadAndInstall({
+          urls: mirrors.map(m => m.url), sha256: current.apk.sha256,
+          size: current.apk.size || 0, fileName: current.apk.name, version: current.version
+        });
+        status = { state: 'done', mirror: '', percent: 100, message: '下载校验通过，已调起系统安装' };
+        render();
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        status = msg.includes('INSTALL_BLOCKED::')
+          ? { state: 'ready-install', mirror: '', percent: 100,
+              message: '安装包已下载并校验通过，但系统未允许本应用安装应用。请在弹出的设置页开启「允许安装未知应用」后返回，点击「继续安装」' }
+          : { state: 'error', mirror: '', percent: 0, message: '升级失败：' + msg };
+        render();
+      }
+      return;
+    }
+    let lastErr = '';
+    for (const m of mirrors) {
+      status = { state: 'downloading', mirror: m.name, percent: 0, message: '正在从 ' + m.name + ' 下载…' };
+      render();
+      try {
+        const res = await fetch(m.url, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const total = Number(res.headers.get('content-length')) || current.apk.size || 0;
+        const reader = res.body.getReader();
+        const chunks = []; let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value); received += value.length;
+          if (total) { status.percent = Math.min(99, Math.round(received / total * 100)); render(); }
+        }
+        const buf = new Uint8Array(received);
+        let off = 0; for (const c of chunks) { buf.set(c, off); off += c.length; }
+        const hash = await sha256(buf.buffer);
+        if (hash.toLowerCase() !== String(current.apk.sha256).toLowerCase()) throw new Error('校验失败（SHA-256 不匹配）');
+        if (current.apk.size && received !== current.apk.size) throw new Error('文件大小不符');
+        markSuccess(m.url);
+        saveBlob(new Blob([buf], { type: 'application/vnd.android.package-archive' }), current.apk.name);
+        status = { state: 'done', mirror: m.name, percent: 100, message: `下载校验通过（${m.name}），已保存 ${current.apk.name}` };
+        render();
+        if (global.U) global.U.toast('下载完成：' + current.apk.name);
+        return;
+      } catch (e) {
+        lastErr = e.message || String(e);
+        markFailure(m.url);
+      }
+    }
+    status = { state: 'error', mirror: '', percent: 0, message: '所有镜像均失败：' + lastErr };
+    render();
+  }
+
+  function renderBanner() {
+    const el = document.getElementById('update-banner');
+    if (!el) return;
+    if (!isNewer(current) || store.get(LS_DISMISS, '0') === '1') { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="upd-banner"><span>发现新版本 <b>v${esc(current.version)}</b></span>
+      <span class="upd-banner-actions"><button data-upd="go">立即更新</button><button data-upd="close" title="忽略">✕</button></span></div>`;
+    el.querySelector('[data-upd="go"]').onclick = () => {
+      if (status.state === 'ready-install') installCached(); else download(false);
+    };
+    el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, '1'); renderBanner(); };
+  }
+
+  function render() {
+    renderBanner();
+    const body = document.getElementById('updater-body');
+    if (!body) return;
+    const local = localVersion.replace(/^v/, '');
+    const newer = isNewer(current);
+    const source = current ? (current._source || '').replace(/^https?:\/\//, '').split('/')[0] : '';
+    let html = `<div class="upd-row"><span>当前版本</span><b>v${esc(local)}</b></div>`;
+    if (current && newer) {
+      html += `<div class="upd-card"><div class="upd-card-head"><b>发现新版本 v${esc(current.version)}</b>
+        ${source ? `<small>${esc(source)}</small>` : ''}</div>
+        ${current.notes ? `<p class="muted small">${esc(current.notes).replace(/\n/g, '<br>')}</p>` : ''}</div>`;
+    }
+    if (status.state === 'downloading') {
+      html += `<div class="upd-row"><span>${esc(status.message)}${status.mirror ? ' · ' + esc(status.mirror) : ''}</span><b>${status.percent}%</b></div>
+        <div class="upd-progress"><div style="width:${status.percent}%"></div></div>`;
+    } else if (status.message) {
+      html += `<p class="muted small">${esc(status.message)}</p>`;
+    }
+    const primary = status.state === 'downloading' ? '' :
+      status.state === 'ready-install' ? '<button class="btn" id="upd-install">继续安装</button>' :
+      newer ? '<button class="btn" id="upd-download">下载并安装</button>' : '';
+    html += `<div class="btn-grid" style="margin-top:8px"><button class="btn secondary" id="upd-check">检查更新</button>${primary}</div>
+      <label class="check-line"><input type="checkbox" id="upd-auto" ${autoEnabled() ? 'checked' : ''}><span>自动检查并下载新版本</span></label>`;
+
+    const mirrors = getMirrors();
+    html += `<details class="upd-adv"><summary>高级设置（GitHub 镜像与更新源）</summary>
+      <p class="muted small">APK 只走 GitHub 镜像下载，不走 github.com 直链；镜像自动测速切换并校验 SHA-256。</p>
+      <div class="mirror-list">${mirrors.map((m, i) =>
+        `<div class="mirror-item"><i class="${isMirrorAvailable(m) ? '' : 'bad'}"></i><span title="${esc(m.url)}">${esc(m.name || '镜像')} · ${esc(m.url)}</span><button data-del="${i}" title="移除">✕</button></div>`
+      ).join('')}</div>
+      <label class="label">添加镜像模板</label><input class="input" id="upd-mirror-url" placeholder="https://镜像域名/https://github.com/{repo}/releases/download/v{version}/{file}">
+      <button class="btn outline sm" id="upd-mirror-add" style="margin-top:6px">添加镜像</button>
+      <label class="label">GitHub 仓库（owner/repo）</label><input class="input" id="upd-repo" value="${esc(repo())}" placeholder="OblivionCH/yunyu-signin">
+      <button class="btn outline sm" id="upd-repo-save" style="margin-top:6px">保存仓库</button>
+      <p class="muted small">占位符：{repo} {version} {tag} {file}</p></details>`;
+    body.innerHTML = html;
+
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    bind('upd-check', () => check(false));
+    bind('upd-download', () => download(false));
+    bind('upd-install', () => installCached());
+    const auto = document.getElementById('upd-auto');
+    if (auto) auto.onchange = () => store.set(LS_AUTO, auto.checked ? '1' : '0');
+    bind('upd-mirror-add', () => {
+      const url = document.getElementById('upd-mirror-url').value.trim();
+      if (!/^https?:\/\//i.test(url) || /^https?:\/\/github\.com\//i.test(url)) {
+        return global.U && global.U.toast('请输入镜像地址（不支持 GitHub 直链）');
+      }
+      const list = getMirrors();
+      list.push({ name: '自定义镜像 ' + (list.length + 1), url });
+      saveMirrors(list); render();
+      if (global.U) global.U.toast('已添加镜像');
+    });
+    body.querySelectorAll('button[data-del]').forEach(b => {
+      b.onclick = () => { const list = getMirrors(); list.splice(Number(b.dataset.del), 1); saveMirrors(list); render(); };
+    });
+    bind('upd-repo-save', () => {
+      const r = document.getElementById('upd-repo').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
+      if (!/^[^/]+\/[^/]+$/.test(r)) return global.U && global.U.toast('格式：owner/repo');
+      store.set(LS_REPO, r);
+      store.set(LS_MANIFEST, rawManifest());
+      render(); check(true);
+      if (global.U) global.U.toast('已更新 GitHub 仓库：' + r);
+    });
+  }
+
+  global.Updater = {
+    async init() {
+      const np = native();
+      if (np && typeof np.getVersion === 'function') {
+        try {
+          const v = await np.getVersion();
+          if (v && v.version) { localVersion = v.version; localCode = Number(v.code) || 0; nativeVersionLoaded = true; }
+        } catch (_) {}
+      }
+      if (np && !progressBound && typeof np.addListener === 'function') {
+        progressBound = true;
+        try {
+          np.addListener('downloadProgress', d => {
+            if (status.state === 'downloading' && d && typeof d.percent === 'number') {
+              status.percent = d.percent; render();
+            }
+          });
+        } catch (_) {}
+      }
+      render();
+      if (CFG.checkOnStart && configured()) setTimeout(() => check(true), 1200);
+    },
+    render, check, download, installCached, getMirrors,
+    hasUpdate() { return isNewer(current); },
+    latestVersion() { return current && current.version ? current.version : ''; },
+    getStatus() { return status; },
+    _debugSet(st, manifest) { status = st; if (manifest && manifest.version) current = manifest; render(); }
+  };
+})(window);
