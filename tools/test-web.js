@@ -1025,6 +1025,13 @@ const server = http.createServer((req, res) => {
     await sleep(100);
     assert(await ev(`return document.querySelectorAll('.stu-card').length === 4`), '取消筛选恢复全部学生');
 
+    console.log('25. 系统栏安全区（边到边时按原生 getSafeArea 给状态栏/手势条留白）');
+    await ev(`document.querySelector('[data-tab="home"]').click(); window.Capacitor.Plugins.SigninNative = { getSafeArea: async () => ({ top: 30, bottom: 22 }) }; window.dispatchEvent(new Event('resize')); return true;`);
+    await sleep(280);
+    const sa = await ev(`const rs=document.documentElement.style; const tb=document.querySelector('#topbar'); const nav=document.querySelector('#nav'); return {top:rs.getPropertyValue('--safe-top').trim(), bottom:rs.getPropertyValue('--safe-bottom').trim(), tbPad:getComputedStyle(tb).paddingTop, navH:Math.round(nav.getBoundingClientRect().height), navPad:getComputedStyle(nav).paddingBottom, toastTop:getComputedStyle(document.querySelector('#toast-root')).top};`);
+    assert(sa.top === '30px' && sa.bottom === '22px', '原生返回的状态栏/手势条高度写入 CSS 变量');
+    assert(sa.tbPad === '40px' && sa.navPad === '22px' && sa.navH === 82 && sa.toastTop === '48px', '顶栏/提示为状态栏留白，底部导航为手势条留白，界面不再顶到状态栏');
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

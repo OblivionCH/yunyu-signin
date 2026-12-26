@@ -1702,7 +1702,26 @@
     const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
   });
 
+  /* 系统栏安全区：Android 15+ 强制边到边，网页会顶到状态栏/手势条下方。
+   * 原生按 WebView 实际位置计算被系统栏盖住的高度（已避开旧系统重复留白），写进 CSS 变量。 */
+  let safeAreaTimer = 0;
+  async function applySafeArea() {
+    try {
+      const np = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SigninNative;
+      if (!np || typeof np.getSafeArea !== 'function') return;
+      const r = await np.getSafeArea();
+      const st = document.documentElement.style;
+      st.setProperty('--safe-top', Math.max(0, Number(r && r.top) || 0) + 'px');
+      st.setProperty('--safe-bottom', Math.max(0, Number(r && r.bottom) || 0) + 'px');
+    } catch (_) {}
+  }
+  window.addEventListener('resize', () => {
+    clearTimeout(safeAreaTimer);
+    safeAreaTimer = setTimeout(applySafeArea, 120);
+  });
+
   DB.load().then(async () => {
+    await applySafeArea();
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();
   })

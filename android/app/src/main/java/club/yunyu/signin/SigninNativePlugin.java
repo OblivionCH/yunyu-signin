@@ -1,5 +1,6 @@
 package club.yunyu.signin;
 
+import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -12,7 +13,12 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
+import android.view.WindowInsets;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -56,6 +62,38 @@ public class SigninNativePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("获取版本失败", e);
         }
+    }
+
+    /* 系统栏安全区（单位 dp，等于网页 CSS px）：
+     * Android 15+ 强制边到边时 WebView 会顶到状态栏下方，按 WebView 实际屏幕位置判断被系统栏盖住的部分；
+     * 旧系统由系统自己把内容放在状态栏下方，这里返回 0，避免网页重复留白。 */
+    @PluginMethod
+    public void getSafeArea(PluginCall call) {
+        JSObject ret = new JSObject();
+        float top = 0f, bottom = 0f;
+        try {
+            Activity act = getActivity();
+            View decor = act == null ? null : act.getWindow().getDecorView();
+            View web = getBridge() == null ? null : getBridge().getWebView();
+            WindowInsets wi = decor == null ? null : decor.getRootWindowInsets();
+            if (wi != null && web != null) {
+                Insets bars = WindowInsetsCompat.toWindowInsetsCompat(wi)
+                        .getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                int[] dl = new int[2];
+                decor.getLocationOnScreen(dl);
+                int[] wl = new int[2];
+                web.getLocationOnScreen(wl);
+                if (wl[1] <= dl[1] + 1) top = bars.top;                                        // 顶端贴屏幕顶：补状态栏/刘海
+                if (wl[1] + web.getHeight() >= dl[1] + decor.getHeight() - 1) bottom = bars.bottom; // 底端贴屏幕底：补手势条
+            }
+            float d = getContext().getResources().getDisplayMetrics().density;
+            ret.put("top", Math.round(top / d));
+            ret.put("bottom", Math.round(bottom / d));
+        } catch (Exception e) {
+            ret.put("top", 0);
+            ret.put("bottom", 0);
+        }
+        call.resolve(ret);
     }
 
     /* 签到情况截图：保存为 PNG（Android 10+ 写入相册 Pictures/云屿签到，旧系统写入应用图片目录并通知相册扫描） */

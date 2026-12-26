@@ -6,7 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -23,6 +25,9 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.JSObject;
 
@@ -98,6 +103,18 @@ public class OjWebViewActivity extends AppCompatActivity {
             urlLabel = findViewById(R.id.oj_url);
             Button back = findViewById(R.id.oj_back);
             back.setOnClickListener(v -> finish());
+            /* Android 15+ 强制边到边：给页面容器补出状态栏/手势条安全区，避免顶部标题栏被状态栏压住 */
+            if (Build.VERSION.SDK_INT >= 35) {
+                ViewGroup content = findViewById(android.R.id.content);
+                View root = content != null && content.getChildCount() > 0 ? content.getChildAt(0) : null;
+                if (root != null) {
+                    ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                        Insets b = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                        v.setPadding(b.left, b.top, b.right, b.bottom);
+                        return WindowInsetsCompat.CONSUMED;
+                    });
+                }
+            }
         }
         configureWeb();
         navigate(i.getStringExtra("callId"), i.getStringExtra("url"), i.getStringExtra("mode"),
