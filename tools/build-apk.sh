@@ -10,5 +10,6 @@ npx cap sync android
 cd "$ROOT/android"
 chmod +x gradlew
 ./gradlew assembleRelease
+mkdir -p "$ROOT/dist"
 cp app/build/outputs/apk/release/app-release.apk "$ROOT/dist/yunyu-signin.apk"
 echo "APK: $ROOT/dist/yunyu-signin.apk"
