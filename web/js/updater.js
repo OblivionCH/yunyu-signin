@@ -30,6 +30,7 @@
   let status = { state: 'idle', mirror: '', percent: 0, message: '' };
   let progressBound = false;
   let resumeBound = false;
+  let progressTimer = null;
   let checking = null;
   const failures = new Map();
 
@@ -229,6 +230,11 @@
   }
 
   async function doCheck(silent) {
+    /* 下载（含测速选线）进行中时不打断：否则会把状态改回 checking/available，进度条随之卡住 */
+    if (status.state === 'downloading') {
+      if (!silent && global.U) global.U.toast('正在下载更新，请稍候');
+      return current;
+    }
     if (!configured()) {
       status = { state: 'idle', mirror: '', percent: 0, message: '请先填写 GitHub 仓库（owner/repo）' };
       render(); return null;
@@ -316,9 +322,47 @@
     render();
   }
 
+  /* 原生下载进度双通道：事件回调 + 定时轮询 getDownloadProgress。
+   * 事件在 WebView 里偶发收不到时会表现为进度条停在 0%，轮询保证进度条始终能走。
+   * 只增量更新进度条节点（不重建整个设置页），避免每次回调把页面重绘/滚动位置冲掉。 */
+  function stopProgressWatch() {
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+  function renderProgress() {
+    const pctEl = document.getElementById('upd-pct');
+    const barEl = document.getElementById('upd-bar');
+    const msgEl = document.getElementById('upd-msg');
+    if (pctEl && barEl) {
+      pctEl.textContent = status.percent + '%';
+      barEl.style.width = status.percent + '%';
+      if (msgEl) msgEl.textContent = (status.message || '') + (status.mirror ? ' · ' + status.mirror : '');
+      return;
+    }
+    render();
+  }
+  function applyPercent(v) {
+    if (status.state !== 'downloading' || typeof v !== 'number' || !isFinite(v) || v < 0) return;
+    const pct = Math.min(99, Math.max(status.percent, Math.floor(v)));
+    if (pct !== status.percent) { status.percent = pct; renderProgress(); }
+  }
+  function startProgressWatch(np) {
+    stopProgressWatch();
+    if (!np || typeof np.getDownloadProgress !== 'function') return;
+    progressTimer = setInterval(async () => {
+      if (status.state !== 'downloading') { stopProgressWatch(); return; }
+      try {
+        const r = await np.getDownloadProgress();
+        if (r && status.state === 'downloading') applyPercent(r.percent);
+      } catch (_) {}
+    }, 400);
+  }
+
   async function download(auto) {
     if (status.state === 'downloading') return;
     if (!current) return global.U && global.U.toast('请先检查更新');
+    /* 立即进入下载态并提示测速，点击后不再有「没反应」的空窗 */
+    status = { state: 'downloading', mirror: '', percent: 0, message: '正在测速并选择下载线路…' };
+    render();
     const mirrors = await orderedMirrors();
     if (!mirrors.length) {
       status = { state: 'error', mirror: '', percent: 0, message: '没有可用的下载镜像，请检查或添加镜像地址' };
@@ -326,10 +370,11 @@
     }
     const np = native();
     if (np && typeof np.downloadAndInstall === 'function') {
+      status = { state: 'downloading', mirror: mirrors[0].name, percent: 0,
+        message: auto ? '发现新版本，正在通过 GitHub 镜像下载…' : '正在通过 GitHub 镜像下载…' };
+      render();
+      startProgressWatch(np);
       try {
-        status = { state: 'downloading', mirror: mirrors[0].name, percent: 0,
-          message: auto ? '发现新版本，正在通过 GitHub 镜像下载…' : '正在通过 GitHub 镜像下载…' };
-        render();
         await np.downloadAndInstall({
           urls: mirrors.map(m => m.url), sha256: current.apk.sha256,
           size: current.apk.size || 0, fileName: current.apk.name, version: current.version
@@ -343,6 +388,8 @@
               message: '安装包已下载并校验通过，但系统未允许本应用安装应用。请在弹出的设置页开启「允许安装未知应用」后返回，点击「继续安装」' }
           : { state: 'error', mirror: '', percent: 0, message: '升级失败：' + msg };
         render();
+      } finally {
+        stopProgressWatch();
       }
       return;
     }
@@ -408,8 +455,8 @@
         ${current.notes ? `<p class="muted small">${esc(current.notes).replace(/\n/g, '<br>')}</p>` : ''}</div>`;
     }
     if (status.state === 'downloading') {
-      html += `<div class="upd-row"><span>${esc(status.message)}${status.mirror ? ' · ' + esc(status.mirror) : ''}</span><b>${status.percent}%</b></div>
-        <div class="upd-progress"><div style="width:${status.percent}%"></div></div>`;
+      html += `<div class="upd-row"><span id="upd-msg">${esc(status.message)}${status.mirror ? ' · ' + esc(status.mirror) : ''}</span><b id="upd-pct">${status.percent}%</b></div>
+        <div class="upd-progress"><div id="upd-bar" style="width:${status.percent}%"></div></div>`;
     } else if (status.message) {
       html += `<p class="muted small">${esc(status.message)}</p>`;
     }
@@ -482,9 +529,7 @@
         progressBound = true;
         try {
           np.addListener('downloadProgress', d => {
-            if (status.state === 'downloading' && d && typeof d.percent === 'number') {
-              status.percent = d.percent; render();
-            }
+            if (status.state === 'downloading' && d && typeof d.percent === 'number') applyPercent(d.percent);
           });
         } catch (_) {}
       }

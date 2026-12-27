@@ -43,6 +43,8 @@ public class SigninNativePlugin extends Plugin {
     private static final String APK_NAME = "yunyu-signin-update.apk";
     /* 单线程即可：下载是串行的，避免每次调用都新建线程池造成泄漏 */
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    /* 下载进度（0~99，未在下载为 -1）：供前端轮询兜底，事件回调不可靠时进度条也能照常走 */
+    private static volatile int DL_PERCENT = -1;
 
     private static class InstallBlockedException extends Exception {
         InstallBlockedException(String msg) { super(msg); }
@@ -201,6 +203,14 @@ public class SigninNativePlugin extends Plugin {
         return name;
     }
 
+    /** 当前下载进度（前端定时轮询；percent=-1 表示尚未开始，100 表示校验通过待安装） */
+    @PluginMethod
+    public void getDownloadProgress(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("percent", DL_PERCENT);
+        call.resolve(ret);
+    }
+
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         JSArray urls = call.getArray("urls");
@@ -210,6 +220,7 @@ public class SigninNativePlugin extends Plugin {
             call.reject("缺少镜像地址或 SHA-256 校验值");
             return;
         }
+        DL_PERCENT = 0;
         EXECUTOR.execute(() -> {
             String lastError = "所有镜像均下载失败";
             StringBuilder errors = new StringBuilder();
@@ -217,11 +228,14 @@ public class SigninNativePlugin extends Plugin {
                 for (int i = 0; i < urls.length(); i++) {
                     String url = urls.getString(i);
                     try {
+                        DL_PERCENT = 0;
                         File apk = download(url, sha256, expectedSize);
+                        DL_PERCENT = 100;
                         install(apk);
                         runOnUi(() -> call.resolve());
                         return;
                     } catch (InstallBlockedException e) {
+                        DL_PERCENT = 100;
                         runOnUi(() -> call.reject("INSTALL_BLOCKED::" + e.getMessage()));
                         return;
                     } catch (Exception e) {
@@ -231,9 +245,11 @@ public class SigninNativePlugin extends Plugin {
                         errors.append(hostOf(url)).append("：").append(msg);
                     }
                 }
+                DL_PERCENT = -1;
                 String err = errors.length() > 0 ? "所有镜像均下载失败（" + errors + "）" : lastError;
                 runOnUi(() -> call.reject(err));
             } catch (Exception e) {
+                DL_PERCENT = -1;
                 runOnUi(() -> call.reject(e.getMessage() == null ? e.toString() : e.getMessage()));
             }
         });
@@ -301,9 +317,15 @@ public class SigninNativePlugin extends Plugin {
                 total += n;
                 long now = System.currentTimeMillis();
                 if (expectedSize > 0 && now - lastNotify > 300) {
-                    JSObject d = new JSObject();
-                    d.put("percent", (int) Math.min(99, total * 100 / expectedSize));
-                    notifyListeners("downloadProgress", d);
+                    int pct = (int) Math.min(99, total * 100 / expectedSize);
+                    DL_PERCENT = pct;
+                    final int fp = pct;
+                    /* 事件通知放到 UI 线程发，保证 WebView 回调可送达；轮询 getDownloadProgress 作为兜底 */
+                    runOnUi(() -> {
+                        JSObject d = new JSObject();
+                        d.put("percent", fp);
+                        notifyListeners("downloadProgress", d);
+                    });
                     lastNotify = now;
                 }
             }

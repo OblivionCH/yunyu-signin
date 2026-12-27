@@ -451,6 +451,36 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return localStorage.getItem('signin_update_dismiss') === ''`), '旧版忽略标记在启动时清除');
     assert(await ev(`return !!document.querySelector('#update-banner .upd-banner')`), '清除旧标记后新版本横幅正常提示');
 
+    console.log('16b. 应用内更新下载进度（原生轮询兜底 + 进度条增量更新）');
+    await ev(`document.querySelector('[data-tab="settings"]').click()`);
+    await sleep(150);
+    await ev(`window.__progCalls=0; window.__mockPct=0; window.__dlArgs=null;
+      window.Capacitor={ isNativePlatform:()=>true, Plugins:{ SigninNative:{
+        getVersion: async()=>({version:'2.11.1',code:18}),
+        getDownloadProgress: async()=>{ window.__progCalls++; return {percent: window.__mockPct}; },
+        downloadAndInstall: (o)=>{ window.__dlArgs=o; return new Promise(res=>{ window.__dlResolve=res; }); },
+        installCached: async()=>({}), canInstall: async()=>({allowed:true}), addListener: ()=>{}
+      }}};
+      localStorage.setItem('signin_mirrors', JSON.stringify([{name:'测试镜像',url:'http://127.0.0.1:${PORT}/__mock/download/v{version}/{file}'}]));
+      window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:''},
+        {version:'9.9.9',code:99,notes:'',apk:{name:'yunyu-signin-9.9.9.apk',size:33,sha256:'x'}});
+      window.__ysDlPromise = window.__YS.Updater.download(false);
+      return true;`);
+    await wait(`!!window.__dlArgs`, '原生下载方法被调用（测速后进入下载）', 60);
+    assert(await ev(`return window.__dlArgs.urls.length >= 1 && window.__dlArgs.fileName === 'yunyu-signin-9.9.9.apk'`), '测速选线后把镜像列表交给原生下载');
+    assert(await ev(`const el=document.querySelector('#upd-pct'); if(!el) return false; el.__mark=1; return !!document.querySelector('#upd-bar') && !!document.querySelector('#upd-msg')`), '下载中显示进度百分比与进度条');
+    await ev(`window.__mockPct = 55; return true;`);
+    await wait(`document.querySelector('#upd-pct')?.textContent === '55%'`, '轮询原生进度更新到 55%', 30);
+    assert(await ev(`const bar=document.querySelector('#upd-bar'); const pct=document.querySelector('#upd-pct'); return bar.style.width === '55%' && pct.__mark === 1`), '进度条宽度随轮询更新，且只增量更新节点（不重建整页）');
+    await ev(`window.__mockPct = 88; return true;`);
+    await wait(`document.querySelector('#upd-pct')?.textContent === '88%'`, '进度继续推进到 88%', 30);
+    const callsBeforeDone = await ev(`return window.__progCalls`);
+    await ev(`window.__dlResolve({}); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state === 'done'`, '原生下载完成后进入 done', 40);
+    await sleep(600);
+    assert(await ev(`return window.__progCalls === ${callsBeforeDone}`), '下载结束后停止轮询原生进度');
+    await ev(`window.Capacitor.Plugins.SigninNative = undefined; return true;`);
+
     console.log('17. 按班号建班自动拉取、姓名留空/网站补名/本机改名');
     await ev(`window.__OJ_MEMBERS=[{name:'',ojUsername:'wc201',userId:'201'},{name:'',ojUsername:'wc202',userId:'202'}];
       window.__OJ_CLASS_NAME='周末提高班 307';
@@ -571,7 +601,10 @@ const server = http.createServer((req, res) => {
       return true;`);
     await ev(`document.querySelector('[data-tab="stats"]').click();`);
     await sleep(150);
-    assert(await ev(`return document.querySelector('.seg.active')?.textContent === '作业完成' && document.querySelector('#view').textContent.includes('还没有作业数据') && !!document.querySelector('[data-act="hw-sync"]')`), '统计页默认展示作业完成，尚未同步时给出引导');
+    assert(await ev(`const tabs=[...document.querySelectorAll('.seg-tabs .seg')].map(x=>x.textContent.trim()); return tabs.join('|')==='课堂出勤|作业完成' && document.querySelector('.seg.active')?.textContent.trim() === '课堂出勤'`), '统计页选项卡顺序为 课堂出勤 → 作业完成，默认展示课堂出勤');
+    await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
+    await sleep(150);
+    assert(await ev(`return document.querySelector('.seg.active')?.textContent === '作业完成' && document.querySelector('#view').textContent.includes('还没有作业数据') && !!document.querySelector('[data-act="hw-sync"]')`), '切到作业完成子页，尚未同步时给出引导');
     await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
     await wait(`!window.__YS.V.statsBusy && window.__YS.DB.state.ojHomeworks.filter(h=>h.classNo==='307').length===2`, '同步班级作业与全部完成情况', 80);
     await sleep(150);
@@ -747,6 +780,8 @@ const server = http.createServer((req, res) => {
 
     /* 矩阵截图（当前在 307 班统计页，已有 2 次作业 × 2 名学生矩阵） */
     await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
+    await sleep(150);
+    await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]')?.click(); return true;`);
     await sleep(150);
     assert(await ev(`const btn=document.querySelector('.matrix-card .card-t [data-act="shot-matrix"]'); return !!btn && btn.textContent.trim()==='截图'`), '矩阵卡片标题行右侧有「截图」按钮');
     await ev(`window.__dl=[]; return true;`);

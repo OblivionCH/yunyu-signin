@@ -2,7 +2,7 @@
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
-    statsSub: 'homework', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
+    statsSub: 'attendance', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -724,10 +724,10 @@
   function renderStats() {
     const c = DB.activeClass();
     if (!c) return '<div class="card empty">请先新建班级</div>';
-    const sub = V.statsSub || 'homework';
+    const sub = V.statsSub || 'attendance';
     const seg = `<div class="seg-tabs">
-      <button class="seg ${sub === 'homework' ? 'active' : ''}" data-act="stats-sub" data-key="homework">作业完成</button>
       <button class="seg ${sub === 'attendance' ? 'active' : ''}" data-act="stats-sub" data-key="attendance">课堂出勤</button>
+      <button class="seg ${sub === 'homework' ? 'active' : ''}" data-act="stats-sub" data-key="homework">作业完成</button>
     </div>`;
     return `${seg}${sub === 'homework' ? renderStatsHomework(c) : renderStatsAttendance(c)}`;
   }
