@@ -771,18 +771,18 @@
       </div>`).join('')}</div>
     </div>` : ''}
     <div class="card matrix-card att-mx-card">
-      <h3 class="card-t"><span>出勤矩阵 <span class="muted small">${sessions.length} 次课 · ${stus.length} 人</span></span>${sessions.length ? `<button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="截图保存并唤起微信发送">截图</button>` : ''}</h3>
+      <h3 class="card-t"><span>出勤统计 <span class="muted small">${sessions.length} 次课 · ${stus.length} 人</span></span>${sessions.length ? `<button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="截图保存并唤起微信发送">截图</button>` : ''}</h3>
       ${sessions.length ? `
-      <div class="muted small" style="margin:-4px 0 8px">横向为签到的日期，格内为该生当次签到情况；姓名下方 <b>到课/总课次</b>（到课含迟到、早退）</div>
+      <div class="muted small att-mx-hint">横向为签到日期，格内为当次签到情况；姓名后为 <b>到课/总课次</b>（到课含迟到、早退）</div>
       <div class="scroll-x"><table class="matrix-table att-matrix">
         <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
         <tbody>${rows.length ? rows.map(x => `<tr>
-          <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))}">${U.stuNameHtml(x.st)}</div><div class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}" title="总计 ${x.total} 次课，到课 ${x.attended} 次">${x.attended}/${x.total}</div></td>
+          <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))} · 总计 ${x.total} 次课，到课 ${x.attended} 次"><span class="att-mx-name">${U.stuNameHtml(x.st)}</span><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}">${x.attended}/${x.total}</span></div></td>
           ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (LABEL[cell.k] || ''))}">${U.esc(LABEL[cell.k] || '—')}</span></td>`).join('')}
         </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
       </table></div>
       <div class="mx-legend muted small"><span><i class="mx-dot done"></i>到课</span><span><i class="mx-dot partial"></i>迟到/早退</span><span><i class="mx-dot leave"></i>请假</span><span><i class="mx-dot none"></i>旷课</span><span><i class="mx-dot unmarked"></i>未标记</span></div>`
-      : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤矩阵。</div>'}
+      : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤统计。</div>'}
     </div>`;
   }
 

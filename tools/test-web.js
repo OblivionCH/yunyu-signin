@@ -719,7 +719,7 @@ const server = http.createServer((req, res) => {
 
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click();`);
     await sleep(150);
-    assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('出勤矩阵') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常（出勤矩阵 + 出勤概览）');
+    assert(await ev(`return !!document.querySelector('.seg.active') && document.querySelector('.seg.active').textContent === '课堂出勤' && document.querySelector('#view').textContent.includes('出勤统计') && document.querySelector('#view').textContent.includes('出勤概览')`), '切换到课堂出勤统计正常（出勤统计 + 出勤概览）');
     await takeShot('stats-attendance');
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
     await sleep(120);
@@ -827,7 +827,7 @@ const server = http.createServer((req, res) => {
     await sleep(180);
     const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:document.querySelectorAll('.recent-row').length, del:!!document.querySelector('.recent-row [data-act="del-session"]')};`);
     assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 1 && sess.del, '最近课次列表每条记录带删除按钮');
-    /* 课堂出勤：学生 × 签到日期 出勤矩阵 */
+    /* 课堂出勤：学生 × 签到日期 出勤统计表 */
     await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
     await sleep(150);
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="attendance"]').click(); return true;`);
@@ -842,21 +842,26 @@ const server = http.createServer((req, res) => {
       sess.forEach(s=>{ const a=DB.attOf(s.id,first.id); if(a&&['present','late','early'].includes(a.status)) att++; });
       const allCells=rows.flatMap(tr=>[...tr.querySelectorAll('.att-cell')].map(x=>x.textContent.trim()));
       const cardT=document.querySelector('.att-mx-card .card-t'); const shotBtn=cardT?.querySelector('[data-act="shot-attendance"]');
-      return {sessN:sess.length, stuN:stus.length, rows:rows.length, heads, sum:rows[0]?.querySelector('.att-mx-sum')?.textContent.trim(), expect:att+'/'+sess.length, cells:allCells, dates:sess.map(s=>s.date.slice(5)), hasTitle:document.querySelector('#view').textContent.includes('出勤矩阵'), oldTitle:document.querySelector('#view').textContent.includes('学生 × 签到日期 出勤矩阵'), shotTxt:shotBtn?.textContent.trim()||'', shotRight: shotBtn && cardT ? Math.round(cardT.getBoundingClientRect().right - shotBtn.getBoundingClientRect().right) : 999};
+      const r0=rows[0]; const nameEl=r0?.querySelector('.att-mx-name'); const sumEl=r0?.querySelector('.att-mx-sum');
+      const nr=nameEl?nameEl.getBoundingClientRect():null, sr=sumEl?sumEl.getBoundingClientRect():null;
+      const inline=!!(nr&&sr) && Math.abs(nr.top+1 - (sr.top+1)) <= 6 && sr.left >= nr.right - 1;
+      const rowH=r0?Math.round(r0.getBoundingClientRect().height):0;
+      return {sessN:sess.length, stuN:stus.length, rows:rows.length, heads, sum:sumEl?.textContent.trim(), expect:att+'/'+sess.length, cells:allCells, dates:sess.map(s=>s.date.slice(5)), inline, rowH, hasTitle:document.querySelector('#view').textContent.includes('出勤统计'), oldTitle:document.querySelector('#view').textContent.includes('出勤矩阵')||document.querySelector('#view').textContent.includes('学生 × 签到日期 出勤矩阵'), shotTxt:shotBtn?.textContent.trim()||'', shotRight: shotBtn && cardT ? Math.round(cardT.getBoundingClientRect().right - shotBtn.getBoundingClientRect().right) : 999};
     })()`);
-    assert(am.hasTitle && am.rows === am.stuN && am.heads[0] === '姓名' && am.heads.length === am.sessN + 1 && am.sessN >= 2, '课堂出勤为「学生 × 签到日期」矩阵：列为签到日期，行为学生');
+    assert(am.hasTitle && am.rows === am.stuN && am.heads[0] === '姓名' && am.heads.length === am.sessN + 1 && am.sessN >= 2, '课堂出勤为「学生 × 签到日期」统计表：列为签到日期，行为学生');
     assert(am.dates.includes('12-20') && am.heads.slice(1).join(',') === am.dates.join(','), '矩阵横向标签按签到日期从早到晚排列');
-    assert(am.sum === am.expect, '姓名下方行显示到课汇总「到课次数/总课次」（' + am.sum + '）');
+    assert(am.sum === am.expect && am.inline, '次数统计放姓名后面（同一行），不再占姓名下方行（' + am.sum + '）');
+    assert(am.rowH > 0 && am.rowH <= 40, '行高压缩（当前行高 ' + am.rowH + 'px）');
     assert(am.cells.includes('到课') && am.cells.includes('请假') && am.cells.includes('旷课'), '格子内显示当次签到情况（到课/请假/旷课等状态）');
-    assert(!am.oldTitle && am.shotTxt === '截图' && am.shotRight <= 6, '出勤矩阵卡片标题精简为「出勤矩阵」，标题行右侧有「截图」按钮');
+    assert(!am.oldTitle && am.shotTxt === '截图' && am.shotRight <= 6, '卡片标题改为「出勤统计」，标题行右侧有「截图」按钮');
     await takeShot('stats-attendance-matrix');
-    /* 出勤矩阵截图：浏览器回退下载 PNG，APK 内保存相册并唤起微信 */
+    /* 出勤统计截图：浏览器回退下载 PNG，APK 内保存相册并唤起微信 */
     await ev(`window.__dl=[]; return true;`);
     await ev(`document.querySelector('.att-mx-card .card-t [data-act="shot-attendance"]').click(); return true;`);
-    await wait(`window.__dl.some(n=>n.includes('出勤矩阵'))`, '出勤矩阵截图下载', 60);
+    await wait(`window.__dl.some(n=>n.includes('出勤统计'))`, '出勤统计截图下载', 60);
     const ashot = await ev(`return (async()=>{ const DB=window.__YS.DB; const c=DB.activeClass(); const r=await window.__YS.EX.attendanceShot(c.id); const n=DB.state.sessions.filter(s=>s.classId===c.id&&s.status==='finished').length; return {w:r.width,h:r.height,n:r.sessionCount,rows:r.studentCount,exp:n,expRows:DB.classStudents(c.id).length,name:r.filename,prefix:r.dataUrl.slice(0,22),ft:window.__dl[window.__dl.length-1]}; })()`);
-    assert(ashot.prefix === 'data:image/png;base64,' && ashot.w === 750 && ashot.n === ashot.exp && ashot.rows === ashot.expRows && ashot.h > 500, '出勤矩阵截图为 Canvas 生成的 PNG（学生 × 签到日期，与页面数据一致）');
-    assert(ashot.name.includes('张明') && ashot.name.endsWith('出勤矩阵.png') && ashot.ft.endsWith('出勤矩阵.png'), '出勤矩阵截图文件名含老师署名并触发下载');
+    assert(ashot.prefix === 'data:image/png;base64,' && ashot.w === 750 && ashot.n === ashot.exp && ashot.rows === ashot.expRows && ashot.h > 500, '出勤统计截图为 Canvas 生成的 PNG（学生 × 签到日期，与页面数据一致）');
+    assert(ashot.name.includes('张明') && ashot.name.endsWith('出勤统计.png') && ashot.ft.endsWith('出勤统计.png'), '出勤统计截图文件名含老师署名并触发下载');
     if (process.env.SHOT) {
       const d = await ev(`return window.__YS.EX.attendanceShot(window.__YS.DB.activeClass().id).then(r=>r.dataUrl)`);
       fs.writeFileSync(path.join(ROOT, '.shots', 'attendance-shot.png'), Buffer.from(d.split(',')[1], 'base64'));
@@ -867,9 +872,9 @@ const server = http.createServer((req, res) => {
         shareImage: async(o)=>{ window.__attShared=o; return {ok:true, app:'wechat'}; }
       }; return true;`);
     await ev(`document.querySelector('.att-mx-card .card-t [data-act="shot-attendance"]').click(); return true;`);
-    await wait(`!!window.__attShared`, '出勤矩阵截图保存并唤起微信', 60);
+    await wait(`!!window.__attShared`, '出勤统计截图保存并唤起微信', 60);
     const attWx = await ev(`return {saveName:window.__attSaved&&window.__attSaved.name, shareTarget:window.__attShared&&window.__attShared.target, dl:window.__dl.length, toast:document.querySelector('#toast-root').textContent};`);
-    assert(attWx.saveName && attWx.saveName.endsWith('出勤矩阵.png') && attWx.shareTarget === 'wechat' && attWx.dl === 0 && attWx.toast.includes('截图已保存到相册'), '出勤矩阵截图：APK 内先保存相册，再以 target=wechat 唤起微信发送（不走网页下载）');
+    assert(attWx.saveName && attWx.saveName.endsWith('出勤统计.png') && attWx.shareTarget === 'wechat' && attWx.dl === 0 && attWx.toast.includes('截图已保存到相册'), '出勤统计截图：APK 内先保存相册，再以 target=wechat 唤起微信发送（不走网页下载）');
     await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
     await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
     await sleep(150);

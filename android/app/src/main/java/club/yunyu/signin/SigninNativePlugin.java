@@ -211,11 +211,23 @@ public class SigninNativePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /* 注意：不能用 call.getLong("size") —— org.json 会把 4MB 这类小于 int 上限的数字解析成 Integer，
+     * getLong 只认 Long，会直接返回默认值 0，导致原生按 expectedSize>0 判定后永远不更新进度。 */
+    private static long optLong(JSObject data, String name) {
+        if (data == null) return 0L;
+        try {
+            Object v = data.opt(name);
+            if (v instanceof Number) return ((Number) v).longValue();
+            if (v instanceof String) return Long.parseLong(((String) v).trim());
+        } catch (Exception ignored) {}
+        return 0L;
+    }
+
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         JSArray urls = call.getArray("urls");
         String sha256 = call.getString("sha256");
-        long expectedSize = call.getLong("size", 0L);
+        long expectedSize = optLong(call.getData(), "size");
         if (urls == null || urls.length() == 0 || sha256 == null || sha256.isEmpty()) {
             call.reject("缺少镜像地址或 SHA-256 校验值");
             return;
@@ -302,8 +314,11 @@ public class SigninNativePlugin extends Plugin {
         conn.setRequestMethod("GET");
         conn.setRequestProperty("User-Agent", "YunyuSignin/Android");
         conn.setRequestProperty("Accept", "application/octet-stream");
+        conn.setRequestProperty("Accept-Encoding", "identity");   /* 不要 gzip，保证字节数与 content-length 一致 */
         int code = conn.getResponseCode();
         if (code != 200) throw new Exception("HTTP " + code);
+        /* 清单里没带 size（或被写成字符串/为 0）时退回用响应的 Content-Length 估算进度 */
+        long size = expectedSize > 0 ? expectedSize : conn.getContentLengthLong();
         File tmp = new File(getContext().getCacheDir(), APK_NAME);
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         long total = 0;
@@ -316,8 +331,8 @@ public class SigninNativePlugin extends Plugin {
                 md.update(buf, 0, n);
                 total += n;
                 long now = System.currentTimeMillis();
-                if (expectedSize > 0 && now - lastNotify > 300) {
-                    int pct = (int) Math.min(99, total * 100 / expectedSize);
+                if (size > 0 && now - lastNotify > 300) {
+                    int pct = (int) Math.min(99, total * 100 / size);
                     DL_PERCENT = pct;
                     final int fp = pct;
                     /* 事件通知放到 UI 线程发，保证 WebView 回调可送达；轮询 getDownloadProgress 作为兜底 */
@@ -340,7 +355,7 @@ public class SigninNativePlugin extends Plugin {
             tmp.delete();
             throw new Exception("SHA-256 校验失败");
         }
-        if (expectedSize > 0 && total != expectedSize) {
+        if (size > 0 && total != size) {
             tmp.delete();
             throw new Exception("文件大小不符");
         }

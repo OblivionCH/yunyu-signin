@@ -377,7 +377,7 @@
       try {
         await np.downloadAndInstall({
           urls: mirrors.map(m => m.url), sha256: current.apk.sha256,
-          size: current.apk.size || 0, fileName: current.apk.name, version: current.version
+          size: Number(current.apk.size) || 0, fileName: current.apk.name, version: current.version
         });
         status = { state: 'done', mirror: '', percent: 100, message: '下载校验通过，已调起系统安装' };
         render();

@@ -330,13 +330,22 @@ textarea.input{min-height:70px;resize:vertical}
 .mx-dot.none{background:#f6caca}
 .mx-dot.leave{background:#cfe0ff}
 .mx-dot.unmarked{background:#e2e8f0}
-.att-matrix th,.att-matrix td{padding:6px 5px}
-.att-matrix td.mx-name{min-width:82px}
-.att-date{font-size:11px;font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
-.att-mx-stu{font-size:12px;font-weight:600;color:var(--text);max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.att-mx-sum{margin-top:2px;font-size:11px;font-weight:700;color:var(--primary);font-variant-numeric:tabular-nums;line-height:1.25}
-.att-mx-sum.low{color:var(--red)}
-.att-cell{display:inline-block;min-width:42px;padding:3px 5px;border-radius:6px;font-size:11px;font-weight:600;background:var(--gray-soft);color:#8290a5}
+.att-mx-hint{margin:-4px 0 8px;line-height:1.45}
+.att-matrix{border-collapse:separate;border-spacing:0}
+.att-matrix th,.att-matrix td{padding:5px 5px}
+.att-matrix thead th{padding:8px 6px;background:#f2f7ff;color:#54647c;font-weight:700;font-size:11px;border-bottom:none}
+.att-matrix thead th:first-child{padding-left:10px;border-radius:10px 0 0 10px}
+.att-matrix thead th:last-child{border-radius:0 10px 10px 0}
+.att-date{font-size:11px;font-weight:700;color:var(--primary);font-variant-numeric:tabular-nums;letter-spacing:.2px}
+.att-matrix tbody td{border-bottom:1px solid #eef2f9;background:var(--card)}
+.att-matrix tbody tr:last-child td{border-bottom:none}
+.att-matrix tbody tr:nth-child(even) td{background:#fafcff}
+.att-matrix td.mx-name{min-width:118px;padding-left:10px}
+.att-mx-stu{display:flex;align-items:center;gap:6px;line-height:1.2}
+.att-mx-name{min-width:0;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650;color:var(--text)}
+.att-mx-sum{flex:none;padding:1px 5px;border-radius:6px;font-size:10.5px;font-weight:700;line-height:1.45;background:var(--primary-soft);color:var(--primary);font-variant-numeric:tabular-nums}
+.att-mx-sum.low{background:var(--red-soft);color:var(--red)}
+.att-cell{display:inline-block;min-width:40px;padding:2px 6px;border-radius:8px;font-size:11px;font-weight:600;line-height:1.55;background:var(--gray-soft);color:#8290a5}
 .att-cell.st-present{background:var(--green-soft);color:var(--green)}
 .att-cell.st-late,.att-cell.st-early{background:var(--amber-soft);color:var(--amber)}
 .att-cell.st-leave{background:var(--primary-soft);color:var(--primary)}

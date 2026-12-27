@@ -533,7 +533,7 @@ window.EX = (() => {
     };
   }
 
-  /* ---------- 出勤矩阵截图（学生 × 签到日期，保存并唤起微信发送） ---------- */
+  /* ---------- 出勤统计截图（学生 × 签到日期，保存并唤起微信发送） ---------- */
   async function attendanceShot(classId) {
     const c = DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass());
     if (!c) throw new Error('请先选择班级');
@@ -554,18 +554,18 @@ window.EX = (() => {
     });
     const icon = await loadShotIcon();
     const n = sessions.length;
-    const PAD = 24, HEAD_H = 196, HEAD_ROW_H = 64, ROW_H = 66, FOOT_H = 98;
-    let W, nameW = 150, colW;
-    if (n <= 4) { W = 750; colW = ((W - PAD * 2) - 32 - 18 - nameW) / n; }
-    else { colW = 104; W = PAD * 2 + 32 + 18 + nameW + n * colW; }
-    const CARD_X = PAD, CARD_W = W - PAD * 2, TBL_X = CARD_X + 16;
+    const PAD = 24, HEAD_H = 178, HEAD_ROW_H = 52, ROW_H = 46, FOOT_H = 92;
+    let W, nameW = 212, colW;
+    if (n <= 4) { W = 750; colW = ((W - PAD * 2) - 32 - nameW) / n; }
+    else { colW = 104; W = PAD * 2 + 32 + nameW + n * colW; }
+    const CARD_X = PAD, CARD_W = W - PAD * 2, TBL_X = CARD_X + 16, TBL_W = CARD_W - 32;
     const headerBottom = PAD + HEAD_H;
-    const infoTop = headerBottom + 20;
-    const tableTop = infoTop + 34;
+    const infoTop = headerBottom + 16;
+    const tableTop = infoTop + 30;
     const bodyRows = Math.max(1, rows.length);
     const tableH = HEAD_ROW_H + bodyRows * ROW_H;
-    const legendTop = tableTop + tableH + 20;
-    const footTop = legendTop + 34 + 22;
+    const legendTop = tableTop + tableH + 16;
+    const footTop = legendTop + 28 + 22;
     const H = footTop + FOOT_H + PAD;
 
     const cv = document.createElement('canvas');
@@ -594,35 +594,42 @@ window.EX = (() => {
     ctx.beginPath(); ctx.arc(CARD_X + 90, PAD + HEAD_H + 30, 90, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
-    if (icon) ctx.drawImage(icon, CARD_X + CARD_W - 28 - 64, PAD + 24, 64, 64);
+    if (icon) ctx.drawImage(icon, CARD_X + CARD_W - 28 - 64, PAD + 20, 64, 64);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255,255,255,.86)';
     ctx.font = SHOT_FONT(600, 20);
-    ctx.fillText('云屿签到 · 学情统计', CARD_X + 28, PAD + 34);
+    ctx.fillText('云屿签到 · 学情统计', CARD_X + 28, PAD + 28);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = SHOT_FONT(700, 38);
-    ctx.fillText(shotFit(ctx, '出勤矩阵', CARD_W - 56 - 76), CARD_X + 28, PAD + 88);
+    ctx.fillText(shotFit(ctx, '出勤统计', CARD_W - 56 - 76), CARD_X + 28, PAD + 78);
     ctx.fillStyle = 'rgba(255,255,255,.92)';
     ctx.font = SHOT_FONT(500, 23);
-    ctx.fillText(shotFit(ctx, `${c.name || '班级'} · ${n} 次课 · ${stus.length} 人`, CARD_W - 56), CARD_X + 28, PAD + 132);
+    ctx.fillText(shotFit(ctx, `${c.name || '班级'} · ${n} 次课 · ${stus.length} 人`, CARD_W - 56), CARD_X + 28, PAD + 118);
     const totalAtt = rows.reduce((s2, x) => s2 + x.att, 0);
     const avgAtt = rows.length ? Math.round(totalAtt / (n * rows.length) * 100) : 0;
     ctx.fillStyle = 'rgba(255,255,255,.78)';
     ctx.font = SHOT_FONT(400, 20);
-    ctx.fillText(shotFit(ctx, `已完成 ${n} 次课 · 到课率 ${avgAtt}% · 授课教师：${teacher()}`, CARD_W - 56), CARD_X + 28, PAD + 164);
+    ctx.fillText(shotFit(ctx, `已完成 ${n} 次课 · 到课率 ${avgAtt}% · 授课教师：${teacher()}`, CARD_W - 56), CARD_X + 28, PAD + 150);
 
     // 说明行
     ctx.textAlign = 'left';
     ctx.fillStyle = '#7B879B';
-    ctx.font = SHOT_FONT(400, 19);
-    ctx.fillText(shotFit(ctx, '格内为当次签到情况 · 姓名下方为 到课/总课次（到课含迟到、早退）', CARD_W - 40), CARD_X + 20, infoTop + 10);
+    ctx.font = SHOT_FONT(400, 18);
+    ctx.fillText(shotFit(ctx, '格内为当次签到情况 · 姓名后为 到课/总课次（到课含迟到、早退）', TBL_W), TBL_X, infoTop + 9);
 
-    // 表头
-    ctx.fillStyle = '#EEF4FF';
-    shotRoundRect(ctx, TBL_X, tableTop, CARD_W - 32, HEAD_ROW_H, 14); ctx.fill();
-    ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(600, 20); ctx.textAlign = 'left';
+    // 表格底：圆角裁剪，表头浅蓝渐变，行间细线 + 斑马纹
+    ctx.save();
+    shotRoundRect(ctx, TBL_X, tableTop, TBL_W, tableH, 14);
+    ctx.clip();
+    const bg2 = ctx.createLinearGradient(TBL_X, tableTop, TBL_X, tableTop + HEAD_ROW_H);
+    bg2.addColorStop(0, '#EEF5FF'); bg2.addColorStop(1, '#E3EEFF');
+    ctx.fillStyle = bg2;
+    ctx.fillRect(TBL_X, tableTop, TBL_W, HEAD_ROW_H);
+    ctx.strokeStyle = '#D7E4FA'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(TBL_X, tableTop + HEAD_ROW_H); ctx.lineTo(TBL_X + TBL_W, tableTop + HEAD_ROW_H); ctx.stroke();
+    ctx.fillStyle = '#54647C'; ctx.font = SHOT_FONT(700, 18); ctx.textAlign = 'left';
     ctx.fillText('姓名', TBL_X + 12, tableTop + HEAD_ROW_H / 2 + 1);
-    ctx.textAlign = 'center'; ctx.fillStyle = '#1D4ED8'; ctx.font = SHOT_FONT(600, 18);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#2459DB'; ctx.font = SHOT_FONT(700, 18);
     sessions.forEach((s, i) => {
       const cx = TBL_X + nameW + i * colW + colW / 2;
       ctx.fillText(shotFit(ctx, s.date.slice(5), colW - 12), cx, tableTop + HEAD_ROW_H / 2 + 1);
@@ -631,31 +638,41 @@ window.EX = (() => {
     // 学生行
     if (!rows.length) {
       ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 22); ctx.textAlign = 'center';
-      ctx.fillText('暂无学生', TBL_X + (CARD_W - 32) / 2, tableTop + HEAD_ROW_H + ROW_H / 2);
+      ctx.fillText('暂无学生', TBL_X + TBL_W / 2, tableTop + HEAD_ROW_H + ROW_H / 2);
     } else {
       rows.forEach((x, r) => {
         const ry = tableTop + HEAD_ROW_H + r * ROW_H;
-        if (r % 2 === 1) { ctx.fillStyle = '#FAFBFE'; ctx.fillRect(TBL_X, ry, CARD_W - 32, ROW_H); }
+        if (r % 2 === 1) { ctx.fillStyle = '#F8FAFE'; ctx.fillRect(TBL_X, ry, TBL_W, ROW_H); }
         if (r > 0) {
           ctx.strokeStyle = '#EEF2F8'; ctx.lineWidth = 1.5;
-          ctx.beginPath(); ctx.moveTo(TBL_X, ry); ctx.lineTo(TBL_X + CARD_W - 32, ry); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(TBL_X, ry); ctx.lineTo(TBL_X + TBL_W, ry); ctx.stroke();
         }
-        ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(600, 20);
-        ctx.fillText(shotFit(ctx, x.name, nameW - 14), TBL_X + 12, ry + 23);
-        ctx.fillStyle = (x.total && x.att / x.total < 0.8) ? '#DC2626' : '#1D4ED8';
-        ctx.font = SHOT_FONT(700, 17);
-        ctx.fillText(`${x.att}/${x.total}`, TBL_X + 12, ry + 47);
+        // 次数统计：放在姓名后面，做成小徽标
+        const attTxt = `${x.att}/${x.total}`;
+        const low = x.total && x.att / x.total < 0.8;
+        ctx.font = SHOT_FONT(700, 15);
+        const bw = Math.max(34, ctx.measureText(attTxt).width + 14), bh = 24;
+        const bx = TBL_X + nameW - 12 - bw, by = ry + (ROW_H - bh) / 2;
+        ctx.fillStyle = low ? '#FDE8E8' : '#E9F1FF';
+        shotRoundRect(ctx, bx, by, bw, bh, 7); ctx.fill();
+        ctx.fillStyle = low ? '#DC2626' : '#2459DB'; ctx.textAlign = 'center';
+        ctx.fillText(attTxt, bx + bw / 2, by + bh / 2 + 1);
+        ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(600, 19);
+        ctx.fillText(shotFit(ctx, x.name, bx - (TBL_X + 12) - 8), TBL_X + 12, ry + ROW_H / 2 + 1);
         x.cells.forEach((k, i) => {
           const col = k === 'nodata' ? { label: '—', bg: '#F1F5F9', fg: '#8290A5' } : (SHOT_STATUS[k] || SHOT_STATUS.unmarked);
-          const pw = Math.min(colW - 18, 80), ph = 36;
+          const pw = Math.min(colW - 14, 74), ph = 28;
           const px = TBL_X + nameW + i * colW + (colW - pw) / 2, py = ry + (ROW_H - ph) / 2;
           ctx.fillStyle = col.bg;
-          shotRoundRect(ctx, px, py, pw, ph, 10); ctx.fill();
-          ctx.fillStyle = col.fg; ctx.font = SHOT_FONT(600, 18); ctx.textAlign = 'center';
+          shotRoundRect(ctx, px, py, pw, ph, 9); ctx.fill();
+          ctx.fillStyle = col.fg; ctx.font = SHOT_FONT(600, 16); ctx.textAlign = 'center';
           ctx.fillText(col.label, px + pw / 2, py + ph / 2 + 1);
         });
       });
     }
+    ctx.restore();
+    ctx.strokeStyle = '#E3ECFB'; ctx.lineWidth = 1.5;
+    shotRoundRect(ctx, TBL_X, tableTop, TBL_W, tableH, 14); ctx.stroke();
 
     // 图例
     const legend = [['到课', '#B7E4C8'], ['迟到/早退', '#F7DFAE'], ['请假', '#BBD2F7'], ['旷课', '#F6CACA'], ['未标记', '#E2E8F0']];
@@ -681,7 +698,7 @@ window.EX = (() => {
 
     return {
       dataUrl: cv.toDataURL('image/png'),
-      filename: `${U.today()}_${safe(teacher())}_${safe(c.name || '班级')}_出勤矩阵.png`,
+      filename: `${U.today()}_${safe(teacher())}_${safe(c.name || '班级')}_出勤统计.png`,
       width: W, height: H, sessionCount: n, studentCount: rows.length
     };
   }
