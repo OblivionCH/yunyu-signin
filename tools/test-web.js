@@ -197,7 +197,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.sessions.length===1 && window.__YS.DB.state.sessions[0].status==='in_progress' && window.__YS.DB.state.sessions[0].rosterSnapshot.length===4`), '首次点击自动生成进行中的课次');
     assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>a.status==='present').length === 2`), '2 人记为到课');
 
-    console.log('5. 请假与完成点名（未标记确认）');
+    console.log('5. 请假与完成点名（未标记不再弹选项，保持未标记）');
     await ev(`document.querySelectorAll('[data-act="status-menu"]')[2].click();`);
     await wait('document.querySelector("[data-st=\'leave\']")', '状态菜单');
     await ev(`document.querySelector('[data-st="leave"]').click();`);
@@ -207,12 +207,14 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='leave'&&a.leaveReason==='感冒')`), '请假登记成功');
     await takeShot('session-cards');
     await ev(`document.querySelector('[data-act="finish-panel"]').click();`);
-    await wait('document.querySelector("input[name=up]")', '未标记确认弹窗');
-    assert((await ev(`return document.querySelector('.modal').textContent`)).includes('还有 1 人未标记'), '提示未标记人数');
+    await wait('document.querySelector(".modal [data-ok]")', '完成点名确认弹窗');
+    const finTxt = await ev(`return document.querySelector('.modal').textContent`);
+    assert(finTxt.includes('还有 1 人未标记') && finTxt.includes('保持未标记'), '提示未标记人数并说明保持未标记');
+    assert(await ev(`return document.querySelectorAll('.modal input[name=up]').length === 0 && !document.querySelector('.modal').textContent.includes('全部记为旷课') && !document.querySelector('.modal').textContent.includes('返回继续点名')`), '完成签到弹窗已去掉「全部记旷课 / 保持未标记 / 返回继续点名」三个选项');
     await ev(`document.querySelector('.modal [data-ok]').click();`);
     await sleep(200);
-    assert(await ev(`return window.__YS.DB.state.sessions[0].status === 'finished'`), '点名完成归档');
-    assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='absent')`), '未标记按选择记为旷课');
+    assert(await ev(`return window.__YS.DB.state.sessions[0].status === 'finished' && window.__YS.DB.state.sessions[0].unmarkedPolicy === 'keep'`), '点名完成归档，未标记保持未标记');
+    assert(await ev(`return !window.__YS.DB.state.attendance.some(a=>a.status==='absent')`), '未标记学生不再被自动记为旷课');
 
     console.log('6. 一天只点名一次（当天已完成首页直接显示记录）与点卡片看表现 / 三点补签');
     await ev(`document.querySelector('[data-tab="home"]').click();`);

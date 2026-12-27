@@ -504,19 +504,13 @@
       <div class="stats-line"><span class="stat-pill">到课 <b>${k.present + k.late}</b></span>
         <span class="stat-pill">请假 <b>${k.leave}</b></span><span class="stat-pill">旷课 <b>${k.absent}</b></span>
         <span class="stat-pill">未标记 <b>${k.unmarked}</b></span></div>
-      ${k.unmarked ? `<label class="label">还有 ${k.unmarked} 人未标记，如何处理？</label>
-        <label class="radio-row"><input type="radio" name="up" value="absent" checked><span>全部记为旷课</span></label>
-        <label class="radio-row"><input type="radio" name="up" value="keep"><span>保持未标记（之后可补签）</span></label>
-        <label class="radio-row"><input type="radio" name="up" value="back"><span>返回继续点名</span></label>` : '<p class="muted">全部学生已标记，确认收尾？</p>'}
+      ${k.unmarked ? `<p class="muted">还有 ${k.unmarked} 人未标记，完成后保持未标记状态（之后可补签）。</p>`
+        : '<p class="muted">全部学生已标记，确认收尾？</p>'}
       <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>确认完成</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       m.querySelector('[data-ok]').onclick = () => {
-        const pol = m.querySelector('input[name="up"]:checked')?.value;
-        if (k.unmarked && pol === 'back') { U.closeModal(); return; }
-        if (k.unmarked && pol === 'absent') {
-          s.rosterSnapshot.forEach(id => { const a = DB.attOf(sid, id); if (!a || a.status === 'unmarked') setStatus(sid, id, 'absent', { markType: 'normal' }); });
-        }
-        s.status = 'finished'; s.finishedAt = Date.now(); s.unmarkedPolicy = k.unmarked ? pol : 'none';
+        /* 未标记不再弹选项：直接保持未标记，完成后再点卡片或「⋯」补签 */
+        s.status = 'finished'; s.finishedAt = Date.now(); s.unmarkedPolicy = k.unmarked ? 'keep' : 'none';
         DB.put('sessions', s); DB.log('完成点名', `${s.course} ${s.date}，未标记处理：${s.unmarkedPolicy || '无'}`);
         U.closeModal(); U.toast('点名已完成'); render();
       };
