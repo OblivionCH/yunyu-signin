@@ -357,14 +357,14 @@
       try { await np.saveImage({ dataUrl: shot.dataUrl, name: shot.filename }); saved = true; } catch (_) {}
       try {
         const r = await np.shareImage({ dataUrl: shot.dataUrl, name: shot.filename, target: 'wechat' });
-        let msg = saved ? '截图已保存到相册' : '已生成矩阵截图';
+        let msg = saved ? '截图已保存到相册' : '已生成截图';
         msg += (r && r.app === 'wechat') ? '，正在唤起微信发送' : '，未检测到微信，已打开系统分享';
         U.toast(msg);
       } catch (e) { U.toast('唤起微信失败：' + (e.message || e)); }
       return;
     }
     downloadDataUrl(shot.dataUrl, shot.filename);
-    U.toast('已下载矩阵截图（APK 内会保存相册并唤起微信发送）');
+    U.toast('已下载截图（APK 内会保存相册并唤起微信发送）');
   }
 
   /* ---------- 点名面板（进行中的课次直接嵌入首页，历史课次走 V.sub='session'） ---------- */
@@ -771,7 +771,7 @@
       </div>`).join('')}</div>
     </div>` : ''}
     <div class="card matrix-card att-mx-card">
-      <h3 class="card-t">学生 × 签到日期 出勤矩阵 <span class="muted small">${sessions.length} 次课 · ${stus.length} 人</span></h3>
+      <h3 class="card-t"><span>出勤矩阵 <span class="muted small">${sessions.length} 次课 · ${stus.length} 人</span></span>${sessions.length ? `<button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="截图保存并唤起微信发送">截图</button>` : ''}</h3>
       ${sessions.length ? `
       <div class="muted small" style="margin:-4px 0 8px">横向为签到的日期，格内为该生当次签到情况；姓名下方 <b>到课/总课次</b>（到课含迟到、早退）</div>
       <div class="scroll-x"><table class="matrix-table att-matrix">
@@ -1539,6 +1539,14 @@
         if (!c) return;
         try {
           const shot = await EX.matrixShot(c.id);
+          await saveShotAndWechat(shot);
+        } catch (e) { U.toast('截图失败：' + (e.message || e)); }
+      }
+      else if (a === 'shot-attendance') {
+        const c = DB.activeClass();
+        if (!c) return;
+        try {
+          const shot = await EX.attendanceShot(c.id);
           await saveShotAndWechat(shot);
         } catch (e) { U.toast('截图失败：' + (e.message || e)); }
       }
