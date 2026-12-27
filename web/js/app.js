@@ -105,7 +105,6 @@
         <div class="sign-meta">${U.esc(classMetaText(c, stus))}</div>
       </div>
       <div class="sign-top-actions">
-        <button class="mini-btn" data-act="open-students">学生档案</button>
         <button class="mini-btn" data-act="pull-class" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取'}</button>
       </div>
     </div>`;
@@ -227,7 +226,7 @@
       <div class="progress"><i style="width:0%"></i></div>
       ${filterOnHtml(rows.length)}
       ${signSearchHtml(false)}
-      <p class="sign-hint">点卡片选中「到课」/ 再点取消，或用「全选」；「⋯」改状态或记课堂表现，选好后点「完成签到」</p>
+      <p class="sign-hint">点卡片选中「到课」/ 再点取消，或用「全选」；右上角「⋯」改签到状态；完成后点卡片记上课表现，再点「完成签到」</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => studentCard(st, { status: 'unmarked' })).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
@@ -389,7 +388,7 @@
       ? '该次签到记录；点卡片看/记课堂表现，「⋯」改签到状态'
       : (finished
         ? '今日签到已完成（一天只记录一次）；点卡片看/记课堂表现，「⋯」改签到状态'
-        : '点卡片选中「到课」/ 再点取消，或用「全选」；「⋯」改状态或记课堂表现，选好后点「完成签到」');
+        : '点卡片选中「到课」/ 再点取消，或用「全选」；右上角「⋯」改签到状态；完成后点卡片记上课表现，再点「完成签到」');
     return `<div class="card sign-card ${finished ? 'is-finished' : ''}">
       ${isRecord ? '' : signTopHtml(c, DB.classStudents(c.id)) + homeBanner()}
       <div class="session-bar">
@@ -441,24 +440,29 @@
     render();
   }
 
-  /* 卡片右上角「⋯」：修改点到状态 */
+  /* 卡片右上角「⋯」：修改签到状态（弹窗底部只保留「编辑学生档案」「取消」两个按钮） */
   function openStatusMenu(sid, stuid) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
+    if (!st || !s) return;
     const cur = DB.attOf(sid, stuid)?.status || 'unmarked';
     const opts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
     if (s.status === 'in_progress') opts.push(['unmarked', '清除为未标记']);
-    U.modal(`<h3>${U.esc(U.stuName(st))} · 设置状态</h3>
-      <p class="muted small" style="margin-top:0">当前状态：${U.statusBadge(cur)}</p>
-      <div class="opt-list">${opts.map(([k, l]) => `<button class="opt ${cur === k ? 'active' : ''}" data-st="${k}">${l}</button>`).join('')}</div>
-      <div class="row" style="margin-top:10px;gap:8px">
-        <button class="btn secondary sm grow" data-act="open-perf">上课表现</button>
-        <button class="btn secondary sm grow" data-act="edit-profile">编辑学生档案</button>
+    const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+    U.modal(`<div class="modal-hd">
+        <span class="modal-avatar">${U.esc(initial)}</span>
+        <div class="grow">
+          <h3>${U.stuNameHtml(st)}</h3>
+          <div class="modal-sub">修改签到状态 · 当前 ${U.statusBadge(cur)}</div>
+        </div>
       </div>
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button></div>`, m => {
+      <div class="opt-list status-grid">${opts.map(([k, l]) => `<button type="button" class="opt st-opt st-${k} ${cur === k ? 'active' : ''}" data-st="${k}"><i class="st-dot"></i><span>${l}</span></button>`).join('')}</div>
+      <div class="modal-foot">
+        <button type="button" class="btn secondary" data-act="edit-profile">编辑学生档案</button>
+        <button type="button" class="btn ghost" data-close>取消</button>
+      </div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       m.querySelector('[data-act="edit-profile"]').onclick = () => { U.closeModal(); studentForm(st); };
-      m.querySelector('[data-act="open-perf"]').onclick = () => { U.closeModal(); openStudentPerf(sid, stuid); };
       m.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
         const k = b.dataset.st; U.closeModal();
         if (k === 'leave') askLeave(sid, stuid);
@@ -467,10 +471,16 @@
     });
   }
   function askLeave(sid, stuid) {
-    U.modal(`<h3>登记请假</h3>
+    const st = S.students.find(x => x.id === stuid);
+    const s = DB.sessionOf(sid);
+    const initial = (String(st?.name || '').trim() || '假').slice(0, 1);
+    U.modal(`<div class="modal-hd">
+        <span class="modal-avatar leave">${U.esc(initial)}</span>
+        <div class="grow"><h3>登记请假</h3><div class="modal-sub">${U.esc(U.stuName(st))}${s ? ' · ' + U.esc(s.date) : ''}</div></div>
+      </div>
       <label class="label">请假类型</label><select class="input" id="lv-type"><option>病假</option><option>事假</option><option>公假</option></select>
-      <label class="label">原因</label><input class="input" id="lv-reason" placeholder="可选">
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>确定</button></div>`, m => {
+      <label class="label">原因（可选）</label><input class="input" id="lv-reason" placeholder="例如：感冒发烧">
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>确定</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       m.querySelector('[data-ok]').onclick = () => {
         U.closeModal();
@@ -519,28 +529,29 @@
     const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo || '');
     const statusOpts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
+    const initial = (String(st.name || '').trim() || '学').slice(0, 1);
     U.modal(`<div class="perf-head">
+        <span class="perf-avatar">${U.esc(initial)}</span>
         <div class="perf-title">
           <h3>${U.stuNameHtml(st)} <span class="perf-sbadge">${U.statusBadge(curStatus)}</span></h3>
-          <div class="muted small">${U.esc(s.date)} ${U.esc(s.course)}${acct ? ' · ' + U.esc(acct) : ''}</div>
+          <div class="perf-meta">${U.esc(s.date)} · ${U.esc(s.course)}${acct ? ' · ' + U.esc(acct) : ''}</div>
         </div>
-        <button type="button" class="perf-more" data-perf-status-btn title="修改点到状态" aria-label="修改点到状态">⋯</button>
+        <button type="button" class="perf-more" data-perf-status-btn title="修改签到标记" aria-label="修改签到标记">⋯</button>
       </div>
       <div class="perf-status-box hidden" data-status-box>
-        <div class="label">修改点到状态</div>
-        <div class="opt-list perf-opt-grid">${statusOpts.map(([k, l]) => `<button type="button" class="opt ${curStatus === k ? 'active' : ''}" data-perf-st="${k}">${l}</button>`).join('')}</div>
+        <div class="psb-head"><span class="label">修改签到标记</span><span class="muted small">点选立即生效</span></div>
+        <div class="opt-list perf-opt-grid">${statusOpts.map(([k, l]) => `<button type="button" class="opt st-opt st-${k} ${curStatus === k ? 'active' : ''}" data-perf-st="${k}"><i class="st-dot"></i><span>${l}</span></button>`).join('')}</div>
       </div>
-      <div class="card perf-card">
-        <h3 class="card-t">上课表现</h3>
+      <div class="perf-card">
+        <div class="perf-sec-hd"><span class="perf-sec-title">上课表现</span><span class="muted small">标签、分数、评语都可留空</span></div>
         <div class="row wrap perf-tags">${PRESET_TAGS.map(t => `<button type="button" class="chip ${(p.tags || []).includes(t) ? 'active' : ''}" data-tag="${U.esc(t)}">${t}</button>`).join('')}</div>
-        <div class="form-grid" style="margin-top:10px">
-          <div><label class="label">表现分</label><input class="input" data-score inputmode="decimal" placeholder="例如 95" value="${U.esc(p.score ?? '')}"></div>
+        <div class="perf-inputs">
+          <div><label class="label">表现分</label><input class="input" data-score inputmode="decimal" placeholder="95" value="${U.esc(p.score ?? '')}"></div>
           <div><label class="label">评语</label><input class="input" data-comment placeholder="可选，例如 积极发言" value="${U.esc(p.comment || '')}"></div>
         </div>
-        <p class="muted small" style="margin:8px 0 0">点右上角「⋯」可修改本次签到状态（到课 / 迟到补签 / 请假 / 旷课等）。</p>
       </div>
-      <button type="button" class="btn secondary sm block" style="margin-top:10px" data-act="perf-edit-profile">编辑学生档案</button>
-      <div class="modal-foot"><button type="button" class="btn secondary" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`, m => {
+      <button type="button" class="perf-profile-link" data-act="perf-edit-profile">编辑学生档案</button>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`, m => {
       const box = m.querySelector('[data-status-box]');
       m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
       m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
@@ -588,10 +599,44 @@
     return n;
   }
 
-  /* ---------- 学生档案（并入点名：通过「学生档案」进入） ---------- */
+  /* ---------- 学生档案（通过「设置 → 打开学生档案」进入，也可从点名页卡片直接编辑） ---------- */
+  async function removeStudent(st) {
+    const name = U.stuName(st);
+    /* 进行中的课次同步剔除该学生及其本次签到/表现；已完成的课次保留历史记录 */
+    for (const ses of S.sessions.filter(x => x.classId === st.classId && x.status === 'in_progress' && x.rosterSnapshot.includes(st.id))) {
+      ses.rosterSnapshot = ses.rosterSnapshot.filter(x => x !== st.id);
+      await DB.put('sessions', ses);
+      const a = DB.attOf(ses.id, st.id); if (a) await DB.del('attendance', a.key);
+      const p = DB.perfOf(ses.id, st.id); if (p) await DB.del('performance', p.key);
+    }
+    await DB.del('students', st.id);
+    await DB.log('删除学生', name);
+  }
+  function confirmDeleteStudent(st, fromForm) {
+    if (!st) return;
+    const name = U.stuName(st);
+    U.modal(`<div class="modal-hd">
+        <span class="modal-avatar danger">删</span>
+        <div class="grow"><h3>删除该学生</h3><div class="modal-sub">删除后无法恢复</div></div>
+      </div>
+      <p class="confirm-text">确定删除「<b>${U.esc(name)}</b>」？该学生将从本班名单中移除，进行中的点名会同步剔除；已完成的签到记录仍保留。</p>
+      <div class="modal-foot">
+        <button type="button" class="btn secondary" data-no>${fromForm ? '返回' : '取消'}</button>
+        <button type="button" class="btn danger" data-yes>确认删除</button>
+      </div>`, m => {
+      m.querySelector('[data-no]').onclick = () => { if (fromForm) studentForm(st); else U.closeModal(); };
+      m.querySelector('[data-yes]').onclick = async () => {
+        await removeStudent(st);
+        U.closeModal(); U.toast('已删除 ' + name); render();
+      };
+    });
+  }
   function studentForm(stu) {
     const s = stu || {};
-    U.modal(`<h3>${stu ? '编辑学生' : '新增学生'}</h3>
+    U.modal(`<div class="modal-hd">
+        <span class="modal-avatar">${stu ? '编' : '新'}</span>
+        <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可'}</div></div>
+      </div>
       <div class="form-grid">
         <div><label class="label">姓名（可留空）</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
         <div><label class="label">学号</label><input class="input" id="f-no" value="${U.esc(s.studentNo || '')}"></div>
@@ -606,9 +651,12 @@
         <div><label class="label">学籍状态</label><select class="input" id="f-status">${['在读', '休学', '退学', '转班'].map(x => `<option ${(s.status || '在读') === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
         <div class="full"><label class="label">备注</label><input class="input" id="f-note" value="${U.esc(s.note || '')}"></div>
       </div>
-      ${s.ojAccount ? '<p class="muted small">姓名可以留空。在软件里修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站没有开放写接口，不会自动回写网站。</p>' : ''}
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>保存</button></div>`, m => {
+      ${s.ojAccount ? '<p class="muted small" style="margin:8px 0 0">姓名可以留空。在软件里修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站没有开放写接口，不会自动回写网站。</p>' : ''}
+      ${stu && stu.id ? '<button type="button" class="btn danger sm block delete-stu-btn" data-del-student>删除该学生</button>' : ''}
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
+      const delBtn = m.querySelector('[data-del-student]');
+      if (delBtn) delBtn.onclick = () => confirmDeleteStudent(stu, true);
       m.querySelector('[data-ok]').onclick = async () => {
         const name = m.querySelector('#f-name').value.trim();
         const ojAccount = m.querySelector('#f-oj').value.trim();
@@ -1194,6 +1242,11 @@
         <button class="btn outline sm" style="margin-top:8px" data-act="copy-link">复制链接</button>` : ''}
     </div>
     <div class="card">
+      <h3 class="card-t">本机学生档案</h3>
+      <p class="muted small" style="margin-top:0">管理当前班级名单：新增学生、导入 Excel、导出花名册。点名页的学生卡片也可直接编辑档案或删除学生。</p>
+      <button class="btn secondary sm" data-act="open-students">打开学生档案</button>
+    </div>
+    <div class="card">
       <h3 class="card-t">备份与恢复</h3>
       <p class="muted small">上次备份：${s.lastBackupAt || '从未备份'}。单机数据不会自动上传，换机或升级前请务必导出备份。</p>
       <div class="btn-grid"><button class="btn teal" data-act="backup">导出全量备份</button>
@@ -1224,8 +1277,7 @@
       if (!r.ok) V.homeMsg = `拉取名单失败（${r.stage || '未知'}）：${r.reason || '请先完成 OJ 验证'}`;
       else {
         const s = r.memberStat;
-        V.homeMsg = `已从 OJ 拉取 ${s.total} 名学生：新增 ${s.added}，按网站更新姓名 ${s.siteNameUpdated || 0}，保留本机姓名 ${s.localNameKept || 0}，未填姓名 ${s.blankName || 0}`
-          + (s.missing ? `，网站已无 ${s.missing}` : '') + (r.className ? ` · ${r.className}` : '');
+        V.homeMsg = `名单已同步：${s.total} 人` + (s.added ? ` · 新增 ${s.added}` : '') + (s.missing ? ` · 移除 ${s.missing}` : '');
       }
     } catch (e) {
       if (e.code === 'NEED_LOGIN') {
@@ -1424,7 +1476,10 @@
       else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render(); }
       else if (a === 'new-class') classForm(null);
       else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
-      else if (a === 'pull-class') { const c = DB.activeClass(); if (c) await syncClassFromHome(c); }
+      else if (a === 'pull-class') {
+        const c = DB.activeClass(); if (!c) return;
+        U.confirm('重新拉取学生名单', `将按 OJ 班级 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
+      }
       else if (a === 'open-students') { V.sub = 'students'; V.stuQ = ''; render(); }
       else if (a === 'start-session') {
         const c = DB.activeClass(); const stus = DB.classStudents(c.id);
@@ -1505,8 +1560,7 @@
       else if (a === 'edit-student') studentForm(S.students.find(x => x.id === id));
       else if (a === 'del-student') {
         const st = S.students.find(x => x.id === id);
-        U.confirm('删除学生', `确定删除「${U.stuName(st)}」？其历史签到记录仍会保留。`,
-          async () => { await DB.del('students', id); await DB.log('删除学生', U.stuName(st)); render(); }, '删除');
+        if (st) confirmDeleteStudent(st, false);
       }
       else if (a === 'download-template') EX.exportTemplate();
       else if (a === 'export-roster') { const c = DB.activeClass(); EX.writeBook([{ name: '花名册', ws: EX.rosterSheet(c.id) }], EX.fname('花名册', c.name)); }

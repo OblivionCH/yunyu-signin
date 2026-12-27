@@ -154,10 +154,12 @@ const server = http.createServer((req, res) => {
     assert((await ev(`return document.querySelector('.chip.active').textContent`)).includes('高一3班'), '班级创建并选中');
     assert(await ev(`return window.__YS.DB.state.classes.length===1 && window.__YS.DB.state.classes[0].ojClassNo==='306' && window.__YS.DB.state.ojClasses.some(b=>b.id==='306'&&b.localClassId===window.__YS.DB.state.classes[0].id)`), '班号自动绑定 OJ 班级并关联本机班级');
 
-    console.log('3. 新增 4 名学生（从点名页进入学生档案，学生不再单独占底栏模块）');
-    await ev(`document.querySelector('[data-act="open-students"]').click();`);
+    console.log('3. 新增 4 名学生（从设置页进入学生档案，签到卡不再放学生档案按钮）');
+    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await wait('document.querySelector("#stu-q") && document.querySelector(".page-head").textContent.includes("学生档案")', '学生档案子页');
-    assert(await ev(`return !!window.__YS.V.sub && document.querySelector('#btn-back') && !document.querySelector('#btn-back').classList.contains('hidden')`), '学生档案作为点名页子页打开并显示返回按钮');
+    assert(await ev(`return !!window.__YS.V.sub && document.querySelector('#btn-back') && !document.querySelector('#btn-back').classList.contains('hidden')`), '学生档案子页显示返回按钮');
     for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
       await ev(`document.querySelector('[data-act="new-student"]').click();`);
       await wait('document.querySelector("#f-name")', '学生弹窗');
@@ -172,13 +174,16 @@ const server = http.createServer((req, res) => {
     await takeShot('students');
     await ev(`document.querySelector('#btn-back').click();`);
     await sleep(120);
-    assert(await ev(`return !window.__YS.V.sub && !!document.querySelector('.sign-card[data-act], .sign-card') && !!document.querySelector('[data-act="open-students"]')`), '返回点名页');
+    assert(await ev(`return !window.__YS.V.sub && window.__YS.V.tab === 'settings'`), '学生档案子页返回设置页');
+    await ev(`document.querySelector('[data-tab="home"]').click();`);
+    await sleep(120);
+    assert(await ev(`return !window.__YS.V.sub && !!document.querySelector('.sign-card') && !document.querySelector('.sign-top [data-act="open-students"]')`), '返回点名页，签到卡不再显示「学生档案」按钮');
 
     console.log('4. 进入班级直接显示学生并签到（首次点击自动建课次）');
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(120);
     assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
-    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !!document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/拉取与学生档案并入课堂签到卡');
+    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/重新拉取保留在课堂签到卡，学生档案按钮已删除');
     const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
     assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
     const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const shot=foot.querySelector('.shot-btn'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), shotInFoot:!!shot, shotDisabled:shot?.disabled, finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), sameFoot:!!finish.closest('.sign-foot') && finish.closest('.sign-foot')===shot.closest('.sign-foot'), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
@@ -224,7 +229,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return document.querySelector('.sign-hint').textContent.includes('一天只记录一次')`), '已完成记录提示一天只记录一次');
     await ev(`document.querySelectorAll('[data-act="status-menu"]')[3].click();`);
     await wait(`document.querySelector('[data-st="late"]')`, '卡片三个点打开状态菜单');
-    assert(await ev(`return document.querySelector('.modal').textContent.includes('设置状态') && !!document.querySelector('.modal [data-act="open-perf"]')`), '三个点修改点到状态（迟到补签/请假/旷课等，并可进入上课表现）');
+    assert(await ev(`const m=document.querySelector('.modal'); const bs=[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()); return m.textContent.includes('修改签到状态') && bs.join(',')==='编辑学生档案,取消' && !m.querySelector('[data-act="open-perf"]') && m.querySelectorAll('.status-grid [data-st]').length>=6 && !!m.querySelector('.modal-hd') && !!m.querySelector('.st-opt .st-dot');`), '三个点打开修改签到状态弹窗：状态选项网格 + 底部仅「编辑学生档案」「取消」两个按钮');
     await ev(`document.querySelector('[data-st="late"]').click(); return true;`);
     await sleep(220);
     assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='late'&&a.markType==='makeup')`), '迟到补签记为迟到（自动留迟到分钟）');
@@ -468,7 +473,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('#c-oj').value='307';
       document.querySelector('#c-name').value='';
       document.querySelector('.modal [data-ok]').click();`);
-    await wait(`(()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); return c && window.__YS.DB.classStudents(c.id).length===2 && !window.__YS.V.ojBusy && (window.__YS.V.homeMsg||'').includes('已从 OJ 拉取');})()`, '建班自动拉取名单', 80);
+    await wait(`(()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); return c && window.__YS.DB.classStudents(c.id).length===2 && !window.__YS.V.ojBusy && (window.__YS.V.homeMsg||'').includes('名单已同步');})()`, '建班自动拉取名单', 80);
     const cls307 = await ev(`return (()=>{const c=window.__YS.DB.state.classes.find(x=>x.ojClassNo==='307'); const st=window.__YS.DB.classStudents(c.id); return {id:c.id,name:c.name,hasSem:Object.prototype.hasOwnProperty.call(c,'semester'),count:st.length,names:st.map(x=>x.name),accounts:st.map(x=>x.ojAccount),bound:window.__YS.DB.state.ojClasses.find(b=>b.id==='307').localClassId===c.id};})()`);
     assert(cls307.name === '周末提高班 307' && cls307.count === 2 && cls307.bound && !cls307.hasSem, '输入班号建班后自动拉取学生并采用 OJ 班级名（无学期字段）');
     await ev(`return window.__YS.OJ.openLogin()`);
@@ -477,9 +482,19 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return document.querySelectorAll('.stu-name .muted').length >= 2 && document.querySelector('#view').textContent.includes('未填姓名') && document.querySelector('#view').textContent.includes('OJ:wc201')`), '进入新班级首页直接显示学生列表，留空显示「未填姓名」');
     await ev(`window.__OJ_MEMBERS=[{name:'张三',ojUsername:'wc201',userId:'201'},{name:'李四',ojUsername:'wc202',userId:'202'}];
       document.querySelector('[data-act="pull-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('重新拉取学生名单')`, '重新拉取确认弹窗');
+    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !document.querySelector('.modal') && !window.__YS.V.ojBusy && window.__YS.DB.state.students.some(s=>s.ojAccount==='wc201'&&!s.name)`), '重新拉取前先弹确认，取消不会拉取');
+    await ev(`document.querySelector('[data-act="pull-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('开始拉取')`, '重新拉取确认弹窗');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
     await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc201'&&s.name==='张三') && st.some(s=>s.ojAccount==='wc202'&&s.name==='李四') && !window.__YS.V.ojBusy;})()`, '网站补齐姓名后重新拉取');
     assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2`), '网站后续补填/修改姓名，重新拉取自动更新本机姓名');
-    await ev(`document.querySelector('[data-act="open-students"]').click();`);
+    assert(await ev(`return window.__YS.V.homeMsg === '名单已同步：2 人'`), '拉取成功提示精简为「名单已同步：2 人」');
+    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await sleep(150);
     await ev(`const rows=[...document.querySelectorAll('[data-act="edit-student"]')]; const r=rows.find(x=>x.closest('.stu-card').textContent.includes('wc201')); r.click(); return true;`);
     await wait('document.querySelector("#f-name")', '编辑学生弹窗');
@@ -490,8 +505,10 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`window.__OJ_MEMBERS=[{name:'网站新名',ojUsername:'wc201',userId:'201'},{name:'李四改',ojUsername:'wc202',userId:'202'}];
       document.querySelector('[data-act="pull-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '重新拉取确认弹窗');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
     await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc202'&&s.name==='李四改') && !window.__YS.V.ojBusy;})()`, '网站改名后重新拉取');
-    assert(await ev(`return (()=>{const a=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc201'); const b=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc202'); return a.name==='张三丰' && b.name==='李四改' && (window.__YS.V.homeMsg||'').includes('保留本机姓名 1');})()`), '本机手改姓名不被覆盖，未手改学生跟随网站改名');
+    assert(await ev(`return (()=>{const a=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc201'); const b=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc202'); const msg=window.__YS.V.homeMsg||''; return a.name==='张三丰' && b.name==='李四改' && msg==='名单已同步：2 人' && !msg.includes('保留本机姓名');})()`), '本机手改姓名不被覆盖，成功提示精简为一句');
     await ev(`const rows=[...document.querySelectorAll('[data-act="tap-student"]')]; rows[0].click();`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.status==='in_progress')`, '新班级点击学生直接签到');
     assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>{const s=window.__YS.DB.sessionOf(a.sessionId); return s && s.classId===window.__YS.DB.state.ui.activeClassId && a.status==='present';}).length===1`), '新班级点学生姓名即记到课（自动建课次）');
@@ -710,9 +727,11 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.sign-card [data-act="status-menu"]')?.click();`);
     await sleep(150);
     assert(await ev(`return !!document.querySelector('.modal') && window.__ysHandleBack() === 'handled' && !document.querySelector('.modal') && document.querySelector('#view').textContent.includes('课堂签到')`), '有弹窗时按返回只关闭弹窗，页面不退出');
-    await ev(`document.querySelector('[data-act="open-students"]').click();`);
+    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await sleep(150);
-    assert(await ev(`return window.__YS.V.sub === 'students' && window.__ysHandleBack() === 'handled' && window.__YS.V.sub === null && window.__YS.V.tab === 'home' && !!document.querySelector('.sign-card')`), '学生档案子页按返回回到点名首页（不退出程序）');
+    assert(await ev(`return window.__YS.V.sub === 'students' && window.__ysHandleBack() === 'handled' && window.__YS.V.sub === null && window.__YS.V.tab === 'settings' && !!document.querySelector('#oj-acc-card')`), '学生档案子页按返回回到设置页（不退出程序）');
     await ev(`document.querySelector('[data-tab="stats"]').click();`);
     await sleep(150);
     assert(await ev(`return window.__YS.V.tab === 'stats' && window.__ysHandleBack() === 'handled' && window.__YS.V.tab === 'home' && !!document.querySelector('.sign-card')`), '统计等其它模块按返回先回点名首页');
@@ -978,15 +997,6 @@ const server = http.createServer((req, res) => {
     assert(ap.c.present === 3 && ap.c.leave === 1 && ap.c.unmarked === 0 && ap.toast.includes('已全选：2 人记为到课'), '「全选」只把未标记的 2 人（丙、丁）记为到课，已请假的乙同学保持不变');
     assert(ap.cells.join(',') === 'present:3,unmarked:0,leave:1,absent:0', '全选后统计格实时更新为 已到 3 / 请假 1');
 
-    /* 进行中也可从「⋯」进入上课表现 */
-    await ev(`document.querySelectorAll('[data-act="status-menu"]')[0].click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="open-perf"]')`, '状态菜单的上课表现入口');
-    await ev(`document.querySelector('.modal [data-act="open-perf"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-tag]') && document.querySelector('.modal').textContent.includes('上课表现')`, '上课表现弹窗');
-    await ev(`const m=document.querySelector('.modal'); m.querySelectorAll('[data-tag]')[0].click(); m.querySelector('[data-score]').value='88'; m.querySelector('[data-comment]').value='积极发言'; return true;`);
-    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
-    await wait(`window.__YS.DB.state.performance.some(p=>p.score==='88'&&p.comment==='积极发言'&&p.tags.length===1)`, '进行中记录课堂表现', 40);
-
     /* 完成签到：按钮在学生卡片下方，与截图同一行 */
     await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-ok]') && document.querySelector('.modal').textContent.includes('全部学生已标记')`, '完成签到确认弹窗');
@@ -995,7 +1005,16 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('.sign-card.is-finished') && document.querySelector('.status-pill.done')`, '完成签到归档', 60);
     assert(await ev(`return document.querySelector('.sign-foot [data-act="finish-panel"]').textContent.trim() === '改签 / 说明' && !!document.querySelector('.sign-foot [data-act="shot-session"]') && !!document.querySelector('.sign-foot [data-act="del-session"]')`), '完成后「完成签到」变为「改签 / 说明」，与截图 / 删除同一行');
 
-    /* 完成后：点学生卡片弹出上课表现（带已保存内容与当前状态） */
+    /* 完成后：点学生卡片弹出上课表现，记录后再次点开应回填 */
+    await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag]')`, '完成后点学生卡片弹出上课表现');
+    const pf0 = await ev(`const m=document.querySelector('.modal'); return {avatar:!!m.querySelector('.perf-avatar'), card:!!m.querySelector('.perf-card'), inputs:!!m.querySelector('.perf-card .perf-inputs'), tags:m.querySelectorAll('.perf-tags [data-tag]').length, score:!!m.querySelector('[data-score]'), close:m.querySelector('[data-close]')?.textContent.trim()};`);
+    assert(pf0.avatar && pf0.card && pf0.inputs && pf0.tags >= 3 && pf0.score && pf0.close === '关闭', '上课表现弹窗重做样式：头像 + 表现卡片 + 标签胶囊 + 分数/评语输入 + 关闭/保存');
+    await ev(`const m=document.querySelector('.modal'); m.querySelectorAll('[data-tag]')[0].click(); m.querySelector('[data-score]').value='88'; m.querySelector('[data-comment]').value='积极发言'; return true;`);
+    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.state.performance.some(p=>p.score==='88'&&p.comment==='积极发言'&&p.tags.length===1)`, '完成后记录课堂表现', 40);
+
+    /* 再次点开：带已保存内容与当前状态 */
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag].active') && document.querySelector('.modal [data-score]')?.value === '88'`, '完成后点学生卡片弹出上课表现');
     const pf = await ev(`const m=document.querySelector('.modal'); return {name:m.querySelector('.perf-title h3')?.textContent || '', more:!!m.querySelector('.perf-more'), badge:m.querySelector('.perf-sbadge')?.textContent.trim(), comment:m.querySelector('[data-comment]').value};`);
@@ -1066,6 +1085,35 @@ const server = http.createServer((req, res) => {
     const stale26 = await ev(`return (async()=>{ const r = await window.__YS.Updater.check(true); return { r, st: window.__YS.Updater.getStatus() }; })()`);
     assert(!stale26.r && stale26.st.state === 'error' && /旧版本|缓存/.test(stale26.st.message), '所有来源都只有旧清单时不误报「已是最新」，而是提示缓存未刷新');
     await ev(`window.fetch = window.__realFetch; return true;`);
+
+    console.log('27. 签到卡按钮精简 / 修改签到状态弹窗 / 编辑档案内删除学生');
+    await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
+    await sleep(150);
+    const tb27 = await ev(`return {hasStudents:!!document.querySelector('.sign-top [data-act="open-students"]'), hasPull:!!document.querySelector('.sign-card [data-act="pull-class"]'), topText:document.querySelector('.sign-top')?.textContent || ''};`);
+    assert(!tb27.hasStudents && tb27.hasPull && !tb27.topText.includes('学生档案'), '签到卡右上角只剩「重新拉取」，「学生档案」按钮已删除');
+    await ev(`return (async()=>{ const DB=window.__YS.DB; const cid=DB.activeClass().id; await DB.put('students',{id:'stu_del_test',classId:cid,name:'待删同学',ojAccount:'delme',createdAt:Date.now()});
+      const ses=DB.state.sessions.filter(s=>s.classId===cid).sort((a,b)=>(b.date+b.startTime||'').localeCompare(a.date+a.startTime||''))[0];
+      if (ses && !ses.rosterSnapshot.includes('stu_del_test')) { ses.rosterSnapshot.push('stu_del_test'); await DB.put('sessions', ses); }
+      document.querySelector('[data-tab="home"]').click(); return true; })()`);
+    await wait(`document.querySelector('[data-id="stu_del_test"].stu-card-more')`, '待删学生卡片');
+    await ev(`document.querySelector('[data-id="stu_del_test"].stu-card-more').click(); return true;`);
+    await wait(`document.querySelector('.modal .status-grid [data-st]')`, '修改签到状态弹窗');
+    const sm27 = await ev(`const m=document.querySelector('.modal'); return { hd:!!m.querySelector('.modal-hd'), sub:m.querySelector('.modal-sub')?.textContent||'', btns:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()), noPerf:!m.querySelector('[data-act="open-perf"]'), dots:m.querySelectorAll('.st-opt .st-dot').length };`);
+    assert(sm27.hd && sm27.sub.includes('修改签到状态') && sm27.btns.join(',') === '编辑学生档案,取消' && sm27.noPerf && sm27.dots >= 6, '修改签到状态弹窗美化：头像标题 + 带色点的状态选项 + 底部仅「编辑学生档案」「取消」两个按钮');
+    await takeShot('status-menu-redesign');
+    await ev(`document.querySelector('.modal [data-act="edit-profile"]').click(); return true;`);
+    await wait(`document.querySelector('#f-name') && document.querySelector('.modal [data-del-student]')`, '编辑学生档案弹窗');
+    assert(await ev(`return document.querySelector('.modal').textContent.includes('编辑学生档案') && document.querySelector('#f-name').value === '待删同学'`), '从状态弹窗进入「编辑学生档案」，档案弹窗内提供「删除该学生」');
+    await ev(`document.querySelector('.modal [data-del-student]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]') && document.querySelector('.modal').textContent.includes('删除该学生')`, '删除学生确认弹窗');
+    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !!document.querySelector('#f-name') && document.querySelector('#f-name').value === '待删同学'`), '删除确认点「返回」回到档案编辑');
+    await ev(`document.querySelector('.modal [data-del-student]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '删除学生确认弹窗');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`!window.__YS.DB.state.students.some(s=>s.id==='stu_del_test') && !document.querySelector('.modal')`, '删除学生并关闭弹窗', 40);
+    assert(await ev(`return !document.querySelector('[data-id="stu_del_test"]') && document.querySelector('#toast-root').textContent.includes('待删同学')`), '编辑档案内删除学生后名单与页面同步移除');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
