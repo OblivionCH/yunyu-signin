@@ -226,7 +226,7 @@
       <div class="progress"><i style="width:0%"></i></div>
       ${filterOnHtml(rows.length)}
       ${signSearchHtml(false)}
-      <p class="sign-hint">点卡片选中「到课」/ 再点取消，或用「全选」；右上角「⋯」改签到状态；完成后点卡片记上课表现，再点「完成签到」</p>
+      <p class="sign-hint">点卡片记到课 / 再点取消；「⋯」改状态；完成后可记表现</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => studentCard(st, { status: 'unmarked' })).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
@@ -385,10 +385,10 @@
     const rows = filterRowsByStat(baseRows, sid);
     const isRecord = V.sub === 'session';
     const hint = isRecord
-      ? '该次签到记录；点卡片看/记课堂表现，「⋯」改签到状态'
+      ? '该次签到记录；点卡片看/记表现，「⋯」改签到状态'
       : (finished
-        ? '今日签到已完成（一天只记录一次）；点卡片看/记课堂表现，「⋯」改签到状态'
-        : '点卡片选中「到课」/ 再点取消，或用「全选」；右上角「⋯」改签到状态；完成后点卡片记上课表现，再点「完成签到」');
+        ? '今日签到已完成（一天只记录一次）；点卡片看/记表现，「⋯」改签到状态'
+        : '点卡片记到课 / 再点取消；「⋯」改状态；完成后可记表现');
     return `<div class="card sign-card ${finished ? 'is-finished' : ''}">
       ${isRecord ? '' : signTopHtml(c, DB.classStudents(c.id)) + homeBanner()}
       <div class="session-bar">
@@ -726,8 +726,7 @@
     return `${seg}${sub === 'homework' ? renderStatsHomework(c) : renderStatsAttendance(c)}`;
   }
 
-  /* 课堂出勤：参考「学生 × 作业 完成矩阵」，横向为签到日期，格内为当次签到情况；
-   * 姓名下方显示到课汇总「到课次数/总课次」（到课含迟到、早退）。 */
+  /* 课堂出勤：横向为签到日期，格内为当次签到情况；姓名后显示到课汇总「到课次数/总课次」 */
   function renderStatsAttendance(c) {
     const stus = DB.classStudents(c.id);
     const sessions = S.sessions.filter(s => s.classId === c.id && s.status === 'finished')
@@ -933,7 +932,7 @@
       <h3 class="card-t">学生 × 作业 完成矩阵
         <button class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
       </h3>
-      <div class="muted small" style="margin:-4px 0 8px">格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细</div>
+      <div class="muted small card-hint">格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细</div>
       <div class="scroll-x"><table class="matrix-table">
         <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
         <tbody>${report.overall.map(x => `<tr>
@@ -999,7 +998,7 @@
       <div class="card">
         <h3 class="card-t">OJ 联动 <span class="badge ${native ? 'present' : ''}">${native ? 'APK 已就绪' : '仅查看本机快照'}</span></h3>
         <p class="muted small">站点：${U.esc(st.settings.ojBaseUrl)}｜班级链接：${U.esc(OJ.urlOf.class(curNo || '{class_id}'))}</p>
-        <p class="muted small">只需提供班级号，App 拼接链接读取该班学生姓名/账号、全部作业与作业排行榜，数据统一在「统计 → 作业完成」查看。当前 OJ 账号 <b>${U.esc(activeAcc)}</b>（已保存 ${accs.length} 个账号凭证）；只读网站数据，不修改网站。</p>
+        <p class="muted small">填班级号即可读取该班学生、全部作业与完成情况，结果在「统计 → 作业完成」查看。当前 OJ 账号 <b>${U.esc(activeAcc)}</b>（已保存 ${accs.length} 个账号凭证）；只读网站数据，不修改网站。</p>
         <div class="btn-grid" style="margin-top:10px">
           <button class="btn" data-act="oj-sync" data-id="${U.esc(curNo)}" ${curNo ? '' : 'disabled'}>重新拉取班级数据</button>
           <button class="btn secondary" data-act="oj-account-manager">账号管理 / 添加</button>
@@ -1098,7 +1097,7 @@
     const picked = sessions.find(s => s.id === V.exSid) || sessions[0] || null;
     return `<div class="card">
       <h3 class="card-t">导出 Excel 报表</h3>
-      <p class="muted small">所有报表自动带「授课教师：${U.esc(S.settings.teacherName)}」页眉，文件名含老师姓名。先选分类，再点底部按钮并确认后才会下载。</p>
+      <p class="muted small">报表自动带「授课教师：${U.esc(S.settings.teacherName)}」页眉；先选分类与范围，点底部按钮并确认后才会生成下载。</p>
       <div class="form-grid">
         <div><label class="label">开始日期</label><input class="input" type="date" id="ex-from" value="${V.from}"></div>
         <div><label class="label">结束日期</label><input class="input" type="date" id="ex-to" value="${V.to}"></div>
@@ -1116,7 +1115,6 @@
       </div>` : ''}
       <div class="ex-picked">当前选择：<b>${U.esc(exCatLabel(cat))}</b>${cat === 'session' && picked ? ` · ${U.esc(picked.date + ' ' + picked.course)}` : ''}</div>
       <button class="btn block" style="margin-top:10px" data-act="ex-download">下载所选报表</button>
-      <p class="muted small" style="margin:8px 0 0">点击「下载所选报表」会先弹出确认框，确认后才生成并下载 Excel 文件。</p>
     </div>`;
   }
 
@@ -1256,7 +1254,7 @@
       <p class="muted small">版本清单与安装包托管在 GitHub Release，下载走内置 GitHub 镜像并校验 SHA-256。</p>
       <div id="updater-body"><p class="muted small">正在初始化…</p></div>
     </div>
-    <div class="card"><h3 class="card-t">关于</h3><p class="muted small">云屿签到 ${(window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '2.3.0'} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+    <div class="card"><h3 class="card-t">关于</h3><p class="muted small" style="margin:0">云屿签到 v${U.esc((window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '')} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
   }
 
   async function syncClassFromHome(classRec) {
@@ -1478,26 +1476,6 @@
         U.confirm('重新拉取学生名单', `将按 OJ 班级 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
       }
       else if (a === 'open-students') { V.sub = 'students'; V.stuQ = ''; render(); }
-      else if (a === 'start-session') {
-        const c = DB.activeClass(); const stus = DB.classStudents(c.id);
-        if (!stus.length) { U.toast('请先添加学生'); return; }
-        const date = $('#ss-date').value || U.today();
-        const existing = findSessionOn(c.id, date);
-        if (existing) {
-          V.tab = 'home'; V.sub = existing.date === U.today() ? null : 'session'; V.sid = existing.id; V.filter = 'all'; V.q = '';
-          if (existing.status !== 'in_progress') U.toast('该日期已有签到记录，一天只签到一次');
-          render(); return;
-        }
-        const s = { id: U.uid('ses'), classId: c.id, course: $('#ss-course').value.trim() || c.name + '课堂',
-          date, startTime: $('#ss-start').value || U.nowTime(), endTime: $('#ss-end').value || '',
-          room: $('#ss-room').value.trim(), teacherName: S.settings.teacherName, status: 'in_progress',
-          startedAt: Date.now(), finishedAt: 0, rosterSnapshot: stus.map(x => x.id), unmarkedPolicy: '' };
-        await DB.put('sessions', s); await DB.log('开始点名', `${s.course} ${s.date}`);
-        if (S.settings.defaultMode === 'allPresent') {
-          for (const stuid of s.rosterSnapshot) await setStatus(s.id, stuid, 'present', { markType: 'normal' });
-        }
-        V.sub = 'session'; V.sid = s.id; V.filter = 'all'; V.q = ''; render();
-      }
       else if (a === 'open-session') { V.sub = 'session'; V.sid = id; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
         const sid = V.sid || await ensureDraftSession();

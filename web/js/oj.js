@@ -468,80 +468,6 @@ window.OJ = (() => {
     return { ok: true, className: cls.className, memberStat, hwStat, rankStat, latestHwId, logs };
   }
 
-  async function fetchHomeworkDetail(classNo, hwId) {
-    const r = await fetchHomeworkSnapshot(classNo, hwId, { forceProblems: true });
-    if (!r.ok) return { ok: false, stage: r.stage, reason: r.reason, problem: r.problem };
-    return Object.assign({ ok: true }, r);
-  }
-
-  /* ---------- 三向汇总（纯本地计算） ---------- */
-  function summary(classNo, localClassId) {
-    const st = S();
-    const cid = localClassId || (st.ojClasses.find(c => c.id === String(classNo)) || {}).localClassId || '';
-    const stus = cid ? DB.classStudents(cid) : [];
-    const bound = stus.filter(s => s.ojAccount);
-    const ranks = st.ojRanks;
-    const hws = st.ojHomeworks.filter(x => !classNo || String(x.classNo) === String(classNo))
-      .sort((a, b) => (b.startTime || '').localeCompare(a.startTime || ''));
-    const rankOf = (hwId, acc) => ranks.find(r => r.hwId === String(hwId) && r.account === acc);
-
-    // 按作业
-    const byHomework = hws.map(h => {
-      const rs = ranks.filter(r => r.hwId === h.hwId);
-      const submitted = rs.filter(r => r.score !== '' || r.solved > 0);
-      const matched = rs.filter(r => bound.some(s => s.ojAccount === r.account));
-      const missing = bound.filter(s => !rankOf(h.hwId, s.ojAccount));
-      const scores = matched.map(r => Number(r.score) || 0);
-      return {
-        hwId: h.hwId, name: h.name, startTime: h.startTime, endTime: h.endTime,
-        rankUsers: rs.length, submitted: submitted.length, bound: bound.length,
-        participateRate: bound.length ? Math.round(matched.length / bound.length * 100) : null,
-        avgScore: scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-',
-        maxScore: scores.length ? Math.max(...scores) : '-',
-        missingNames: missing.map(s => s.name),
-        capturedAt: rs[0]?.capturedAt || 0
-      };
-    });
-
-    // 按学生（交叉出勤）
-    const sessions = cid ? st.sessions.filter(s => s.classId === cid && s.status === 'finished') : [];
-    const byStudent = stus.map(s => {
-      let present = 0, late = 0, leave = 0, absent = 0;
-      sessions.forEach(ses => {
-        const a = DB.attOf(ses.id, s.id); const k = a?.status || 'unmarked';
-        if (k === 'present') present++; else if (k === 'late' || k === 'early') late++;
-        else if (k === 'leave') leave++; else if (k === 'absent') absent++;
-      });
-      const counted = present + late + leave + absent;
-      const mine = s.ojAccount ? ranks.filter(r => r.account === s.ojAccount) : [];
-      const joined = mine.filter(r => r.score !== '' || r.solved > 0);
-      const scores = joined.map(r => Number(r.score) || 0);
-      const avgScore = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-';
-      const rate = counted ? Math.round((present + late) / counted * 100) : null;
-      const hwTotal = byHomework.filter(h => h.capturedAt).length;
-      return {
-        student: s, bound: !!s.ojAccount, attendanceRate: rate, absent,
-        hwJoined: joined.length, hwTotal, avgScore,
-        followUp: (absent >= 2 || (rate != null && rate < 80)) && hwTotal > 0 && joined.length < hwTotal
-      };
-    });
-
-    // 按题目（基于当前选中作业）
-    const hwId = st.ui.ojHwId || (hws[0] && hws[0].hwId) || '';
-    const curHw = hws.find(h => h.hwId === hwId) || hws[0] || null;
-    const curRows = curHw ? ranks.filter(r => r.hwId === curHw.hwId) : [];
-    const byProblem = (curHw?.problems || []).map(p => {
-      const passed = curRows.filter(r => {
-        const v = r.problems && r.problems[p.index];
-        return v && v !== '0' && !/^-?0(\.0+)?$/.test(v);
-      }).length;
-      return { index: p.index, label: p.label, title: p.title || p.label, passed,
-        total: curRows.length, rate: curRows.length ? Math.round(passed / curRows.length * 100) : null };
-    });
-    return { byHomework, byStudent, byProblem, currentHomework: curHw, boundCount: bound.length, studentCount: stus.length };
-  }
-
-
   /* ---------- 作业列表与全部排行榜同步（统计页用） ---------- */
   async function fetchHomeworkList(classNo) {
     const id = String(classNo);
@@ -753,7 +679,7 @@ window.OJ = (() => {
   }
 
   return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, addAccount, switchAccount, removeAccount,
-           detect, fetchPage, listTeams, syncClass, fetchHomeworkDetail,
+           detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, syncAllRanks, homeworkReport, cellSolved, hwHasSnapshot,
-           applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, summary, ensureParser };
+           applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
 })();

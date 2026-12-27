@@ -365,9 +365,8 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojRanks[0].account==='novice'`), '排行榜快照含 OJ 账号与得分');
     assert(await ev(`return window.__YS.DB.state.ojRankHistory.length===1`), '再次拉取时旧排行榜留历史快照');
 
-    console.log('13. 三向汇总计算与 OJ 页精简（去掉排行榜与学情汇总卡片）');
-    const sum = await ev(`return window.__YS.OJ.summary('306', window.__YS.DB.state.classes[0].id)`);
-    assert(sum.byHomework.length === 10 && sum.byStudent.length >= 5 && sum.byProblem.length === 7, '按作业/按学生/按题目三向汇总生成');
+    console.log('13. OJ 页精简（去掉排行榜与学情汇总卡片及遗留汇总计算）');
+    assert(await ev(`return typeof window.__YS.OJ.summary === 'undefined' && typeof window.__YS.OJ.fetchHomeworkDetail === 'undefined'`), '已清理不再使用的三向汇总与旧作业明细接口');
     await ev(`document.querySelector('[data-tab="oj"]').click()`);
     const ojPage = await ev(`const v=document.querySelector('#view'); const t=v.textContent; return {text:t.slice(0,800), hasName:t.includes('wc2026秋季零基础班'), accBtn:!!v.querySelector('[data-act="oj-account-manager"]'), syncBtn:!!v.querySelector('[data-act="oj-sync"]'), bind:!!v.querySelector('[data-act="oj-bind"]'), rankCard:!!v.querySelector('[data-act="oj-open-hw"]')||!!v.querySelector('[data-act="oj-export"]'), sumCard:!!v.querySelector('[data-act="oj-sum-tab"]'), sumWord:t.includes('作业与学情汇总'), rankWord:t.includes('排行榜 ·'), expWord:t.includes('导出 OJ 作业汇总'), accRow:!!v.querySelector('.oj-acc-row')};`);
     assert(ojPage.hasName && ojPage.accBtn && ojPage.syncBtn && ojPage.bind, 'OJ 联动页正常渲染，保留拉取与账号管理入口' + (ojPage.hasName ? '' : ' [errors=' + errors.join(' | ') + ']'));

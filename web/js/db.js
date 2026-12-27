@@ -24,7 +24,7 @@ window.DB = (() => {
     settings: Object.assign({}, DEFAULT_SETTINGS),
     classes: [], students: [], sessions: [], attendance: [], performance: [], audit: [],
     ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [],
-    ui: { activeClassId: '', ojTab: 'bindings', ojHwId: '', ojSummary: 'homework' }
+    ui: { activeClassId: '', ojHwId: '' }
   };
 
   function open() {
@@ -79,7 +79,7 @@ window.DB = (() => {
     for (const s of STORES) await reqP(tx(s, 'readwrite').clear());
     DATA_STORES.forEach(s => { state[s] = []; });
     state.settings = Object.assign({}, DEFAULT_SETTINGS);
-    state.ui = { activeClassId: '', ojTab: 'bindings', ojHwId: '', ojSummary: 'homework' };
+    state.ui = { activeClassId: '', ojHwId: '' };
     await saveSettings(); await saveUi();
   }
   async function importSnapshot(data) {
