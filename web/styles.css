@@ -86,9 +86,15 @@ body.setup-mode #app{padding-bottom:0}
 .filter-on b{font-weight:700}
 .filter-on .link-btn{flex:none;background:#fff;padding:4px 10px;font-size:11.5px;border-radius:8px}
 .sign-hint{font-size:11.5px;color:var(--sub);margin:2px 0 6px}
-.sign-foot{margin-top:12px;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
-.sign-foot .finish-btn{flex:0 1 auto;min-height:36px;padding:0 18px;font-size:13px;border-radius:10px}
-.sign-foot .link-btn{white-space:nowrap}
+/* 签到底栏：删除（小·次要危险） / 截图（小·次要） / 完成签到（主按钮占满剩余），固定一行 */
+.sign-foot{margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.sign-foot .foot-btn{display:inline-flex;align-items:center;justify-content:center;height:42px;border-radius:12px;white-space:nowrap;line-height:1;transition:transform .08s,filter .12s,box-shadow .15s}
+.sign-foot .foot-btn:active{transform:scale(.975);filter:brightness(.97)}
+.sign-foot .foot-btn:disabled{opacity:.45;pointer-events:none;box-shadow:none}
+.sign-foot .del-btn{flex:0 0 auto;padding:0 13px;font-size:12.5px;font-weight:600;color:var(--red);background:var(--red-soft)}
+.sign-foot .shot-btn{flex:0 0 auto;padding:0 15px;font-size:12.5px;font-weight:600;color:var(--primary);background:var(--primary-soft)}
+.sign-foot .finish-btn{flex:1 1 auto;min-width:0;padding:0 16px;font-size:14.5px;font-weight:650;letter-spacing:.5px;color:#fff;background:linear-gradient(135deg,#3b82f6,#2563eb);box-shadow:0 6px 16px rgba(37,99,235,.28)}
+.sign-foot .finish-btn.is-done{background:#fff;color:var(--primary);border:1px solid #cfe0fb;box-shadow:none;font-size:13.5px;letter-spacing:0}
 .link-btn:disabled{opacity:.45;pointer-events:none}
 .link-btn{font-size:12px;color:var(--primary);padding:7px 14px;border-radius:9px;background:var(--primary-soft);font-weight:600}
 .link-btn.danger{color:var(--red);background:var(--red-soft)}

@@ -231,8 +231,8 @@
         ${rows.length ? rows.map(st => studentCard(st, { status: 'unmarked' })).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
       <div class="sign-foot">
-        <button type="button" class="link-btn shot-btn" disabled title="先记到课或全选后再截图">截图签到情况</button>
-        <button type="button" class="btn finish-btn" data-act="finish-panel">完成签到</button>
+        <button type="button" class="foot-btn shot-btn" disabled title="先记到课或全选后再截图">截图</button>
+        <button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>
       </div>
       <details class="course-fold">
         <summary>课次设置（默认今天，可不改）</summary>
@@ -412,11 +412,11 @@
         }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
       <div class="sign-foot">
-        <button type="button" class="link-btn shot-btn" data-act="shot-session" data-id="${sid}">截图签到情况</button>
+        <button type="button" class="foot-btn del-btn" data-act="del-session" data-id="${sid}" title="删除本次签到记录" aria-label="删除本次签到记录">删除</button>
+        <button type="button" class="foot-btn shot-btn" data-act="shot-session" data-id="${sid}" title="截图签到情况">截图</button>
         ${finished
-          ? '<button type="button" class="link-btn note-btn" data-act="finish-panel">改签 / 说明</button>'
-          : '<button type="button" class="btn finish-btn" data-act="finish-panel">完成签到</button>'}
-        <button type="button" class="link-btn danger" data-act="del-session" data-id="${sid}">删除本次记录</button>
+          ? '<button type="button" class="foot-btn finish-btn is-done" data-act="finish-panel">改签说明</button>'
+          : '<button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>'}
       </div>
     </div>`;
   }
@@ -440,13 +440,16 @@
     render();
   }
 
+  /* 签到可选项：只保留 到课 / 迟到（补签）/ 请假（进行中可清除为未标记）；历史数据中的早退/旷课/免考勤仍可正常显示与统计 */
+  const SIGN_STATUS_OPTS = [['present', '到课'], ['late', '迟到（补签）'], ['leave', '请假']];
+
   /* 卡片右上角「⋯」：修改签到状态（弹窗底部只保留「编辑学生档案」「取消」两个按钮） */
   function openStatusMenu(sid, stuid) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
     if (!st || !s) return;
     const cur = DB.attOf(sid, stuid)?.status || 'unmarked';
-    const opts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
+    const opts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') opts.push(['unmarked', '清除为未标记']);
     const initial = (String(st.name || '').trim() || '学').slice(0, 1);
     U.modal(`<div class="modal-hd">
@@ -527,7 +530,7 @@
     let curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
     const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
     const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo || '');
-    const statusOpts = [['present', '到课'], ['late', '迟到（补签）'], ['early', '早退'], ['leave', '请假'], ['absent', '旷课'], ['exempt', '免考勤']];
+    const statusOpts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
     const initial = (String(st.name || '').trim() || '学').slice(0, 1);
     U.modal(`<div class="perf-head">

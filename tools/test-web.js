@@ -186,11 +186,11 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/重新拉取保留在课堂签到卡，学生档案按钮已删除');
     const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
     assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
-    const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const shot=foot.querySelector('.shot-btn'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), shotInFoot:!!shot, shotDisabled:shot?.disabled, finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), sameFoot:!!finish.closest('.sign-foot') && finish.closest('.sign-foot')===shot.closest('.sign-foot'), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
+    const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const shot=foot.querySelector('.shot-btn'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), shotText:shot?.textContent.trim(), shotInFoot:!!shot, shotDisabled:shot?.disabled, finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), sameFoot:!!finish.closest('.sign-foot') && finish.closest('.sign-foot')===shot.closest('.sign-foot'), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
     assert(layout4.filterRow === false && layout4.actRow === false && layout4.legacy.length === 0, '去掉筛选按钮行与「一键全到/补签/课堂表现/完成点名」整行按钮');
     assert(layout4.cells.join(',') === 'present:已到:0,unmarked:未标记:4,leave:请假:0,absent:旷课:0', '上方 4 个统计格（已到/未标记/请假/旷课）本身即筛选入口');
     assert(layout4.allText === '全选', '搜索框右侧提供「全选」按钮');
-    assert(layout4.finish === '完成签到' && layout4.shotInFoot && layout4.shotDisabled && layout4.finishAfterGrid && layout4.sameFoot, '「完成签到」按钮在学生卡片下方，与「截图签到情况」同一行');
+    assert(layout4.finish === '完成签到' && layout4.shotText === '截图' && layout4.shotInFoot && layout4.shotDisabled && layout4.finishAfterGrid && layout4.sameFoot, '「完成签到」按钮在学生卡片下方，与「截图」同一行（未开始时截图禁用）');
     await takeShot('home-cards');
     await ev(`const bs=[...document.querySelectorAll('[data-act="tap-student"]')]; bs[0].click(); bs[1].click();`);
     await sleep(350);
@@ -229,7 +229,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return document.querySelector('.sign-hint').textContent.includes('一天只记录一次')`), '已完成记录提示一天只记录一次');
     await ev(`document.querySelectorAll('[data-act="status-menu"]')[3].click();`);
     await wait(`document.querySelector('[data-st="late"]')`, '卡片三个点打开状态菜单');
-    assert(await ev(`const m=document.querySelector('.modal'); const bs=[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()); return m.textContent.includes('修改签到状态') && bs.join(',')==='编辑学生档案,取消' && !m.querySelector('[data-act="open-perf"]') && m.querySelectorAll('.status-grid [data-st]').length>=6 && !!m.querySelector('.modal-hd') && !!m.querySelector('.st-opt .st-dot');`), '三个点打开修改签到状态弹窗：状态选项网格 + 底部仅「编辑学生档案」「取消」两个按钮');
+    assert(await ev(`const m=document.querySelector('.modal'); const bs=[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()); return m.textContent.includes('修改签到状态') && bs.join(',')==='编辑学生档案,取消' && !m.querySelector('[data-act="open-perf"]') && m.querySelectorAll('.status-grid [data-st]').length===3 && !/早退|旷课|免考勤/.test(m.querySelector('.status-grid').textContent) && !!m.querySelector('.modal-hd') && !!m.querySelector('.st-opt .st-dot');`), '三个点打开修改签到状态弹窗：状态只剩到课/迟到补签/请假（去掉早退、旷课、免考勤）+ 底部仅「编辑学生档案」「取消」两个按钮');
     await ev(`document.querySelector('[data-st="late"]').click(); return true;`);
     await sleep(220);
     assert(await ev(`return window.__YS.DB.state.attendance.some(a=>a.status==='late'&&a.markType==='makeup')`), '迟到补签记为迟到（自动留迟到分钟）');
@@ -947,7 +947,7 @@ const server = http.createServer((req, res) => {
     await sleep(180);
     const d0 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; return {pill:card.querySelector('.status-pill')?.textContent, cells:cells.map(x=>x.dataset.key+':'+x.querySelector('b').textContent), cards:card.querySelectorAll('.stu-card').length, allBtn:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), foot:[...card.querySelectorAll('.sign-foot button')].map(b=>({t:b.textContent.trim(), dis:!!b.disabled}))};`);
     assert(d0.pill === '未开始' && d0.cells.join(',') === 'present:0,unmarked:4,leave:0,absent:0' && d0.cards === 4 && d0.allBtn === '全选', '未开始状态：统计格 0/4/0/0，4 张未标记卡片，搜索旁有「全选」');
-    assert(d0.foot.some(b => b.t === '截图签到情况' && b.dis) && d0.foot.some(b => b.t === '完成签到' && !b.dis), '未开始时底栏「截图签到情况」禁用、「完成签到」可点');
+    assert(d0.foot.some(b => b.t === '截图' && b.dis) && d0.foot.some(b => b.t === '完成签到' && !b.dis), '未开始时底栏「截图」禁用、「完成签到」可点');
     await takeShot('home-redesign-draft');
     await ev(`document.querySelector('.sign-card [data-act="stat-filter"][data-key="absent"]').click(); return true;`);
     await sleep(120);
@@ -968,6 +968,9 @@ const server = http.createServer((req, res) => {
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_ui_rev'&&s.status==='in_progress') && document.querySelectorAll('.stu-card.present').length===1`, '点学生卡片选中到课并自动建课次');
     assert(await ev(`return [...document.querySelectorAll('.stat-pill')].map(x=>x.dataset.key+':'+x.querySelector('b').textContent).join(',') === 'present:1,unmarked:3,leave:0,absent:0'`), '点学生卡片选中「到课」，上方统计格同步 +1');
     assert(await ev(`return !!document.querySelector('.sign-foot [data-act="shot-session"]:not([disabled])') && !!document.querySelector('.sign-foot [data-act="del-session"]') && document.querySelector('.sign-foot [data-act="finish-panel"]').textContent.includes('完成签到') && !document.querySelector('.filter-row') && !document.querySelector('.act-row')`), '开始点名后底栏出现可用的截图与删除，「完成签到」在同一行；筛选行/按钮行已不在');
+    const foot24 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), dis:!!b.disabled};});`);
+    assert(foot24.map(b => b.t).join(',') === '删除,截图,完成签到', '底栏三按钮顺序为 删除 / 截图 / 完成签到，文案已精简');
+    assert(foot24.every(b => b.top === foot24[0].top && b.h === 42 && !b.dis) && foot24[2].w > foot24[1].w && foot24[2].w > foot24[0].w, '三按钮同一行且高度一致（42px）：完成签到为主按钮更宽，删除/截图为小按钮');
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await sleep(180);
     assert(await ev(`return document.querySelectorAll('.stu-card.present').length === 0 && document.querySelector('.stat-pill[data-key="present"] b').textContent === '0'`), '再点已到课卡片取消选中（回到未标记）');
@@ -975,6 +978,8 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`document.querySelectorAll('[data-act="status-menu"]')[1].click(); return true;`);
     await wait(`document.querySelector('[data-st="leave"]')`, '状态菜单');
+    const st24 = await ev(`return [...document.querySelectorAll('.modal .status-grid [data-st]')].map(b=>b.textContent.trim()).join(',')`);
+    assert(st24 === '到课,迟到（补签）,请假,清除为未标记', '进行中的修改签到状态只提供 到课 / 迟到（补签）/ 请假 / 清除为未标记（无早退、旷课、免考勤）');
     await ev(`document.querySelector('[data-st="leave"]').click(); return true;`);
     await wait(`document.querySelector('#lv-type')`, '请假弹窗');
     await ev(`document.querySelector('#lv-reason').value='发烧'; document.querySelector('.modal [data-ok]').click(); return true;`);
@@ -1003,7 +1008,7 @@ const server = http.createServer((req, res) => {
     await takeShot('finish-confirm');
     await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`document.querySelector('.sign-card.is-finished') && document.querySelector('.status-pill.done')`, '完成签到归档', 60);
-    assert(await ev(`return document.querySelector('.sign-foot [data-act="finish-panel"]').textContent.trim() === '改签 / 说明' && !!document.querySelector('.sign-foot [data-act="shot-session"]') && !!document.querySelector('.sign-foot [data-act="del-session"]')`), '完成后「完成签到」变为「改签 / 说明」，与截图 / 删除同一行');
+    assert(await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>b.textContent.trim()).join(',') === '删除,截图,改签说明' && new Set(bs.map(b=>Math.round(b.getBoundingClientRect().top))).size === 1 && document.querySelector('.sign-foot .finish-btn').classList.contains('is-done')`), '完成后按钮为 删除 / 截图 / 改签说明，仍在同一行');
 
     /* 完成后：点学生卡片弹出上课表现，记录后再次点开应回填 */
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
@@ -1022,7 +1027,7 @@ const server = http.createServer((req, res) => {
     await takeShot('student-perf-redesign');
     await ev(`document.querySelector('.modal .perf-more').click(); return true;`);
     await sleep(120);
-    assert(await ev(`return !!document.querySelector('.modal [data-status-box]:not(.hidden) [data-perf-st]') && document.querySelector('.modal [data-status-box]').textContent.includes('迟到（补签）')`), '表现弹窗右上角三点展开修改点到状态');
+    assert(await ev(`const box=document.querySelector('.modal [data-status-box]'); const bs=box?[...box.querySelectorAll('[data-perf-st]')].map(b=>b.textContent.trim()):[]; return !!box && !box.classList.contains('hidden') && bs.join(',') === '到课,迟到（补签）,请假'`), '表现弹窗右上角三点展开修改签到状态：仅 到课 / 迟到（补签）/ 请假（无早退、旷课、免考勤）');
     await ev(`document.querySelector('.modal [data-perf-st="late"]').click(); return true;`);
     await sleep(220);
     const ps = await ev(`const DB=window.__YS.DB; const sid=DB.state.sessions.find(s=>s.classId==='cls_ui_rev').id; const st=DB.classStudents('cls_ui_rev')[0]; const a=DB.attOf(sid,st.id); const m=document.querySelector('.modal'); return {st:a?.status, mt:a?.markType, badge:m?.querySelector('.perf-sbadge')?.textContent.trim(), stillOpen:!!m && !!m.querySelector('[data-score]'), score:m?.querySelector('[data-score]')?.value};`);
@@ -1098,8 +1103,8 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('[data-id="stu_del_test"].stu-card-more')`, '待删学生卡片');
     await ev(`document.querySelector('[data-id="stu_del_test"].stu-card-more').click(); return true;`);
     await wait(`document.querySelector('.modal .status-grid [data-st]')`, '修改签到状态弹窗');
-    const sm27 = await ev(`const m=document.querySelector('.modal'); return { hd:!!m.querySelector('.modal-hd'), sub:m.querySelector('.modal-sub')?.textContent||'', btns:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()), noPerf:!m.querySelector('[data-act="open-perf"]'), dots:m.querySelectorAll('.st-opt .st-dot').length };`);
-    assert(sm27.hd && sm27.sub.includes('修改签到状态') && sm27.btns.join(',') === '编辑学生档案,取消' && sm27.noPerf && sm27.dots >= 6, '修改签到状态弹窗美化：头像标题 + 带色点的状态选项 + 底部仅「编辑学生档案」「取消」两个按钮');
+    const sm27 = await ev(`const m=document.querySelector('.modal'); return { hd:!!m.querySelector('.modal-hd'), sub:m.querySelector('.modal-sub')?.textContent||'', btns:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()), noPerf:!m.querySelector('[data-act="open-perf"]'), dots:m.querySelectorAll('.st-opt .st-dot').length, grid:m.querySelector('.status-grid')?.textContent||'' };`);
+    assert(sm27.hd && sm27.sub.includes('修改签到状态') && sm27.btns.join(',') === '编辑学生档案,取消' && sm27.noPerf && sm27.dots >= 3 && sm27.grid.includes('到课') && sm27.grid.includes('迟到（补签）') && sm27.grid.includes('请假') && !/早退|旷课|免考勤/.test(sm27.grid), '修改签到状态弹窗美化：头像标题 + 带色点状态选项（仅 到课/迟到补签/请假）+ 底部仅「编辑学生档案」「取消」两个按钮');
     await takeShot('status-menu-redesign');
     await ev(`document.querySelector('.modal [data-act="edit-profile"]').click(); return true;`);
     await wait(`document.querySelector('#f-name') && document.querySelector('.modal [data-del-student]')`, '编辑学生档案弹窗');
