@@ -1032,6 +1032,41 @@ const server = http.createServer((req, res) => {
     assert(sa.top === '30px' && sa.bottom === '22px', '原生返回的状态栏/手势条高度写入 CSS 变量');
     assert(sa.tbPad === '40px' && sa.navPad === '22px' && sa.navH === 82 && sa.toastTop === '48px', '顶栏/提示为状态栏留白，底部导航为手势条留白，界面不再顶到状态栏');
 
+    console.log('26. 检查更新不被旧缓存清单误导（CDN 返回历史版本时继续等新鲜来源）');
+    await ev(`window.__realFetch = window.fetch; window.__mfUrls = [];
+      localStorage.removeItem('signin_manifest_url'); localStorage.removeItem('signin_manifest_cache');
+      localStorage.setItem('signin_auto_update','0');
+      window.Capacitor.Plugins.SigninNative = { getVersion: async()=>({version:'2.10.1', code:15}), addListener: ()=>{}, canInstall: async()=>({allowed:false}) };
+      return window.__YS.Updater.init();`);
+    await sleep(150);
+    await ev(`window.__mkMf = (v,c) => ({version:v, code:c, publishedAt:'2026-01-01', notes:'x', apk:{name:'yunyu-signin-'+v+'.apk', size:1, sha256:'aa'}});
+      window.fetch = (url, opts) => {
+        const u = String(url);
+        if (u.includes('version.json')) {
+          window.__mfUrls.push(u);
+          if (u.includes('jsdelivr')) return Promise.resolve(new Response(JSON.stringify(window.__mkMf('2.5.0', 9)), {status:200, headers:{'Content-Type':'application/json'}}));
+          return new Promise(res => setTimeout(() => res(new Response(JSON.stringify(window.__mkMf('9.9.9', 99)), {status:200, headers:{'Content-Type':'application/json'}})), 80));
+        }
+        return window.__realFetch(url, opts);
+      };
+      window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''});
+      return true;`);
+    const mf26 = await ev(`return (async()=>({ mf: await window.__YS.Updater.check(true), st: window.__YS.Updater.getStatus(), has: window.__YS.Updater.hasUpdate() }))()`);
+    assert(mf26.mf && mf26.mf.version === '9.9.9' && mf26.has && mf26.st.state === 'available', 'CDN 先回旧清单 v2.5.0 时不误报已是最新，继续等新鲜来源并识别 v9.9.9');
+    assert(await ev(`return window.__mfUrls.some(u => u.includes('jsdelivr')) && window.__mfUrls.some(u => u.includes('_t='))`), '清单请求带时间戳破除缓存，并同时覆盖 CDN 与直连/镜像来源');
+
+    await ev(`localStorage.removeItem('signin_manifest_cache');
+      window.fetch = (url, opts) => {
+        const u = String(url);
+        if (u.includes('version.json')) return Promise.resolve(new Response(JSON.stringify(window.__mkMf('2.5.0', 9)), {status:200, headers:{'Content-Type':'application/json'}}));
+        return window.__realFetch(url, opts);
+      };
+      window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''});
+      return true;`);
+    const stale26 = await ev(`return (async()=>{ const r = await window.__YS.Updater.check(true); return { r, st: window.__YS.Updater.getStatus() }; })()`);
+    assert(!stale26.r && stale26.st.state === 'error' && /旧版本|缓存/.test(stale26.st.message), '所有来源都只有旧清单时不误报「已是最新」，而是提示缓存未刷新');
+    await ev(`window.fetch = window.__realFetch; return true;`);
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

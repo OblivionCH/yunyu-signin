@@ -107,4 +107,14 @@ addVal('changelog', changelog);
 args.push(...passthrough);
 
 const r = spawnSync(process.execPath, args, { stdio: 'inherit' });
+if (r.status === 0) {
+  /* 主动刷新 jsDelivr 的 @main 缓存：否则旧版本 App 检查更新可能读到历史版本清单，误报「已是最新」 */
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch('https://purge.jsdelivr.net/gh/OblivionCH/yunyu-signin@main/releases/version.json', { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) console.log('已刷新 jsDelivr 版本清单缓存');
+  } catch (_) {}
+}
 process.exit(r.status ?? 1);

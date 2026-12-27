@@ -79,18 +79,20 @@
   }
   function manifestSources() {
     const out = [];
+    const t = Date.now();
+    const bust = `?_t=${t}`;   /* 时间戳破除 HTTP/CDN 缓存，避免读到旧版本清单 */
     const add = u => { if (u && !out.includes(u)) out.push(u); };
     const rawGh = `https://raw.githubusercontent.com/${repo()}/main/releases/version.json`;
     const releaseLatest = `https://github.com/${repo()}/releases/latest/download/version.json`;
     for (const m of [...(CFG.mirrors || []), ...getMirrors()]) {
       const base = mirrorBase(m && m.url);
       if (!base) continue;
-      add(base + rawGh);
+      add(base + rawGh + bust);
       add(base + releaseLatest);
     }
-    add(`https://cdn.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
-    add(`https://fastly.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
-    add(rawGh);
+    add(`https://cdn.jsdelivr.net/gh/${repo()}@main/releases/version.json${bust}`);
+    add(`https://fastly.jsdelivr.net/gh/${repo()}@main/releases/version.json${bust}`);
+    add(rawGh + bust);
     return out;
   }
   function saveManifestCache(data) {
@@ -109,7 +111,7 @@
     if (explicit) {
       try {
         const data = JSON.parse(await fetchText(explicit, Number(CFG.manifestTimeout) > 0 ? Number(CFG.manifestTimeout) : MANIFEST_TIMEOUT));
-        if (validManifest(data)) return { manifest: data, source: explicit };
+        if (validManifest(data) && manifestFresh(data)) return { manifest: data, source: explicit };
       } catch (_) {}
     }
     const sources = manifestSources();
@@ -118,15 +120,21 @@
     const deadline = Number(CFG.manifestDeadline) > 0 ? Number(CFG.manifestDeadline) : MANIFEST_TIMEOUT + 2500;
     return await new Promise(resolve => {
       let done = false, pending = sources.length;
+      let best = null, bestSrc = '';
+      /* 某个来源（如 jsDelivr 的 @main 缓存）可能返回旧版本清单：比当前版本还旧的结果不能直接当成「已是最新」，
+       * 先记下继续等其他来源；只有拿到不旧于当前版本的清单才立即采用，截止时仍只有旧清单则标记 stale。 */
       const finish = r => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
-      const timer = setTimeout(() => finish(null), deadline);
+      const timer = setTimeout(() => finish(best ? { manifest: best, source: bestSrc, stale: true } : null), deadline);
       for (const src of sources) {
         (async () => {
           try {
             const data = JSON.parse(await fetchText(src, perTimeout));
-            if (validManifest(data)) { finish({ manifest: data, source: src }); return; }
+            if (validManifest(data)) {
+              if (manifestFresh(data)) { finish({ manifest: data, source: src }); return; }
+              if (!best || manifestRank(data) > manifestRank(best)) { best = data; bestSrc = src; }
+            }
           } catch (_) {}
-          if (--pending === 0) finish(null);
+          if (--pending === 0) finish(best ? { manifest: best, source: bestSrc, stale: true } : null);
         })();
       }
     });
@@ -156,6 +164,18 @@
     if (!manifest) return false;
     if (manifest.code && localCode > 0) return Number(manifest.code) > localCode;
     return cmpVersion(manifest.version, localVersion) > 0;
+  }
+  /* 清单是否「不旧于当前版本」：旧于当前版本的多半是 CDN/代理缓存了历史清单 */
+  function manifestFresh(manifest) {
+    if (!validManifest(manifest)) return false;
+    if (manifest.code && localCode > 0) return Number(manifest.code) >= localCode;
+    return cmpVersion(manifest.version, localVersion) >= 0;
+  }
+  function manifestRank(manifest) {
+    const c = Number(manifest && manifest.code);
+    if (c) return c;
+    return String((manifest && manifest.version) || '0').replace(/^v/, '').split(/[.-]/)
+      .reduce((n, x) => n * 1000 + (parseInt(x, 10) || 0), 0);
   }
   async function fetchText(url, timeout) {
     const ctrl = new AbortController();
@@ -217,8 +237,9 @@
     render();
     let got = null;
     try { got = await fetchManifest(); } catch (_) {}
-    let manifest = got && got.manifest ? got.manifest : null;
-    let used = got && got.source ? got.source : '';
+    let manifest = got && got.manifest && !got.stale ? got.manifest : null;
+    const staleGot = got && got.stale ? got.manifest : null;
+    let used = got && got.source && !got.stale ? got.source : '';
     let fromCache = false;
     if (manifest) {
       saveManifestCache(manifest);
@@ -227,9 +248,12 @@
       if (cached && isNewer(cached)) { manifest = cached; used = '本地缓存'; fromCache = true; }
     }
     if (!manifest) {
-      status = { state: 'error', mirror: '', percent: 0, message: '暂时无法获取版本清单（离线或镜像不可用）' };
+      status = { state: 'error', mirror: '', percent: 0,
+        message: staleGot
+          ? `版本清单来源返回的是旧版本 v${staleGot.version}（缓存未刷新），请稍后重试`
+          : '暂时无法获取版本清单（离线或镜像不可用）' };
       render();
-      if (!silent && global.U) global.U.toast('无法获取版本清单');
+      if (!silent && global.U) global.U.toast(staleGot ? '版本清单缓存过期，请稍后重试' : '无法获取版本清单');
       return null;
     }
     manifest._source = used;
