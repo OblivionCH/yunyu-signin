@@ -25,10 +25,10 @@ window.EX = (() => {
     const c = DB.state.classes.find(x => x.id === classId);
     const stus = DB.classStudents(classId);
     return makeSheet(`花名册 · ${c ? c.name : '全部班级'}`, `在读人数：${stus.length}`,
-      ['授课教师', '班级', '学号', '姓名', '性别', '年龄', '年级', '学校', '联系方式', '监护人', '监护人电话', 'OJ账号', '学籍状态', '备注'],
-      stus.map(s => [teacher(), c ? c.name : '', s.studentNo || '', s.name, s.gender || '', s.age || '', s.grade || '', s.school || '',
-        phone(s.phone), s.guardian || '', phone(s.guardianPhone), s.ojAccount || '', s.status || '在读', s.note || '']),
-      [10, 14, 12, 12, 6, 6, 10, 16, 14, 10, 14, 14, 10, 20]);
+      ['授课教师', '班级', '姓名', '性别', '监护人', '联系方式', 'OJ账号', '学籍状态'],
+      stus.map(s => [teacher(), c ? c.name : '', s.name, s.gender || '', s.guardian || '',
+        phone(s.phone), s.ojAccount || '', s.status || '在读']),
+      [10, 14, 12, 6, 10, 14, 14, 10]);
   }
   function sessionSheet(sid) {
     const s = DB.sessionOf(sid);
@@ -37,13 +37,13 @@ window.EX = (() => {
     const stus = DB.classStudents(s.classId);
     const rows = stus.map(st => {
       const a = DB.attOf(sid, st.id); const p = DB.perfOf(sid, st.id);
-      return [teacher(), c ? c.name : '', s.date, s.course, st.name, st.studentNo || '',
+      return [teacher(), c ? c.name : '', s.date, s.course, st.name, st.ojAccount || '',
         U.STATUS[a?.status || 'unmarked'].label, a?.markType === 'makeup' ? '补签' : '', a?.lateMinutes || '',
         a?.leaveType || '', a?.leaveReason || '', a?.markedAt ? new Date(a.markedAt).toLocaleString('zh-CN') : '',
         (p?.tags || []).join('、'), p?.score ?? '', p?.comment || ''];
     });
     return makeSheet(`签到表 · ${s.course}`, `${s.date} ${s.startTime || ''}${s.endTime ? '-' + s.endTime : ''}｜应到 ${stus.length} 人`,
-      ['授课教师', '班级', '日期', '课程', '姓名', '学号', '签到状态', '补签', '迟到分钟', '请假类型', '请假原因', '标记时间', '课堂表现标签', '表现分', '评语'],
+      ['授课教师', '班级', '日期', '课程', '姓名', 'OJ账号', '签到状态', '补签', '迟到分钟', '请假类型', '请假原因', '标记时间', '课堂表现标签', '表现分', '评语'],
       rows, [10, 14, 12, 14, 12, 12, 10, 8, 9, 10, 16, 18, 22, 9, 22]);
   }
   function matrixSheet(classId, from, to) {
@@ -51,7 +51,7 @@ window.EX = (() => {
     const stus = DB.classStudents(classId);
     const sessions = DB.state.sessions.filter(s => s.classId === classId && (!from || s.date >= from) && (!to || s.date <= to) && s.status === 'finished')
       .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
-    const headers = ['授课教师', '班级', '姓名', '学号', ...sessions.map(s => `${s.date} ${s.course}`), '到课率', '迟到', '请假', '旷课', '未标记'];
+    const headers = ['授课教师', '班级', '姓名', 'OJ账号', ...sessions.map(s => `${s.date} ${s.course}`), '到课率', '迟到', '请假', '旷课', '未标记'];
     const rows = stus.map(st => {
       let present = 0, late = 0, leave = 0, absent = 0, unmarked = 0;
       const cells = sessions.map(s => {
@@ -61,7 +61,7 @@ window.EX = (() => {
         return U.STATUS[stt].label + (a?.markType === 'makeup' ? '(补签)' : '');
       });
       const counted = present + late + leave + absent;
-      return [teacher(), c ? c.name : '', st.name, st.studentNo || '', ...cells,
+      return [teacher(), c ? c.name : '', st.name, st.ojAccount || '', ...cells,
         counted ? `${Math.round((present + late) / counted * 100)}%` : '-', late, leave, absent, unmarked];
     });
     return makeSheet(`出勤统计 · ${c ? c.name : '全部'}`, `课次：${sessions.length}｜区间：${from || '全部'} 至 ${to || '全部'}`,
@@ -138,9 +138,9 @@ window.EX = (() => {
   }
   function exportTemplate() {
     const ws = makeSheet('云屿签到 · 学生导入模板', '请按列填写，姓名必填；OJ账号用于后续联动班级作业排行榜',
-      ['姓名', '学号', '性别', '年龄', '年级', '学校', '联系方式', '监护人', '监护人电话', 'OJ账号', '备注'],
-      [['示例学生', '202601', '男', 12, '六年级', '示例小学', '13800138000', '家长姓名', '13900139000', 'oj_user_01', '']],
-      [12, 12, 8, 7, 10, 16, 14, 10, 14, 16, 20]);
+      ['姓名', '性别', '监护人', '联系方式', 'OJ账号', '学籍状态'],
+      [['示例学生', '男', '家长姓名', '13800138000', 'oj_user_01', '在读']],
+      [14, 8, 12, 16, 16, 12]);
     writeBook([{ name: '导入模板', ws }], '云屿签到_学生导入模板.xlsx');
   }
   function parseStudentsFile(file) {
@@ -150,9 +150,10 @@ window.EX = (() => {
         try {
           const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
           const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
-          const map = { '姓名': 'name', '名字': 'name', '学号': 'studentNo', '性别': 'gender', '年龄': 'age', '年级': 'grade', '学校': 'school',
-            '联系方式': 'phone', '电话': 'phone', '手机': 'phone', '监护人': 'guardian', '监护人电话': 'guardianPhone',
-            '家长电话': 'guardianPhone', 'OJ账号': 'ojAccount', 'oj账号': 'ojAccount', 'OJ用户名': 'ojAccount', '备注': 'note' };
+          const map = { '姓名': 'name', '名字': 'name', '性别': 'gender', '监护人': 'guardian', '家长': 'guardian',
+            '联系方式': 'phone', '电话': 'phone', '手机': 'phone', '联系电话': 'phone',
+            'OJ账号': 'ojAccount', 'oj账号': 'ojAccount', 'OJ用户名': 'ojAccount',
+            '学籍状态': 'status', '状态': 'status' };
           const out = [];
           rows.forEach(r => {
             const o = {};
@@ -235,7 +236,7 @@ window.EX = (() => {
       else if (stt === 'leave') note = [a && a.leaveType, a && a.leaveReason].filter(Boolean).join(' · ');
       else if ((stt === 'late' || stt === 'early') && a && a.lateMinutes) note = `迟到 ${a.lateMinutes} 分钟`;
       if (!note && p && p.tags && p.tags.length) note = p.tags.join('、');
-      if (!note) note = st.studentNo || (st.ojAccount ? 'OJ:' + st.ojAccount : '');
+      if (!note) note = st.ojAccount ? 'OJ:' + st.ojAccount : (st.guardian || '');
       return { st, name: U.stuName(st), status: stt, note };
     });
     const k = { expected: rows.length, present: 0, leave: 0, absent: 0, unmarked: 0 };

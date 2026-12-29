@@ -49,7 +49,7 @@
   /* 学生卡片：一行 4 个的横向长方形（宽 > 高），显示姓名 / 账号或状态 */
   function studentCard(st, opts = {}) {
     const stt = opts.status || 'unmarked';
-    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo || '');
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
     const isRoster = opts.badge === false;
     const action = opts.act || 'tap-student';
     const moreAct = opts.moreAct || 'status-menu';
@@ -187,13 +187,13 @@
   }
   function signSearchHtml(finished) {
     return `<div class="sign-tools">
-      <div class="sign-search"><input class="input" id="ss-q" placeholder="搜索姓名 / 学号 / OJ账号" value="${U.esc(V.q)}"></div>
+      <div class="sign-search"><input class="input" id="ss-q" placeholder="搜索姓名 / OJ 账号 / 电话" value="${U.esc(V.q)}"></div>
       ${finished ? '' : '<button type="button" class="btn secondary sm all-btn" data-act="all-present" title="把所有未标记的学生记为到课；已标记请假/旷课/迟到等异常状态的不变">全选</button>'}
     </div>`;
   }
   function signRows(rows, sid) {
     let out = rows;
-    if (V.q) out = out.filter(st => (U.stuName(st) + (st.studentNo || '') + (st.ojAccount || '')).toLowerCase().includes(V.q.toLowerCase()));
+    if (V.q) out = out.filter(st => (U.stuName(st) + (st.ojAccount || '') + (st.phone || '')).toLowerCase().includes(V.q.toLowerCase()));
     return filterRowsByStat(out, sid);
   }
 
@@ -381,7 +381,7 @@
     const finished = s.status !== 'in_progress';
     const marked = s.rosterSnapshot.length - k.unmarked;
     let baseRows = s.rosterSnapshot.map(id => S.students.find(st => st.id === id)).filter(Boolean);
-    if (V.q) baseRows = baseRows.filter(st => (U.stuName(st) + (st.studentNo || '') + (st.ojAccount || '')).toLowerCase().includes(V.q.toLowerCase()));
+    if (V.q) baseRows = baseRows.filter(st => (U.stuName(st) + (st.ojAccount || '') + (st.phone || '')).toLowerCase().includes(V.q.toLowerCase()));
     const rows = filterRowsByStat(baseRows, sid);
     const isRecord = V.sub === 'session';
     const hint = isRecord
@@ -407,7 +407,7 @@
         ${rows.length ? rows.map(st => {
           const a = DB.attOf(sid, st.id); const stt = a?.status || 'unmarked';
           const note = a?.markType === 'makeup' ? `补签${a.lateMinutes ? ' · 迟到' + a.lateMinutes + '分钟' : ''}`
-            : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : (st.studentNo || '');
+            : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : '';
           return studentCard(st, { status: stt, title: note });
         }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
@@ -523,7 +523,7 @@
     if (!st || !s) return;
     let curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
     const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
-    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : (st.studentNo || '');
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
     const statusOpts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
     const initial = (String(st.name || '').trim() || '学').slice(0, 1);
@@ -630,28 +630,42 @@
   }
   function studentForm(stu) {
     const s = stu || {};
+    const gender = s.gender || '';
+    const status = s.status || '在读';
+    const pill = (field, val, label, cur) => `<button type="button" class="sf-pill${cur === val ? ' active' : ''}" data-pick="${field}" data-val="${U.esc(val)}">${U.esc(label)}</button>`;
+    const guaName = s.guardian || '';
     U.modal(`<div class="modal-hd">
-        <span class="modal-avatar">${stu ? '编' : '新'}</span>
-        <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可'}</div></div>
+        <span class="modal-avatar">${stu ? U.esc((U.stuName(stu) || '编').slice(0, 1)) : '新'}</span>
+        <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可保存'}</div></div>
       </div>
-      <div class="form-grid">
-        <div><label class="label">姓名（可留空）</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
-        <div><label class="label">学号</label><input class="input" id="f-no" value="${U.esc(s.studentNo || '')}"></div>
-        <div><label class="label">性别</label><select class="input" id="f-gender"><option value="">未填</option><option ${s.gender === '男' ? 'selected' : ''}>男</option><option ${s.gender === '女' ? 'selected' : ''}>女</option></select></div>
-        <div><label class="label">年龄</label><input class="input" id="f-age" type="number" value="${U.esc(s.age || '')}"></div>
-        <div><label class="label">年级</label><input class="input" id="f-grade" value="${U.esc(s.grade || '')}"></div>
-        <div><label class="label">学校</label><input class="input" id="f-school" value="${U.esc(s.school || '')}"></div>
-        <div><label class="label">联系方式</label><input class="input" id="f-phone" value="${U.esc(s.phone || '')}"></div>
-        <div><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(s.guardian || '')}"></div>
-        <div><label class="label">监护人电话</label><input class="input" id="f-gphone" value="${U.esc(s.guardianPhone || '')}"></div>
-        <div><label class="label">OJ 账号</label><input class="input" id="f-oj" value="${U.esc(s.ojAccount || '')}"></div>
-        <div><label class="label">学籍状态</label><select class="input" id="f-status">${['在读', '休学', '退学', '转班'].map(x => `<option ${(s.status || '在读') === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-        <div class="full"><label class="label">备注</label><input class="input" id="f-note" value="${U.esc(s.note || '')}"></div>
+      <div class="sf-card">
+        <div class="sf-field full"><label class="label">姓名</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
+        <div class="sf-field"><label class="label">性别</label>
+          <div class="sf-pills sf-pills-3" data-field="gender">${pill('gender', '', '未填', gender)}${pill('gender', '男', '男', gender)}${pill('gender', '女', '女', gender)}</div>
+          <input type="hidden" id="f-gender" value="${U.esc(gender)}">
+        </div>
+        <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(guaName)}" placeholder="家长姓名"></div>
+        <div class="sf-field"><label class="label">联系方式</label><input class="input" id="f-phone" type="tel" inputmode="tel" value="${U.esc(s.phone || '')}" placeholder="手机号"></div>
+        <div class="sf-field"><label class="label">OJ 账号</label><input class="input" id="f-oj" value="${U.esc(s.ojAccount || '')}" placeholder="OJ 用户名"></div>
+        <div class="sf-field full"><label class="label">学籍状态</label>
+          <div class="sf-pills sf-pills-4" data-field="status">${['在读', '休学', '转班', '退学'].map(x => pill('status', x, x, status)).join('')}</div>
+          <input type="hidden" id="f-status" value="${U.esc(status)}">
+        </div>
       </div>
-      ${s.ojAccount ? '<p class="muted small" style="margin:8px 0 0">姓名可以留空。在软件里修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站没有开放写接口，不会自动回写网站。</p>' : ''}
+      ${s.ojAccount ? '<p class="sf-note">姓名可以留空。软件内修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站未开放写接口，不会回写网站。</p>' : ''}
       ${stu && stu.id ? '<button type="button" class="btn danger sm block delete-stu-btn" data-del-student>删除该学生</button>' : ''}
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelectorAll('.sf-pills').forEach(box => {
+        const input = m.querySelector('#f-' + box.dataset.field);
+        box.querySelectorAll('.sf-pill').forEach(b => {
+          b.onclick = () => {
+            box.querySelectorAll('.sf-pill').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            if (input) input.value = b.dataset.val;
+          };
+        });
+      });
       const delBtn = m.querySelector('[data-del-student]');
       if (delBtn) delBtn.onclick = () => confirmDeleteStudent(stu, true);
       m.querySelector('[data-ok]').onclick = async () => {
@@ -662,15 +676,14 @@
         const nameChanged = name !== prevName;
         const rec = Object.assign({}, s, {
           id: s.id || U.uid('stu'), classId: s.classId || (DB.activeClass() || {}).id, name,
-          studentNo: m.querySelector('#f-no').value.trim(), gender: m.querySelector('#f-gender').value,
-          age: m.querySelector('#f-age').value.trim(), grade: m.querySelector('#f-grade').value.trim(),
-          school: m.querySelector('#f-school').value.trim(), phone: m.querySelector('#f-phone').value.trim(),
-          guardian: m.querySelector('#f-guardian').value.trim(), guardianPhone: m.querySelector('#f-gphone').value.trim(),
+          gender: m.querySelector('#f-gender').value,
+          guardian: m.querySelector('#f-guardian').value.trim(),
+          phone: m.querySelector('#f-phone').value.trim(),
           ojAccount, status: m.querySelector('#f-status').value,
-          note: m.querySelector('#f-note').value.trim(),
           localEdited: name ? (nameChanged ? 1 : (s.localEdited || 0)) : (s.localEdited || 0),
           createdAt: s.createdAt || Date.now()
         });
+        ['studentNo', 'age', 'grade', 'school', 'guardianPhone', 'note'].forEach(k => { delete rec[k]; });
         await DB.put('students', rec);
         const c = DB.state.classes.find(x => x.id === rec.classId);
         if (c && c.ojClassNo && rec.ojAccount) {
@@ -682,7 +695,7 @@
             b.diffs = b.diffs.filter(d => d.ojUsername !== rec.ojAccount); await DB.put('ojClasses', b);
           }
         }
-        DB.log(stu ? '编辑学生' : '新增学生', `${U.stuName(rec)}${rec.studentNo ? '（' + rec.studentNo + '）' : ''}（${(DB.state.classes.find(x => x.id === rec.classId) || {}).name || ''}）`);
+        DB.log(stu ? '编辑学生' : '新增学生', `${U.stuName(rec)}（${(DB.state.classes.find(x => x.id === rec.classId) || {}).name || ''}）`);
         U.closeModal(); U.toast('已保存'); render();
       };
     });
@@ -691,26 +704,30 @@
     const c = DB.activeClass();
     if (!c) return '<div class="card empty">请先新建班级</div>';
     let stus = DB.classStudents(c.id);
-    if (V.stuQ) stus = stus.filter(s => (U.stuName(s) + (s.studentNo || '') + (s.phone || '') + (s.ojAccount || '')).toLowerCase().includes(V.stuQ.toLowerCase()));
+    if (V.stuQ) stus = stus.filter(s => (U.stuName(s) + (s.phone || '') + (s.guardian || '') + (s.ojAccount || '')).toLowerCase().includes(V.stuQ.toLowerCase()));
     return `<div class="page-head">
         <div><h2>学生档案 <span class="count">${stus.length} 人</span></h2>
-          <div class="page-sub">${U.esc(c.name)} · 点卡片编辑；右上角「×」删除</div></div>
+          <div class="page-sub">${U.esc(c.name)} · 点卡片编辑，右上角「×」删除</div></div>
       </div>
-      <div class="card">
-        <div class="stu-search"><input class="input" id="stu-q" placeholder="搜索姓名 / 学号 / 电话 / OJ账号" value="${U.esc(V.stuQ)}"></div>
-        <div class="btn-grid compact">
-          <button class="btn sm" data-act="new-student">＋ 新增学生</button>
+      <div class="card roster-card">
+        <div class="roster-top">
+          <div class="stu-search"><input class="input" id="stu-q" placeholder="搜索姓名 / 电话 / 监护人 / OJ 账号" value="${U.esc(V.stuQ)}"></div>
+          <button class="btn sm roster-add" data-act="new-student">＋ 新增</button>
+        </div>
+        <div class="roster-actions">
           <button class="btn sm secondary" data-act="import-students">导入 Excel</button>
-          <button class="btn sm outline" data-act="download-template">下载导入模板</button>
+          <button class="btn sm outline" data-act="download-template">下载模板</button>
           <button class="btn sm outline" data-act="export-roster">导出花名册</button>
         </div>
         <div class="stu-grid roster-grid">${stus.map(st => {
           const phone = S.settings.maskPhone ? U.maskPhone(st.phone) : (st.phone || '');
           const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
-          const meta = phone || [st.grade, st.school].filter(Boolean).join(' ') || acct || st.studentNo || '';
+          const line = phone || acct || st.guardian || '';
+          const tag = st.status && st.status !== '在读' ? `<span class="roster-st">${U.esc(st.status)}</span>` : '';
+          const meta = tag + (line ? U.esc(line) : '未填信息');
           return studentCard(st, { act: 'edit-student', moreAct: 'del-student', moreLabel: '删除', badge: false, meta, title: '点击编辑档案' });
         }).join('') || '<div class="empty" style="grid-column:1/-1">暂无学生，可从点名页拉取 OJ 名单或手动新增</div>'}</div>
-        <p class="muted small" style="margin:10px 0 0">姓名留空会显示「未填姓名」。软件内改名只保存本机，重新拉取时以手改姓名为准。</p>
+        <p class="muted small roster-tip">姓名留空会显示「未填姓名」。软件内改名只保存本机，重新拉取时以手改姓名为准。</p>
       </div>`;
   }
 
@@ -1556,9 +1573,9 @@
             if (!rows.length) { U.toast('未解析到学生，请使用导入模板'); return; }
             const c = DB.activeClass(); let added = 0, skipped = 0;
             for (const r of rows) {
-              const dup = S.students.find(x => x.classId === c.id && ((r.studentNo && x.studentNo === r.studentNo) || (x.name === r.name && x.phone && x.phone === r.phone)));
+              const dup = S.students.find(x => x.classId === c.id && (x.name === r.name && ((r.phone && x.phone === r.phone) || (r.ojAccount && x.ojAccount === r.ojAccount))));
               if (dup) { skipped++; continue; }
-              await DB.put('students', Object.assign({ id: U.uid('stu'), classId: c.id, status: '在读', source: 'excel_import', createdAt: Date.now() }, r));
+              await DB.put('students', Object.assign({ id: U.uid('stu'), classId: c.id, status: '在读', source: 'excel_import', createdAt: Date.now() }, r, { status: ['在读', '休学', '退学', '转班'].includes(r.status) ? r.status : '在读' }));
               added++;
             }
             await DB.log('导入学生', `新增 ${added}，跳过重复 ${skipped}`);

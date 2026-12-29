@@ -163,15 +163,27 @@ const server = http.createServer((req, res) => {
     for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
       await ev(`document.querySelector('[data-act="new-student"]').click();`);
       await wait('document.querySelector("#f-name")', '学生弹窗');
+      assert(await ev(`return ['f-name','f-gender','f-guardian','f-phone','f-oj','f-status'].every(id=>!!document.getElementById(id)) && !['f-no','f-age','f-grade','f-school','f-gphone','f-note'].some(id=>document.getElementById(id))`), '学生档案表单精简为 姓名 / 性别 / 监护人 / 联系方式 / OJ 账号 / 学籍状态 6 项');
       await ev(`document.querySelector('#f-name').value='${name}';
         document.querySelector('#f-phone').value='${phone}';
         document.querySelector('#f-oj').value='${oj}';
+        document.querySelector('#f-guardian').value='家长${name.slice(0,1)}';
         document.querySelector('.modal [data-ok]').click();`);
       await sleep(120);
     }
     assert(await ev(`return window.__YS.DB.state.students.length === 4`), '4 名学生已入库');
+    assert(await ev(`return window.__YS.DB.state.students.every(s=>s.guardian && s.status==='在读' && s.gender==='' && s.studentNo===undefined && s.note===undefined)`), '监护人/学籍状态保存正确，旧字段不写入档案');
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
     await takeShot('students');
+    await ev(`document.querySelector('[data-act="edit-student"]').click(); return true;`);
+    await wait('document.querySelector("#f-name") && document.querySelector(".sf-pills")', '编辑学生档案弹窗');
+    const sf = await ev(`const m=document.querySelector('.modal'); return { pills:[...m.querySelectorAll('.sf-pills')].map(b=>b.dataset.field+':'+b.querySelector('.sf-pill.active')?.textContent), labels:[...m.querySelectorAll('.sf-field .label')].map(x=>x.textContent.trim()), guardian:m.querySelector('#f-guardian').value, del:!!m.querySelector('[data-del-student]'), card:!!m.querySelector('.sf-card') };`);
+    assert(sf.labels.join(',') === '姓名,性别,监护人,联系方式,OJ 账号,学籍状态' && sf.pills.join(',') === 'gender:未填,status:在读' && sf.guardian === '家长张' && sf.del && sf.card, '编辑档案弹窗：6 项卡片式表单 + 胶囊选项（性别 / 学籍状态）默认回显');
+    await ev(`document.querySelector('.sf-pills[data-field="gender"] .sf-pill[data-val="男"]').click(); document.querySelector('.sf-pills[data-field="status"] .sf-pill[data-val="休学"]').click(); return true;`);
+    assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学' && document.querySelector('.sf-pills[data-field="gender"] .sf-pill.active').textContent==='男'`), '胶囊选项点击后同步写入隐藏字段');
+    await takeShot('student-form');
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(120);
     await ev(`document.querySelector('#btn-back').click();`);
     await sleep(120);
     assert(await ev(`return !window.__YS.V.sub && window.__YS.V.tab === 'settings'`), '学生档案子页返回设置页');
