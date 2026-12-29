@@ -879,18 +879,19 @@ const server = http.createServer((req, res) => {
       sess.forEach(s=>{ const a=DB.attOf(s.id,first.id); if(a&&['present','late','early'].includes(a.status)) att++; });
       const allCells=rows.flatMap(tr=>[...tr.querySelectorAll('.att-cell')].map(x=>x.textContent.trim()));
       const cardT=document.querySelector('.stats-sub-row'); const shotBtn=cardT?.querySelector('[data-act="shot-attendance"]');
+      const landBtn=cardT?.querySelector('[data-act="attendance-landscape"]');
       const r0=rows[0]; const nameEl=r0?.querySelector('.att-mx-name'); const sumEl=r0?.querySelector('.att-mx-sum');
       const nr=nameEl?nameEl.getBoundingClientRect():null, sr=sumEl?sumEl.getBoundingClientRect():null;
       const inline=!!(nr&&sr) && Math.abs(nr.top+1 - (sr.top+1)) <= 6 && sr.left >= nr.right - 1;
       const rowH=r0?Math.round(r0.getBoundingClientRect().height):0;
-      return {sessN:sess.length, stuN:stus.length, rows:rows.length, heads, sum:sumEl?.textContent.trim(), expect:att+'/'+sess.length, cells:allCells, dates:sess.map(s=>s.date.slice(5)), inline, rowH, hasTitle:document.querySelector('#view').textContent.includes('出勤统计'), oldTitle:document.querySelector('#view').textContent.includes('出勤矩阵')||document.querySelector('#view').textContent.includes('学生 × 签到日期 出勤矩阵'), shotTxt:shotBtn?.textContent.trim()||'', shotRight: shotBtn && cardT ? Math.round(cardT.getBoundingClientRect().right - shotBtn.getBoundingClientRect().right) : 999, shotInHead:!!document.querySelector('.stats-head [data-act="shot-attendance"]')};
+      return {sessN:sess.length, stuN:stus.length, rows:rows.length, heads, sum:sumEl?.textContent.trim(), expect:att+'/'+sess.length, cells:allCells, dates:sess.map(s=>s.date.slice(5)), inline, rowH, hasTitle:document.querySelector('#view').textContent.includes('出勤统计'), oldTitle:document.querySelector('#view').textContent.includes('出勤矩阵')||document.querySelector('#view').textContent.includes('学生 × 签到日期 出勤矩阵'), shotTxt:shotBtn?.textContent.trim()||'', landTxt:landBtn?.textContent.trim()||'', shotBeforeLand:!!(shotBtn&&landBtn)&&shotBtn.getBoundingClientRect().right<=landBtn.getBoundingClientRect().left, actionsRight: landBtn && cardT ? Math.round(cardT.getBoundingClientRect().right - landBtn.getBoundingClientRect().right) : 999, shotInHead:!!document.querySelector('.stats-head [data-act="shot-attendance"]'), landInHead:!!document.querySelector('.stats-head [data-act="attendance-landscape"]')};
     })()`);
     assert(am.hasTitle && am.rows === am.stuN && am.heads[0] === '姓名' && am.heads.length === am.sessN + 1 && am.sessN >= 2, '课堂出勤为「学生 × 签到日期」统计表：列为签到日期，行为学生');
     assert(am.dates.includes('12-20') && am.heads.slice(1).join(',') === am.dates.join(','), '矩阵横向标签按签到日期从早到晚排列');
     assert(am.sum === am.expect && am.inline, '次数统计放姓名后面（同一行），不再占姓名下方行（' + am.sum + '）');
     assert(am.rowH > 0 && am.rowH <= 40, '行高压缩（当前行高 ' + am.rowH + 'px）');
     assert(am.cells.includes('到课') && am.cells.includes('请假') && am.cells.includes('旷课'), '格子内显示当次签到情况（到课/请假/旷课等状态）');
-    assert(!am.oldTitle && am.shotTxt === '截图' && am.shotRight <= 6 && !am.shotInHead, '标题为「出勤统计」，截图按钮在信息行右侧且选项卡行无截图按钮');
+    assert(!am.oldTitle && am.shotTxt === '截图' && am.landTxt === '横屏' && am.shotBeforeLand && am.actionsRight <= 6 && !am.shotInHead && !am.landInHead, '标题为「出勤统计」，信息行右侧并排「截图」「横屏」，选项卡行无按钮');
     await takeShot('stats-attendance-matrix');
     /* 出勤统计截图：浏览器回退下载 PNG，APK 内保存相册并唤起微信 */
     await ev(`window.__dl=[]; return true;`);
@@ -1285,19 +1286,24 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
     await sleep(150);
-    const land = await ev(`const v=document.querySelector('#landscape-root .landscape-view'); const h=v?.querySelector('.landscape-head'); const b=v?.querySelector('.landscape-body'); const c=window.__YS.DB.activeClass(); return {open:!!v, nativeClass:document.body.classList.contains('landscape-native'), orient:window.__orientation, title:h?.querySelector('.landscape-title')?.textContent.trim(), className:c.name, shot:!!h?.querySelector('[data-act="shot-matrix"]'), exit:!!h?.querySelector('[data-act="detail-landscape-exit"]'), rows:b?.querySelectorAll('.detail-table tbody tr').length, stuRows:window.__YS.DB.classStudents(c.id).length, noRate:!b?.querySelector('.dt-rate'), hw:!!b?.querySelector('.dt-hw'), headFirst:h?.children[0]?.className};`);
+    const land = await ev(`const v=document.querySelector('#landscape-root .landscape-view'); const h=v?.querySelector('.landscape-head'); const b=v?.querySelector('.landscape-body'); const c=window.__YS.DB.activeClass(); return {open:!!v, nativeClass:document.body.classList.contains('landscape-native'), orient:window.__orientation, title:h?.querySelector('.landscape-title')?.textContent.trim(), className:c.name, shot:!!h?.querySelector('[data-act="shot-matrix"]'), exit:!!h?.querySelector('[data-act="landscape-exit"]'), rows:b?.querySelectorAll('.detail-table tbody tr').length, stuRows:window.__YS.DB.classStudents(c.id).length, noRate:!b?.querySelector('.dt-rate'), hw:!!b?.querySelector('.dt-hw'), headFirst:h?.children[0]?.className};`);
     assert(land.open && land.nativeClass && land.orient.join(',') === 'true' && land.title === land.className && land.shot && land.exit, '点「横屏」进入全屏横屏，原生锁定横屏，首行显示班级名、截图、返回');
     assert(land.rows === land.stuRows && land.noRate && land.hw, '横屏表格显示全部学生，姓名列同样去掉百分比只留作业/题数');
     await takeShot('landscape-view', true);
     await ev(`window.__dl=[]; return true;`);
     await ev(`document.querySelector('#landscape-root [data-act="shot-matrix"]').click(); return true;`);
     await wait(`window.__dl.some(n=>n.includes('做题详情'))`, '横屏视图截图下载', 60);
-    assert(await ev(`return window.__dl[window.__dl.length-1].endsWith('做题详情.png')`), '横屏首行的「截图」同样生成做题详情长图');
+    const lshot = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.matrixShot(c.id,{landscape:true}); return {name:window.__dl[window.__dl.length-1], fn:r.filename, w:r.width, h:r.height, land:r.landscape}; })()`);
+    assert(lshot.name.endsWith('做题详情_横屏.png') && lshot.fn.endsWith('做题详情_横屏.png') && lshot.w > lshot.h && lshot.land, '横屏首行的「截图」生成横版做题详情图（宽 > 高，按横屏状态）');
+    if (process.env.SHOT) {
+      const d = await ev(`return window.__YS.EX.matrixShot(window.__YS.DB.activeClass().id,{landscape:true}).then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'matrix-shot-landscape.png'), Buffer.from(d.split(',')[1], 'base64'));
+    }
     const back1 = await ev(`return window.__ysHandleBack();`);
     assert(back1 === 'handled' && await ev(`return !document.querySelector('#landscape-root .landscape-view') && !document.body.classList.contains('landscape-open') && window.__orientation.join(',') === 'true,false'`), '横屏下系统返回键先还原竖屏，不直接离开统计页');
     await ev(`document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
     await sleep(120);
-    await ev(`document.querySelector('#landscape-root [data-act="detail-landscape-exit"]').click(); return true;`);
+    await ev(`document.querySelector('#landscape-root [data-act="landscape-exit"]').click(); return true;`);
     await sleep(120);
     assert(await ev(`return !document.querySelector('#landscape-root .landscape-view') && window.__orientation.join(',') === 'true,false,true,false'`), '横屏首行「返回」按钮还原竖屏并退出全屏');
     await ev(`window.__YS.V.statsTab='homework'; window.__YS.V.hwSel='9001'; window.__YS.render(); return true;`);
@@ -1307,6 +1313,62 @@ const server = http.createServer((req, res) => {
     assert(back2 === 'handled' && await ev(`return window.__YS.V.statsTab==='homework' && window.__YS.V.hwSel==='' && !document.querySelector('.hw-detail') && !!document.querySelector('.hw-row[data-id="9001"]')`), '展开作业时按系统返回键回到折叠状态，仍停留在课堂作业');
     const back3 = await ev(`return window.__ysHandleBack();`);
     assert(back3 === 'handled' && await ev(`return window.__YS.V.tab==='home'`), '已折叠时再按返回键回到点名首页');
+    await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
+
+    console.log('30. 出勤横屏 / 横竖屏各按当前状态截图 / 说明行口径 / 高亮作业列后跳转');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, c=DB.state.classes.find(x=>x.ojClassNo==='307');
+      DB.state.ui.activeClassId=c.id; await DB.saveUi();
+      window.__orientation=[];
+      window.Capacitor.Plugins=window.Capacitor.Plugins||{};
+      window.Capacitor.Plugins.SigninNative={ setOrientation: async o=>{ window.__orientation.push(o.landscape); return {ok:true}; } };
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='detail'; window.__YS.V.hwSel=''; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(150);
+    const note = await ev(`return document.querySelector('.stats-note')?.textContent||''`);
+    assert(note.includes('个人完成率') && note.includes('全班均值'), '做题详情说明行补口径：作业 n/N 为个人完成率，平均完成率为全班均值');
+    await ev(`window.__dl=[]; document.querySelector('.stats-sub-row [data-act="shot-matrix"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('做题详情'))`, '竖屏做题详情截图下载', 60);
+    const pMat = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.matrixShot(c.id); return {fn:r.filename, w:r.width, land:!!r.landscape, dl:window.__dl[window.__dl.length-1]}; })()`);
+    assert(pMat.dl === pMat.fn && pMat.fn.endsWith('_做题详情.png') && !pMat.land && pMat.w === 750, '竖屏「截图」生成原竖版做题详情长图（不带 _横屏 后缀）');
+    await ev(`document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('#landscape-root .detail-table .mx-hw[data-id="9002"]').click(); return true;`);
+    const hi = await ev(`return {open:!!document.querySelector('#landscape-root .landscape-view'), activeTh:document.querySelectorAll('#landscape-root .detail-table th.col-active').length, activeTd:document.querySelectorAll('#landscape-root .detail-table td.col-active').length, activeHw:document.querySelector('#landscape-root .mx-hw.active')?.dataset.id, statsTab:window.__YS.V.statsTab}`);
+    assert(hi.open && hi.statsTab === 'detail' && hi.activeHw === '9002' && hi.activeTh === 1 && hi.activeTd === 2, '横屏点作业格先高亮该作业列（表头与 2 行单元格）再跳转');
+    await sleep(550);
+    const jumped = await ev(`return {open:!!document.querySelector('#landscape-root .landscape-view'), tab:window.__YS.V.statsTab, sel:window.__YS.V.hwSel, expanded:!!document.querySelector('.hw-item[data-hw="9002"] .hw-detail'), orient:window.__orientation.join(',')}`);
+    assert(!jumped.open && jumped.tab === 'homework' && jumped.sel === '9002' && jumped.expanded && jumped.orient === 'true,false', '高亮后自动还原竖屏并在「课堂作业」就地展开该次作业');
+    await ev(`window.__YS.V.statsTab='detail'; window.__YS.V.hwSel=''; window.__YS.render(); document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('#landscape-root .detail-table .mx-hw[data-id="9001"]').click(); return true;`);
+    assert(await ev(`return window.__ysHandleBack() === 'handled'`), '高亮等待期间按返回键被拦截');
+    await sleep(550);
+    assert(await ev(`return window.__YS.V.statsTab==='detail' && window.__YS.V.hwSel==='9001' && !document.querySelector('.hw-detail')`), '返回键取消尚未执行的跳转，留在做题详情且不展开作业');
+    await ev(`const DB=window.__YS.DB; const fin=DB.state.sessions.find(x=>x.status==='finished'); DB.state.ui.activeClassId=fin.classId; window.__YS.V.statsTab='attendance'; window.__YS.V.hwSel=''; window.__YS.render(); return fin.classId;`);
+    await sleep(120);
+    const attRow = await ev(`const row=document.querySelector('.stats-sub-row'); const s=row?.querySelector('[data-act="shot-attendance"]'); const l=row?.querySelector('[data-act="attendance-landscape"]'); return {shot:s?.textContent.trim(), land:l?.textContent.trim(), right:l&&row?Math.round(row.getBoundingClientRect().right-l.getBoundingClientRect().right):999, inHead:!!document.querySelector('.stats-head [data-act="attendance-landscape"]'), tab:window.__YS.V.tab, statsTab:window.__YS.V.statsTab, landscape:window.__YS.V.landscape};`);
+    assert(attRow.shot === '截图' && attRow.land === '横屏' && attRow.right <= 6 && !attRow.inHead, '出勤记录信息行右侧新增「横屏」按钮，选项卡行保持干净');
+    await ev(`document.querySelector('[data-act="attendance-landscape"]').click(); return true;`);
+    await sleep(150);
+    const attLand = await ev(`const v=document.querySelector('#landscape-root .landscape-view'); const c=window.__YS.DB.activeClass(); return {open:!!v, title:v?.querySelector('.landscape-title')?.textContent.trim(), className:c.name, shot:!!v?.querySelector('[data-act="shot-attendance"]'), exit:!!v?.querySelector('[data-act="landscape-exit"]'), rows:v?.querySelectorAll('.att-matrix tbody tr').length, stuRows:window.__YS.DB.classStudents(c.id).length, orient:window.__orientation.join(',')};`);
+    assert(attLand.open && attLand.title === attLand.className && attLand.shot && attLand.exit && attLand.rows === attLand.stuRows, '出勤记录进入横屏全屏，首行班级名 / 截图 / 返回，显示出勤统计表');
+    await takeShot('landscape-attendance', true);
+    await ev(`window.__dl=[]; document.querySelector('#landscape-root [data-act="shot-attendance"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('出勤统计'))`, '出勤横屏截图下载', 60);
+    const attLshot = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.attendanceShot(c.id,{landscape:true}); return {fn:r.filename, w:r.width, h:r.height, land:!!r.landscape, dl:window.__dl[window.__dl.length-1]}; })()`);
+    assert(attLshot.dl === attLshot.fn && attLshot.fn.endsWith('_出勤统计_横屏.png') && attLshot.w > attLshot.h && attLshot.land, '出勤横屏「截图」生成横版出勤统计图（宽 > 高）');
+    if (process.env.SHOT) {
+      const d = await ev(`return window.__YS.EX.attendanceShot(window.__YS.DB.activeClass().id,{landscape:true}).then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'attendance-shot-landscape.png'), Buffer.from(d.split(',')[1], 'base64'));
+    }
+    await ev(`document.querySelector('#landscape-root [data-act="landscape-exit"]').click(); return true;`);
+    await sleep(120);
+    await ev(`window.__dl=[]; document.querySelector('.stats-sub-row [data-act="shot-attendance"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('出勤统计'))`, '出勤竖屏截图下载', 60);
+    const attPshot = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.attendanceShot(c.id); return {fn:r.filename, w:r.width, land:!!r.landscape, dl:window.__dl[window.__dl.length-1]}; })()`);
+    assert(attPshot.dl === attPshot.fn && attPshot.fn.endsWith('_出勤统计.png') && !attPshot.land && attPshot.w === 750 && attPshot.w < attLshot.w, '出勤竖屏「截图」仍生成原竖版出勤统计长图，与横屏图区分');
     await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));

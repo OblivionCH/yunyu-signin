@@ -7,6 +7,7 @@
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
+  let hwJumpTimer = 0;
 
   const pad2 = n => String(n).padStart(2, '0');
   const shortTime = ts => {
@@ -34,14 +35,31 @@
   }
   function renderLandscape() {
     const c = DB.activeClass();
-    if (!c || !c.ojClassNo) return '';
+    if (!c) return '';
+    if (V.statsTab === 'attendance') {
+      const att = attendanceRows(c);
+      if (!att.sessions.length) return '';
+      return `<div class="landscape-view">
+        <div class="landscape-head">
+          <div class="landscape-title">${U.esc(c.name || '班级')}</div>
+          <div class="landscape-actions">
+            <button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="按横屏状态截图保存并唤起微信发送">截图</button>
+            <button type="button" class="mini-btn" data-act="landscape-exit" title="还原到竖屏">返回</button>
+          </div>
+        </div>
+        <div class="landscape-body">${renderAttendanceTable(att.sessions, att.rows)}</div>
+      </div>`;
+    }
+    if (!c.ojClassNo) return '';
     const report = OJ.homeworkReport(String(c.ojClassNo), c.id, V.hwSel);
+    const hasSnap = report.homeworks.some(h => h.hasSnapshot);
+    if (!hasSnap) return '';
     return `<div class="landscape-view">
       <div class="landscape-head">
         <div class="landscape-title">${U.esc(c.name || '班级')}</div>
         <div class="landscape-actions">
-          <button type="button" class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
-          <button type="button" class="mini-btn" data-act="detail-landscape-exit" title="还原到竖屏">返回</button>
+          <button type="button" class="mini-btn shot-card-btn" data-act="shot-matrix" title="按横屏状态截图保存并唤起微信发送">截图</button>
+          <button type="button" class="mini-btn" data-act="landscape-exit" title="还原到竖屏">返回</button>
         </div>
       </div>
       <div class="landscape-body">${renderDetailTable(report)}</div>
@@ -50,10 +68,12 @@
   function render() {
     const lr = $('#landscape-root');
     if (lr) {
-      const showLandscape = V.landscape && S.settings.teacherName && V.tab === 'stats' && V.statsTab === 'detail'
-        && DB.activeClass() && DB.activeClass().ojClassNo;
-      lr.innerHTML = showLandscape ? renderLandscape() : '';
-      if (!showLandscape && V.landscape) setLandscape(false);
+      const c = DB.activeClass();
+      const showLandscape = V.landscape && S.settings.teacherName && V.tab === 'stats' && c
+        && (V.statsTab === 'attendance' || V.statsTab === 'detail');
+      const html = showLandscape ? renderLandscape() : '';
+      lr.innerHTML = html;
+      if (!html && V.landscape) setLandscape(false);
     }
     if (!S.settings.teacherName) { renderSetup(); return; }
     document.body.classList.remove('setup-mode');
@@ -798,11 +818,11 @@
   }
 
   /* 课堂出勤：横向为签到日期，格内为当次签到情况；姓名后显示到课汇总「到课次数/总课次」 */
-  function renderStatsAttendance(c) {
+  const ATT_LABEL = { present: '到课', late: '迟到', early: '早退', leave: '请假', absent: '旷课', exempt: '免考勤', unmarked: '未标记', nodata: '—' };
+  function attendanceRows(c) {
     const stus = DB.classStudents(c.id);
     const sessions = S.sessions.filter(s => s.classId === c.id && s.status === 'finished')
       .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
-    const LABEL = { present: '到课', late: '迟到', early: '早退', leave: '请假', absent: '旷课', exempt: '免考勤', unmarked: '未标记', nodata: '—' };
     const rows = stus.map(st => {
       let present = 0, late = 0, leave = 0, absent = 0, unmarked = 0, sum = 0, n = 0;
       const cells = sessions.map(s => {
@@ -819,11 +839,26 @@
       const streak = (() => { let c2 = 0; for (let i = sessions.length - 1; i >= 0; i--) { if (DB.attOf(sessions[i].id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
       return { st, present, late, leave, absent, unmarked, attended, total: sessions.length, cells, rate: counted ? Math.round((present + late) / counted * 100) : null, avg: n ? (sum / n).toFixed(1) : '-', streak };
     });
+    return { stus, sessions, rows };
+  }
+  function renderAttendanceTable(sessions, rows) {
+    return `<div class="scroll-x"><table class="matrix-table att-matrix">
+      <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.map(x => `<tr>
+        <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))} · 总计 ${x.total} 次课，到课 ${x.attended} 次"><span class="att-mx-name">${U.stuNameHtml(x.st)}</span><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}">${x.attended}/${x.total}</span></div></td>
+        ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (ATT_LABEL[cell.k] || ''))}">${U.esc(ATT_LABEL[cell.k] || '—')}</span></td>`).join('')}
+      </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
+    </table></div>
+    <div class="mx-legend muted small"><span><i class="mx-dot done"></i>到课</span><span><i class="mx-dot partial"></i>迟到/早退</span><span><i class="mx-dot leave"></i>请假</span><span><i class="mx-dot none"></i>旷课</span><span><i class="mx-dot unmarked"></i>未标记</span></div>`;
+  }
+  function renderStatsAttendance(c) {
+    const { stus, sessions, rows } = attendanceRows(c);
     const avgRate = (() => { const r = rows.filter(x => x.rate != null); return r.length ? Math.round(r.reduce((a, b) => a + b.rate, 0) / r.length) : null; })();
     const warn = rows.filter(x => x.streak >= 2 || (x.rate != null && x.rate < 80));
     return `<div class="stats-sub-row">
       <div class="stats-sub">${sessions.length ? '横向为签到日期，格内为当次签到情况；姓名后为 <b>到课/总课次</b>（到课含迟到、早退）' : '完成第一次点名后，这里会汇总每位学生的到课率、请假与旷课情况。'}</div>
-      ${sessions.length ? '<button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="截图保存并唤起微信发送">截图</button>' : ''}
+      ${sessions.length ? `<button type="button" class="mini-btn shot-card-btn" data-act="shot-attendance" title="按当前横竖屏状态截图保存并唤起微信发送">截图</button>
+      <button type="button" class="mini-btn shot-card-btn" data-act="attendance-landscape" title="横屏全屏显示出勤统计表">横屏</button>` : ''}
     </div>
     <div class="stats-line">
       <div class="stat-pill s-ok"><b>${avgRate == null ? '-' : avgRate + '%'}</b><span>平均到课率</span></div>
@@ -842,15 +877,7 @@
     </div>` : ''}
     <div class="stats-section">
       <h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3>
-      ${sessions.length ? `
-      <div class="scroll-x"><table class="matrix-table att-matrix">
-        <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
-        <tbody>${rows.length ? rows.map(x => `<tr>
-          <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))} · 总计 ${x.total} 次课，到课 ${x.attended} 次"><span class="att-mx-name">${U.stuNameHtml(x.st)}</span><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}">${x.attended}/${x.total}</span></div></td>
-          ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (LABEL[cell.k] || ''))}">${U.esc(LABEL[cell.k] || '—')}</span></td>`).join('')}
-        </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
-      </table></div>
-      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>到课</span><span><i class="mx-dot partial"></i>迟到/早退</span><span><i class="mx-dot leave"></i>请假</span><span><i class="mx-dot none"></i>旷课</span><span><i class="mx-dot unmarked"></i>未标记</span></div>`
+      ${sessions.length ? renderAttendanceTable(sessions, rows)
       : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤统计。</div>'}
     </div>`;
   }
@@ -961,8 +988,10 @@
     const snapped = report.homeworks.filter(h => h.hasSnapshot);
     if (!snapped.length) return '<div class="empty">还没有已缓存的作业快照；到「课堂作业」同步后会生成做题详情。</div>';
     const order = snapped.map(h => h.hwId);
+    const activeHw = order.includes(V.hwSel) ? V.hwSel : '';
+    const colCls = hid => hid === activeHw ? ' class="col-active"' : '';
     return `<div class="scroll-x detail-scroll"><table class="matrix-table detail-table">
-      <thead><tr><th class="mx-name">学生</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
+      <thead><tr><th class="mx-name">学生</th>${snapped.map(h => `<th${colCls(h.hwId)}><button class="mx-hw${h.hwId === activeHw ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
       <tbody>${report.overall.map(x => {
         const rate = x.rate;
         const cls = rate == null ? '' : (rate < 50 ? ' low' : (rate >= 80 ? ' good' : ' mid'));
@@ -972,8 +1001,8 @@
           </button><div class="dt-meta">${x.bound ? `<span class="dt-hw ${cls}">作业 ${x.doneHw}/${x.totalHw}</span> · 题 ${x.solved}/${x.totalProblems}` : '未绑定 OJ 账号'}</div></td>
           ${order.map(hid => {
             const y = x.byHw.find(b => b.hwId === hid);
-            if (!x.bound || !y) return '<td><span class="mx-cell">—</span></td>';
-            return `<td><button class="mx-cell ${y.status}" data-act="hw-jump" data-id="${hid}" title="${U.esc(x.student.name || '未填姓名')} · ${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</button></td>`;
+            if (!x.bound || !y) return `<td${colCls(hid)}><span class="mx-cell">—</span></td>`;
+            return `<td${colCls(hid)}><button class="mx-cell ${y.status}" data-act="hw-jump" data-id="${hid}" title="${U.esc(x.student.name || '未填姓名')} · ${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</button></td>`;
           }).join('')}
         </tr>`;
       }).join('')}</tbody>
@@ -991,7 +1020,7 @@
         <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
       </div>
       ${renderDetailTable(report)}
-      <p class="stats-note">格内为完成题数/总题数；「完成作业」按全部题目通过计，部分完成计入完成题数但不计入完成作业。点姓名查看该生各次作业明细与未通过题目。</p>`;
+      <p class="stats-note">格内为完成题数/总题数；「完成作业」按全部题目通过计，部分完成计入完成题数但不计入完成作业。姓名下「作业 n/N」为该生个人完成率，顶部「平均完成率」为全班均值。点姓名查看该生各次作业明细与未通过题目。</p>`;
   }
 
   /* 单个学生 × 每次作业 的完成明细弹窗 */
@@ -1578,7 +1607,7 @@
         const c = DB.activeClass();
         if (!c) return;
         try {
-          const shot = await EX.matrixShot(c.id);
+          const shot = await EX.matrixShot(c.id, { landscape: V.landscape });
           await saveShotAndWechat(shot);
         } catch (e) { U.toast('截图失败：' + (e.message || e)); }
       }
@@ -1586,7 +1615,7 @@
         const c = DB.activeClass();
         if (!c) return;
         try {
-          const shot = await EX.attendanceShot(c.id);
+          const shot = await EX.attendanceShot(c.id, { landscape: V.landscape });
           await saveShotAndWechat(shot);
         } catch (e) { U.toast('截图失败：' + (e.message || e)); }
       }
@@ -1629,10 +1658,10 @@
         };
         inp.click();
       }
-      else if (a === 'stats-tab') { V.statsTab = el.dataset.key || 'attendance'; V.statsMsg = ''; if (V.landscape) setLandscape(false); render(); }
-      else if (a === 'detail-landscape') { setLandscape(true); render(); }
-      else if (a === 'detail-landscape-exit') { setLandscape(false); render(); }
-      else if (a === 'goto-oj') { V.tab = 'oj'; V.sub = null; render(); }
+      else if (a === 'stats-tab') { clearTimeout(hwJumpTimer); V.statsTab = el.dataset.key || 'attendance'; V.statsMsg = ''; if (V.landscape) setLandscape(false); render(); }
+      else if (a === 'detail-landscape' || a === 'attendance-landscape') { clearTimeout(hwJumpTimer); setLandscape(true); render(); }
+      else if (a === 'landscape-exit' || a === 'detail-landscape-exit') { clearTimeout(hwJumpTimer); setLandscape(false); render(); }
+      else if (a === 'goto-oj') { clearTimeout(hwJumpTimer); V.tab = 'oj'; V.sub = null; render(); }
       else if (a === 'hw-select') {
         V.hwSel = V.hwSel === id ? '' : id;
         V.statsMsg = '';
@@ -1643,10 +1672,23 @@
         }
       }
       else if (a === 'hw-jump') {
-        if (V.landscape) setLandscape(false);
-        V.statsTab = 'homework';
+        clearTimeout(hwJumpTimer);
         V.hwSel = String(id);
         V.statsMsg = '';
+        if (V.landscape) {
+          // 先在横屏表头与整列高亮所点作业，再退回竖屏展开「课堂作业」，视觉衔接更连贯
+          render();
+          hwJumpTimer = setTimeout(() => {
+            hwJumpTimer = 0;
+            setLandscape(false);
+            V.statsTab = 'homework';
+            render();
+            const item = document.querySelector(`.hw-item[data-hw="${id}"]`);
+            if (item) item.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }, 420);
+          return;
+        }
+        V.statsTab = 'homework';
         render();
         const item = document.querySelector(`.hw-item[data-hw="${id}"]`);
         if (item) item.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1796,6 +1838,7 @@
   let lastBackAt = 0;
   function handleBack() {
     try {
+      clearTimeout(hwJumpTimer); hwJumpTimer = 0;
       const mroot = document.getElementById('modal-root');
       if (mroot && mroot.children.length) { U.closeModal(); return 'handled'; }
       if (S.settings.teacherName) {
