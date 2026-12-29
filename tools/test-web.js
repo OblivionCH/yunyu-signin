@@ -641,7 +641,7 @@ const server = http.createServer((req, res) => {
     assert(statSync.probs.join('|') === 'A:加法,B:减法|A:乘法', '题目编号与标题以题目列表页为准写入本机（每个作业保留序号+标题）');
     assert(statSync.rowsUi === 2 && statSync.hwNames[0] === '12.20 作业' && statSync.hwNames[1] === '12.13 作业', '统计页列出该班全部作业（按时间倒序）');
     assert(statSync.msg.includes('2/2'), '同步结果提示本次拉取的作业数');
-    assert(await ev(`return !document.querySelector('.hw-detail') && document.querySelectorAll('.hw-item').length === 2 && !!document.querySelector('.sum-card') && !document.querySelector('.sum-table')`), '默认只列作业条目（不自动展开详情），汇总改为卡片式列表');
+    assert(await ev(`const segs=[...document.querySelectorAll('.hw-panel .hw-seg .seg')].map(x=>x.textContent.trim()); return !document.querySelector('.hw-detail') && document.querySelectorAll('.hw-item').length === 2 && document.querySelectorAll('.hw-panel').length === 1 && segs.join('|')==='全部作业|学生汇总|完成矩阵' && document.querySelector('.hw-seg .seg.active')?.textContent.trim()==='全部作业' && !document.querySelector('.sum-card') && !document.querySelector('.matrix-table') && !document.querySelector('.sum-table')`), '作业完成的三个卡片合并为一个卡片：选项卡 全部作业|学生汇总|完成矩阵，默认展示全部作业');
     await takeShot('stats-list');
     const inc = await ev(`return window.__YS.OJ.syncAllRanks('307', { fetchList:false })`);
     assert(inc.ok && inc.targets === 0 && inc.synced === 0, '已缓存的作业不重复拉取（增量只补缺）');
@@ -672,6 +672,9 @@ const server = http.createServer((req, res) => {
     assert(rep.byHw0.join('|') === '12.20 作业:none:0/1|12.13 作业:done:2/2', '单个学生每次作业的完成状态与题数（张三丰：12.20 未完成 0/1，12.13 全部完成 2/2）');
     assert(rep.missed.length === 1 && rep.missed[0] === 'A乘法', '可定位学生未通过的题目编号与标题（张三丰未通过 A 乘法）');
 
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="matrix"]').click(); return true;`);
+    await sleep(180);
+    assert(await ev(`return window.__YS.V.hwTab === 'matrix' && document.querySelector('.hw-seg .seg.active')?.textContent.trim()==='完成矩阵' && !!document.querySelector('.hw-panel .matrix-table') && !document.querySelector('.hw-list') && !document.querySelector('.sum-list') && document.querySelectorAll('.hw-panel').length === 1`), '切到「完成矩阵」选项卡：同一卡片内只显示矩阵，作业列表与汇总隐藏');
     const mx = await ev(`const t=document.querySelector('.matrix-table'); return {rows:t?[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\\s+/g,' ').trim())):[], hwHeads:t?[...t.querySelectorAll('.mx-hw')].map(x=>x.textContent):[]};`);
     assert(mx.rows.length === 2 && mx.hwHeads.join(',') === '12.20 作业,12.13 作业', '学生 × 作业 完成矩阵列出学生与各次作业列');
     assert(mx.rows[0].slice(1, 3).join(',') === '0/1,2/2' && mx.rows[1].slice(1, 3).join(',') === '0/1,1/2', '矩阵格子为每次作业完成题数/总题数（张三丰 0/1、2/2；李四改 0/1、1/2）');
@@ -681,10 +684,12 @@ const server = http.createServer((req, res) => {
     await takeShot('stats-matrix');
     await ev(`document.querySelector('.matrix-table .mx-hw[data-id="9002"]').click(); return true;`);
     await sleep(300);
-    assert(await ev(`return window.__YS.V.hwSel === '9002' && !!document.querySelector('.hw-item[data-hw="9002"] .hw-detail') && !document.querySelector('.hw-item[data-hw="9001"] .hw-detail')`), '点矩阵里的作业名，在上方列表就地展开该次作业');
+    assert(await ev(`return window.__YS.V.hwSel === '9002' && window.__YS.V.hwTab === 'list' && document.querySelector('.hw-seg .seg.active')?.textContent.trim()==='全部作业' && !!document.querySelector('.hw-item[data-hw="9002"] .hw-detail') && !document.querySelector('.hw-item[data-hw="9001"] .hw-detail')`), '点矩阵里的作业名，自动切回「全部作业」并在列表就地展开该次作业');
     await ev(`document.querySelector('.hw-row[data-id="9001"]').click(); return true;`);
     await sleep(250);
     assert(await ev(`return window.__YS.V.hwSel === '9001' && !!document.querySelector('.hw-item[data-hw="9001"] .hw-detail')`), '再点 12.13 作业恢复展开');
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="matrix"]').click(); return true;`);
+    await sleep(180);
     await ev(`document.querySelector('.matrix-table').scrollIntoView({block:'center'}); return true;`);
     await sleep(120);
     await ev(`document.querySelector('.matrix-table [data-act="stu-hw"]').click(); return true;`);
@@ -696,6 +701,9 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-close]').click();`);
     await sleep(120);
 
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="summary"]').click(); return true;`);
+    await sleep(180);
+    assert(await ev(`return window.__YS.V.hwTab === 'summary' && document.querySelector('.hw-seg .seg.active')?.textContent.trim()==='学生汇总' && !!document.querySelector('.sum-list') && !document.querySelector('.hw-list') && !document.querySelector('.matrix-table') && document.querySelectorAll('.hw-panel').length === 1`), '切到「学生汇总」选项卡：同一卡片内只显示汇总列表');
     await ev(`document.querySelector('.sum-list').scrollIntoView({block:'center'}); return true;`);
     await sleep(150);
     const overall = await ev(`return [...document.querySelectorAll('.sum-row')].map(r=>r.textContent.replace(/\\s+/g,' ').trim())`);
@@ -705,6 +713,8 @@ const server = http.createServer((req, res) => {
     await takeShot('stats-summary');
 
     /* 重拉门槛：已有快照的单项重拉需确认 */
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="list"]').click(); return true;`);
+    await sleep(180);
     await ev(`document.querySelector('.hw-detail').scrollIntoView({block:'start'}); return true;`);
     await sleep(120);
     await ev(`document.querySelector('[data-act="hw-sync-one"]').click();`);
@@ -749,7 +759,13 @@ const server = http.createServer((req, res) => {
     await takeShot('stats-attendance');
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]').click();`);
     await sleep(120);
-    assert(await ev(`return !!document.querySelector('.hw-list') && !!document.querySelector('.hw-detail') && !!document.querySelector('.sum-row') && !!document.querySelector('.matrix-table')`), '切回作业完成后视图保持');
+    assert(await ev(`return window.__YS.V.hwTab === 'list' && !!document.querySelector('.hw-panel .hw-list') && !!document.querySelector('.hw-panel .hw-detail') && !document.querySelector('.sum-list')`), '切回作业完成后保持上次「全部作业」选项卡与展开的作业详情');
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="summary"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('.hw-panel .sum-row') && document.querySelectorAll('.hw-panel').length === 1 && !document.querySelector('.matrix-table')`), '同一卡片切换到学生汇总，数据保持');
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="matrix"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('.hw-panel .matrix-table') && document.querySelector('.hw-seg .seg.active')?.textContent.trim()==='完成矩阵' && document.querySelectorAll('.hw-panel').length === 1`), '同一卡片切换到完成矩阵，数据保持');
 
     console.log('20. 更新链路自检（清单并行回退 / 镜像实测排序与卡死兜底 / 新图标）');
     await ev(`localStorage.setItem('signin_mirrors', JSON.stringify([
@@ -811,7 +827,9 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`document.querySelector('[data-act="stats-sub"][data-key="homework"]')?.click(); return true;`);
     await sleep(150);
-    assert(await ev(`const btn=document.querySelector('.matrix-card .card-t [data-act="shot-matrix"]'); return !!btn && btn.textContent.trim()==='截图'`), '矩阵卡片标题行右侧有「截图」按钮');
+    await ev(`document.querySelector('[data-act="hw-tab"][data-key="matrix"]')?.click(); return true;`);
+    await sleep(150);
+    assert(await ev(`const btn=document.querySelector('.hw-panel .hw-panel-head [data-act="shot-matrix"]'); const head=document.querySelector('.hw-panel .hw-panel-head'); return !!btn && btn.textContent.trim()==='截图' && head && Math.abs(head.getBoundingClientRect().right - btn.getBoundingClientRect().right) < 14 && !document.querySelector('.matrix-card .card-t [data-act="shot-matrix"]')`), '完成矩阵选项卡标题行右侧有「截图」按钮');
     await ev(`window.__dl=[]; return true;`);
     await ev(`document.querySelector('[data-act="shot-matrix"]').click(); return true;`);
     await wait(`window.__dl.some(n=>n.includes('作业完成矩阵'))`, '矩阵截图下载', 60);

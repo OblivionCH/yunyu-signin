@@ -2,7 +2,7 @@
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
-    statsSub: 'attendance', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
+    statsSub: 'attendance', hwTab: 'list', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -854,6 +854,28 @@
         ${open ? renderHwDetail(h) : ''}
       </div>`;
     }).join('');
+    const snapped = hws.filter(h => h.hasSnapshot);
+    const hwTab = ['list', 'summary', 'matrix'].includes(V.hwTab) ? V.hwTab : 'list';
+    let hwSub = '';
+    let hwBody = '';
+    if (hwTab === 'summary') {
+      hwSub = `基于已缓存 ${report.snapCount}/${report.totalHw} 项 · 共 ${report.totals.problems} 题`;
+      hwBody = renderHwSummary(report);
+    } else if (hwTab === 'matrix') {
+      hwSub = '格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细';
+      hwBody = renderHwMatrix(report) || '<div class="empty">还没有已缓存的作业快照；同步作业后会生成完成矩阵。</div>';
+    } else {
+      hwSub = `${hws.length} 项 · 点条目展开完成情况`;
+      hwBody = `<div class="hw-list">${hwHtml}</div>${report.problemStats.length ? `<details class="section-fold prob-overview">
+      <summary><span class="sf-main"><b>题目通过率总览</b><span class="muted small" style="font-weight:400">${report.problemStats.length} 道题 · 按通过率从低到高</span></span></summary>
+      <div class="fold-body">${report.problemStats.map(p => `<div class="pstat-row${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
+        <span class="prob-tag${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">${U.esc(p.short)}</span>
+        <span class="pstat-main"><span class="pstat-title">${U.esc(p.title)}</span><span class="hw-meta">${U.esc(p.hwName)} · 编号 ${U.esc(p.index)}</span>
+          <span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
+        <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
+      </div>`).join('')}</div>
+    </details>` : ''}`;
+    }
     return `<div class="card sync-card">
       <div class="row-between" style="align-items:flex-start">
         <div class="grow">
@@ -874,21 +896,18 @@
         <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有作业数据</p>
         <p class="muted small">${native ? '点上方「同步作业与完成情况」，读取该班作业列表，并逐项保存题目编号/标题与每名学生的完成情况。' : '在 APK 内同步后，这里会列出该班全部作业及每次作业的完成情况。'}</p>
       </div>` : `
-    <div class="card hw-card">
-      <h3 class="card-t">全部作业 <span class="muted small">${hws.length} 项 · 点条目展开完成情况</span></h3>
-      <div class="hw-list">${hwHtml}</div>
-    </div>
-    ${renderHwSummary(report)}
-    ${renderHwMatrix(report)}
-    ${report.problemStats.length ? `<details class="section-fold prob-overview">
-      <summary><span class="sf-main"><b>题目通过率总览</b><span class="muted small" style="font-weight:400">${report.problemStats.length} 道题 · 按通过率从低到高</span></span></summary>
-      <div class="fold-body">${report.problemStats.map(p => `<div class="pstat-row${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
-        <span class="prob-tag${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">${U.esc(p.short)}</span>
-        <span class="pstat-main"><span class="pstat-title">${U.esc(p.title)}</span><span class="hw-meta">${U.esc(p.hwName)} · 编号 ${U.esc(p.index)}</span>
-          <span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
-        <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
-      </div>`).join('')}</div>
-    </details>` : ''}`}`;
+    <div class="card hw-panel">
+      <div class="hw-panel-head">
+        <div class="seg-tabs hw-seg">
+          <button class="seg ${hwTab === 'list' ? 'active' : ''}" data-act="hw-tab" data-key="list">全部作业</button>
+          <button class="seg ${hwTab === 'summary' ? 'active' : ''}" data-act="hw-tab" data-key="summary">学生汇总</button>
+          <button class="seg ${hwTab === 'matrix' ? 'active' : ''}" data-act="hw-tab" data-key="matrix">完成矩阵</button>
+        </div>
+        ${hwTab === 'matrix' && snapped.length ? '<button class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>' : ''}
+      </div>
+      <div class="hw-panel-sub muted small">${hwSub}</div>
+      ${hwBody}
+    </div>`}`;
   }
 
   function renderHwDetail(h) {
@@ -928,9 +947,7 @@
   /* 学生作业汇总（全部基于本机已缓存的作业快照） */
   function renderHwSummary(report) {
     const pct = n => n == null ? '-' : n + '%';
-    return `<div class="card sum-card">
-      <h3 class="card-t">学生作业汇总 <span class="muted small">基于已缓存 ${report.snapCount}/${report.totalHw} 项 · 共 ${report.totals.problems} 题</span></h3>
-      <div class="stats-line">
+    return `<div class="stats-line">
         <div class="stat-pill s-ok"><b>${report.snapCount}/${report.totalHw}</b><span>已缓存作业</span></div>
         <div class="stat-pill s-leave"><b>${report.totals.problems}</b><span>总题数</span></div>
         <div class="stat-pill s-none"><b>${U.esc(report.totals.avgSolved)}</b><span>人均完成题</span></div>
@@ -948,8 +965,7 @@
           ${x.bound ? `<button class="link-btn sm" data-act="stu-hw" data-id="${x.student.id}">明细</button>` : ''}
         </div>`;
       }).join('') : '<div class="empty">暂无学生</div>'}</div>
-      <p class="stats-note">「完成作业」按全部题目通过计；部分完成计入完成题数，但不计入完成作业数。</p>
-    </div>`;
+      <p class="stats-note">「完成作业」按全部题目通过计；部分完成计入完成题数，但不计入完成作业数。</p>`;
   }
 
   /* 学生 × 作业 完成矩阵：每格 = 该次作业完成题数 / 该次作业总题数 */
@@ -957,12 +973,7 @@
     const snapped = report.homeworks.filter(h => h.hasSnapshot);
     if (!snapped.length) return '';
     const order = snapped.map(h => h.hwId);
-    return `<div class="card matrix-card">
-      <h3 class="card-t">学生 × 作业 完成矩阵
-        <button class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
-      </h3>
-      <div class="muted small card-hint">格内为完成题数/总题数 · 点作业名或格子展开该次作业，点姓名看该生明细</div>
-      <div class="scroll-x"><table class="matrix-table">
+    return `<div class="scroll-x"><table class="matrix-table">
         <thead><tr><th class="mx-name">姓名</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
         <tbody>${report.overall.map(x => `<tr>
           <td class="mx-name"><button class="mx-stu" data-act="stu-hw" data-id="${x.student.id}" title="查看该学生每次作业明细">${U.stuNameHtml(x.student)}</button></td>
@@ -973,8 +984,7 @@
           }).join('')}
         </tr>`).join('')}</tbody>
       </table></div>
-      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>全部完成</span><span><i class="mx-dot partial"></i>部分完成</span><span><i class="mx-dot none"></i>未完成</span></div>
-    </div>`;
+      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>全部完成</span><span><i class="mx-dot partial"></i>部分完成</span><span><i class="mx-dot none"></i>未完成</span></div>`;
   }
 
   /* 单个学生 × 每次作业 的完成明细弹窗 */
@@ -1597,6 +1607,7 @@
         inp.click();
       }
       else if (a === 'stats-sub') { V.statsSub = el.dataset.key; V.statsMsg = ''; render(); }
+      else if (a === 'hw-tab') { V.hwTab = el.dataset.key || 'list'; render(); }
       else if (a === 'goto-oj') { V.tab = 'oj'; V.sub = null; render(); }
       else if (a === 'hw-select') {
         V.hwSel = V.hwSel === id ? '' : id;
@@ -1608,6 +1619,7 @@
         }
       }
       else if (a === 'hw-jump') {
+        V.hwTab = 'list';
         V.hwSel = String(id);
         V.statsMsg = '';
         render();

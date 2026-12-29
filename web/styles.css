@@ -546,3 +546,9 @@ th{color:var(--sub);font-weight:500;white-space:nowrap}
 .sf-dd-opt.active{background:var(--primary-soft);color:var(--primary);font-weight:700}
 .sf-note{margin:10px 2px 0;padding:8px 10px;border-radius:10px;background:#f2f7ff;color:#5b78a8;font-size:11.5px;line-height:1.55}
 .delete-stu-btn{margin-top:14px;min-height:40px;background:#fff;border:1px dashed #f0bdbd;color:var(--red);box-shadow:none}
+
+/* ---------- 作业完成：三卡合并为单卡选项卡 ---------- */
+.hw-panel-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.hw-seg{flex:1;margin:0;grid-template-columns:repeat(3,1fr)}
+.hw-seg .seg{height:34px;font-size:12.5px}
+.hw-panel-sub{margin:0 0 10px;line-height:1.45}
