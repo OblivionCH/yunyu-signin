@@ -103,10 +103,10 @@ const server = http.createServer((req, res) => {
       throw new Error('等待超时: ' + label + ' 状态=' + JSON.stringify(dbg) + ' 错误=' + JSON.stringify(errors));
     };
     await wait('document.querySelector("#su-name")', '首次引导页');
-    const takeShot = async name => {
+    const takeShot = async (name, land) => {
       if (!process.env.SHOT) return;
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
-      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await send('Emulation.setDeviceMetricsOverride', land ? { width: 844, height: 390, deviceScaleFactor: 2, mobile: true } : { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await sleep(100);
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(ROOT, '.shots', name + '.png'), Buffer.from(shot.result.data, 'base64'));
@@ -678,7 +678,7 @@ const server = http.createServer((req, res) => {
     const mx = await ev(`const t=document.querySelector('.matrix-table'); return {rows:t?[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\\s+/g,' ').trim())):[], hwHeads:t?[...t.querySelectorAll('.mx-hw')].map(x=>x.textContent):[]};`);
     assert(mx.rows.length === 2 && mx.hwHeads.join(',') === '12.20 作业,12.13 作业', '学生 × 作业 完成矩阵列出学生与各次作业列');
     assert(mx.rows[0].slice(1, 3).join(',') === '0/1,2/2' && mx.rows[1].slice(1, 3).join(',') === '0/1,1/2', '矩阵格子为每次作业完成题数/总题数（张三丰 0/1、2/2；李四改 0/1、1/2）');
-    assert(await ev(`const pills=[...document.querySelectorAll('.stats-panel .stats-line .stat-pill b')].map(x=>x.textContent.trim()); return !!document.querySelector('.mx-legend') && pills.join('|')==='2/2|3|1.5|25%' && document.querySelector('.detail-table tbody tr').textContent.includes('50%')`), '做题详情顶部保留 4 项全局汇总，姓名列合并展示完成率与作业/题数');
+    assert(await ev(`const pills=[...document.querySelectorAll('.stats-panel .stats-line .stat-pill b')].map(x=>x.textContent.trim()); return !!document.querySelector('.mx-legend') && pills.join('|')==='2/2|3|1.5|25%' && !document.querySelector('.dt-rate') && !!document.querySelector('.dt-hw') && document.querySelector('.detail-table thead th').textContent.trim()==='学生' && document.querySelector('.detail-table tbody tr').textContent.includes('作业 1/2')`), '做题详情顶部保留 4 项全局汇总，姓名列去掉百分比徽标只留作业/题数');
     await ev(`document.querySelector('.matrix-table').scrollIntoView({block:'center'}); return true;`);
     await sleep(150);
     await takeShot('stats-matrix');
@@ -702,9 +702,9 @@ const server = http.createServer((req, res) => {
     await sleep(120);
 
     const overall = await ev(`return [...document.querySelectorAll('.detail-table tbody tr')].map(r=>r.textContent.replace(/\\s+/g,' ').trim())`);
-    assert(overall.length === 2, '做题详情单表列出全部学生（姓名含完成率与作业/题数汇总）');
-    assert(overall[0].includes('张三丰') && overall[0].includes('50%') && overall[0].includes('作业 1/2') && overall[0].includes('题 2/3'), '做题详情：张三丰 作业 1/2、题 2/3、50%，与矩阵同行');
-    assert(overall[1].includes('李四改') && overall[1].includes('0%') && overall[1].includes('作业 0/2') && overall[1].includes('题 1/3'), '做题详情：李四改 作业 0/2、题 1/3、0%，与矩阵同行');
+    assert(overall.length === 2, '做题详情单表列出全部学生（姓名下为作业/题数汇总，无百分比）');
+    assert(overall[0].includes('张三丰') && !overall[0].includes('50%') && overall[0].includes('作业 1/2') && overall[0].includes('题 2/3'), '做题详情：张三丰 作业 1/2、题 2/3，与矩阵同行，不再重复显示 50%');
+    assert(overall[1].includes('李四改') && !overall[1].includes('0%') && overall[1].includes('作业 0/2') && overall[1].includes('题 1/3'), '做题详情：李四改 作业 0/2、题 1/3，与矩阵同行，不再重复显示 0%');
     await takeShot('stats-summary');
 
     /* 重拉门槛：已有快照的单项重拉需确认 */
@@ -822,7 +822,7 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`document.querySelector('[data-act="stats-tab"][data-key="detail"]')?.click(); return true;`);
     await sleep(150);
-    assert(await ev(`const btn=document.querySelector('.stats-sub-row [data-act="shot-matrix"]'); const row=btn?.closest('.stats-sub-row'); return !!btn && btn.textContent.trim()==='截图' && row && Math.abs(row.getBoundingClientRect().right - btn.getBoundingClientRect().right) < 14 && !document.querySelector('.stats-head [data-act="shot-matrix"]')`), '做题详情的信息行右侧有「截图」按钮，选项卡行保持干净');
+    assert(await ev(`const row=document.querySelector('.stats-sub-row'); const bs=row?[...row.querySelectorAll('.mini-btn')]:[]; const land=row?.querySelector('[data-act="detail-landscape"]'); return bs.length===2 && bs[0].textContent.trim()==='截图' && land && land.textContent.trim()==='横屏' && Math.abs(row.getBoundingClientRect().right - land.getBoundingClientRect().right) < 14 && !document.querySelector('.stats-head [data-act="shot-matrix"]')`), '做题详情的信息行右侧并排「截图」「横屏」按钮，选项卡行保持干净');
     await ev(`window.__dl=[]; return true;`);
     await ev(`document.querySelector('[data-act="shot-matrix"]').click(); return true;`);
     await wait(`window.__dl.some(n=>n.includes('做题详情'))`, '矩阵截图下载', 60);
@@ -1271,6 +1271,43 @@ const server = http.createServer((req, res) => {
     assert(fp.first.ok && fp.first.n === 2 && fp.err2 === 'NEED_LOGIN', '静默抓取遇未登录先恢复凭证重试一次；服务端会话真过期则提示重新登录');
     const rm = await ev(`return (async()=>{ await window.__YS.OJ.removeAccount('newbie'); return {clears:window.__pwClear.map(x=>x.user), left:window.__YS.OJ.listAccounts().map(x=>x.name)}; })()`);
     assert(rm.clears.includes('newbie') && !rm.left.includes('newbie'), '删除账号凭证同时清除本机加密密码');
+
+    console.log('29. 做题详情横屏全屏与返回键逐级折叠');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, c=DB.state.classes.find(x=>x.ojClassNo==='307');
+      DB.state.ui.activeClassId=c.id; await DB.saveUi();
+      window.__orientation=[];
+      window.Capacitor.Plugins=window.Capacitor.Plugins||{};
+      window.Capacitor.Plugins.SigninNative={ setOrientation: async o=>{ window.__orientation.push(o.landscape); return {ok:true}; } };
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='detail'; window.__YS.V.hwSel=''; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(150);
+    await ev(`document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
+    await sleep(150);
+    const land = await ev(`const v=document.querySelector('#landscape-root .landscape-view'); const h=v?.querySelector('.landscape-head'); const b=v?.querySelector('.landscape-body'); const c=window.__YS.DB.activeClass(); return {open:!!v, nativeClass:document.body.classList.contains('landscape-native'), orient:window.__orientation, title:h?.querySelector('.landscape-title')?.textContent.trim(), className:c.name, shot:!!h?.querySelector('[data-act="shot-matrix"]'), exit:!!h?.querySelector('[data-act="detail-landscape-exit"]'), rows:b?.querySelectorAll('.detail-table tbody tr').length, stuRows:window.__YS.DB.classStudents(c.id).length, noRate:!b?.querySelector('.dt-rate'), hw:!!b?.querySelector('.dt-hw'), headFirst:h?.children[0]?.className};`);
+    assert(land.open && land.nativeClass && land.orient.join(',') === 'true' && land.title === land.className && land.shot && land.exit, '点「横屏」进入全屏横屏，原生锁定横屏，首行显示班级名、截图、返回');
+    assert(land.rows === land.stuRows && land.noRate && land.hw, '横屏表格显示全部学生，姓名列同样去掉百分比只留作业/题数');
+    await takeShot('landscape-view', true);
+    await ev(`window.__dl=[]; return true;`);
+    await ev(`document.querySelector('#landscape-root [data-act="shot-matrix"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('做题详情'))`, '横屏视图截图下载', 60);
+    assert(await ev(`return window.__dl[window.__dl.length-1].endsWith('做题详情.png')`), '横屏首行的「截图」同样生成做题详情长图');
+    const back1 = await ev(`return window.__ysHandleBack();`);
+    assert(back1 === 'handled' && await ev(`return !document.querySelector('#landscape-root .landscape-view') && !document.body.classList.contains('landscape-open') && window.__orientation.join(',') === 'true,false'`), '横屏下系统返回键先还原竖屏，不直接离开统计页');
+    await ev(`document.querySelector('[data-act="detail-landscape"]').click(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('#landscape-root [data-act="detail-landscape-exit"]').click(); return true;`);
+    await sleep(120);
+    assert(await ev(`return !document.querySelector('#landscape-root .landscape-view') && window.__orientation.join(',') === 'true,false,true,false'`), '横屏首行「返回」按钮还原竖屏并退出全屏');
+    await ev(`window.__YS.V.statsTab='homework'; window.__YS.V.hwSel='9001'; window.__YS.render(); return true;`);
+    await sleep(150);
+    assert(await ev(`return !!document.querySelector('.hw-item[data-hw="9001"] .hw-detail')`), '课堂作业里展开某次作业详情');
+    const back2 = await ev(`return window.__ysHandleBack();`);
+    assert(back2 === 'handled' && await ev(`return window.__YS.V.statsTab==='homework' && window.__YS.V.hwSel==='' && !document.querySelector('.hw-detail') && !!document.querySelector('.hw-row[data-id="9001"]')`), '展开作业时按系统返回键回到折叠状态，仍停留在课堂作业');
+    const back3 = await ev(`return window.__ysHandleBack();`);
+    assert(back3 === 'handled' && await ev(`return window.__YS.V.tab==='home'`), '已折叠时再按返回键回到点名首页');
+    await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

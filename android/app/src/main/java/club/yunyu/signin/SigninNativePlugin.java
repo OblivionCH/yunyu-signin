@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -96,6 +97,25 @@ public class SigninNativePlugin extends Plugin {
             ret.put("bottom", 0);
         }
         call.resolve(ret);
+    }
+
+    /* 做题详情横屏全屏：锁定 Activity 方向为横屏 / 还原竖屏，AndroidManifest 已声明 configChanges，
+     * 旋转不会重建 WebView，网页层只需重算安全区并铺满横屏表格。 */
+    @PluginMethod
+    public void setOrientation(PluginCall call) {
+        boolean landscape = call.getBoolean("landscape", false);
+        try {
+            Activity act = getActivity();
+            if (act == null) { call.reject("Activity 未就绪"); return; }
+            act.runOnUiThread(() -> act.setRequestedOrientation(
+                landscape ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("landscape", landscape);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("切换屏幕方向失败", e);
+        }
     }
 
     /* 签到情况截图：保存为 PNG（Android 10+ 写入相册 Pictures/云屿签到，旧系统写入应用图片目录并通知相册扫描） */

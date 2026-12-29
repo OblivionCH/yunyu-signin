@@ -410,10 +410,10 @@ window.EX = (() => {
     const icon = await loadShotIcon();
     const PAD = 24, HEAD_H = 196, HEAD_ROW_H = 64, ROW_H = 64, FOOT_H = 98;
     const n = hws.length, minHwW = 116;
-    let W, nameW = 176, hwW;
+    let W, nameW = 148, hwW;
     if (n <= 4) { W = 750; hwW = ((W - PAD * 2) - 32 - 18 - nameW) / n; }
     else { hwW = minHwW; W = PAD * 2 + 32 + 18 + nameW + n * hwW; }
-    if (n === 1) nameW = 160;
+    if (n === 1) nameW = 140;
     const CARD_X = PAD, CARD_W = W - PAD * 2, TBL_X = CARD_X + 16;
     const headerBottom = PAD + HEAD_H;
     const infoTop = headerBottom + 20;
@@ -468,13 +468,13 @@ window.EX = (() => {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#7B879B';
     ctx.font = SHOT_FONT(400, 19);
-    ctx.fillText(shotFit(ctx, '格内为完成题数/总题数 · 姓名下为汇总 · 绿=全部，黄=部分，红=未完成', CARD_W - 40), CARD_X + 20, infoTop + 10);
+    ctx.fillText(shotFit(ctx, '格内为完成题数/总题数 · 姓名下为作业/题数 · 绿=全部，黄=部分，红=未完成', CARD_W - 40), CARD_X + 20, infoTop + 10);
 
     // 表头
     ctx.fillStyle = '#EEF4FF';
     shotRoundRect(ctx, TBL_X, tableTop, CARD_W - 32, HEAD_ROW_H, 14); ctx.fill();
     ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(600, 20); ctx.textAlign = 'left';
-    ctx.fillText('学生 / 完成率', TBL_X + 12, tableTop + HEAD_ROW_H / 2 + 1);
+    ctx.fillText('学生', TBL_X + 12, tableTop + HEAD_ROW_H / 2 + 1);
     ctx.textAlign = 'center'; ctx.fillStyle = '#1D4ED8'; ctx.font = SHOT_FONT(600, 19);
     hws.forEach((h, i) => {
       const cx = TBL_X + nameW + i * hwW + hwW / 2;
@@ -492,7 +492,7 @@ window.EX = (() => {
       ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(600, 20);
       ctx.fillText(shotFit(ctx, U.stuName(x.student), nameW - 14), TBL_X + 12, ry + 22);
       ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 16);
-      const smeta = x.bound ? `作业${x.doneHw}/${x.totalHw} · 题${x.solved}/${x.totalProblems} · ${x.rate == null ? '—' : x.rate + '%'}` : '未关联 OJ';
+      const smeta = x.bound ? `作业 ${x.doneHw}/${x.totalHw} · 题 ${x.solved}/${x.totalProblems}` : '未关联 OJ';
       ctx.fillText(shotFit(ctx, smeta, nameW - 14), TBL_X + 12, ry + 47);
       hws.forEach((h, i) => {
         const y = x.byHw.find(b => b.hwId === h.hwId);

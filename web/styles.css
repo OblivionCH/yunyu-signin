@@ -562,11 +562,25 @@ th{color:var(--sub);font-weight:500;white-space:nowrap}
 .stats-panel .att-list .att-row:first-child{padding-top:2px}
 .stats-panel .prob-overview{margin-top:10px;border-radius:13px;box-shadow:none}
 .detail-scroll{margin-top:9px}
-.detail-table td.mx-name{min-width:116px;padding:8px 6px 8px 10px}
-.dt-stu{display:flex;align-items:center;gap:4px;width:100%;padding:0;text-align:left}
-.dt-name{flex:none;max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650;color:var(--primary)}
-.dt-rate{flex:none;padding:1px 5px;border-radius:6px;font-size:10px;font-weight:700;line-height:1.45;font-variant-numeric:tabular-nums;background:var(--gray-soft);color:var(--sub)}
-.dt-rate.good{background:var(--green-soft);color:var(--green)}
-.dt-rate.mid{background:var(--amber-soft);color:var(--amber)}
-.dt-rate.low{background:var(--red-soft);color:var(--red)}
+.detail-table td.mx-name{min-width:98px;padding:7px 5px 7px 9px}
+.dt-stu{display:block;width:100%;padding:0;text-align:left}
+.dt-name{display:block;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650;color:var(--primary)}
 .dt-meta{font-size:10px;color:var(--sub);line-height:1.35;margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dt-hw{font-weight:700;color:var(--sub);padding:1px 4px;border-radius:5px;background:var(--gray-soft)}
+.dt-hw.good{background:var(--green-soft);color:var(--green)}
+.dt-hw.mid{background:var(--amber-soft);color:var(--amber)}
+.dt-hw.low{background:var(--red-soft);color:var(--red)}
+
+/* ---------- 做题详情：横屏全屏表格 ---------- */
+.landscape-view{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;background:var(--bg);padding:calc(var(--safe-top) + 8px) 12px calc(var(--safe-bottom) + 8px);box-sizing:border-box}
+.landscape-head{display:flex;align-items:center;gap:8px;flex:none;margin-bottom:8px;padding:0 2px}
+.landscape-title{flex:1;min-width:0;font-size:15px;font-weight:750;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.landscape-actions{display:flex;gap:6px;flex:none}
+.landscape-body{flex:1;min-height:0;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px 10px;box-shadow:0 4px 16px rgba(15,23,42,.05)}
+.landscape-body .detail-scroll{margin-top:0;overflow:visible}
+.landscape-body .matrix-table th,.landscape-body .matrix-table td{padding:10px 9px;font-size:12.5px}
+.landscape-body .mx-cell{min-width:48px;padding:5px 10px;font-size:12.5px}
+.landscape-body .matrix-table thead th{position:sticky;top:0;z-index:2}
+.landscape-body .matrix-table thead th:first-child{z-index:3}
+/* 浏览器预览（无原生方向锁）用 CSS 旋转模拟横屏；APK 内由原生锁定真实横屏，不走旋转 */
+body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;width:100vh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center center}

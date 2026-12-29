@@ -2,7 +2,8 @@
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
-    statsTab: 'attendance', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0 };
+    statsTab: 'attendance', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
+    landscape: false, landscapeNative: false };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -15,7 +16,45 @@
     return (ds === U.today() ? '' : pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ') + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   };
 
+  function applyLandscapeClass() {
+    document.body.classList.toggle('landscape-open', V.landscape);
+    document.body.classList.toggle('landscape-native', V.landscape && V.landscapeNative);
+    document.body.classList.toggle('landscape-rotate', V.landscape && !V.landscapeNative);
+  }
+  function setLandscape(on) {
+    V.landscape = !!on;
+    const np = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SigninNative;
+    const hasNative = !!(np && typeof np.setOrientation === 'function');
+    V.landscapeNative = V.landscape && hasNative;
+    applyLandscapeClass();
+    if (hasNative) {
+      const fail = () => { if (V.landscape) { V.landscapeNative = false; applyLandscapeClass(); } };
+      try { Promise.resolve(np.setOrientation({ landscape: V.landscape })).catch(fail); } catch (_) { fail(); }
+    }
+  }
+  function renderLandscape() {
+    const c = DB.activeClass();
+    if (!c || !c.ojClassNo) return '';
+    const report = OJ.homeworkReport(String(c.ojClassNo), c.id, V.hwSel);
+    return `<div class="landscape-view">
+      <div class="landscape-head">
+        <div class="landscape-title">${U.esc(c.name || '班级')}</div>
+        <div class="landscape-actions">
+          <button type="button" class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
+          <button type="button" class="mini-btn" data-act="detail-landscape-exit" title="还原到竖屏">返回</button>
+        </div>
+      </div>
+      <div class="landscape-body">${renderDetailTable(report)}</div>
+    </div>`;
+  }
   function render() {
+    const lr = $('#landscape-root');
+    if (lr) {
+      const showLandscape = V.landscape && S.settings.teacherName && V.tab === 'stats' && V.statsTab === 'detail'
+        && DB.activeClass() && DB.activeClass().ojClassNo;
+      lr.innerHTML = showLandscape ? renderLandscape() : '';
+      if (!showLandscape && V.landscape) setLandscape(false);
+    }
     if (!S.settings.teacherName) { renderSetup(); return; }
     document.body.classList.remove('setup-mode');
     $('#topbar').classList.remove('hidden');
@@ -834,7 +873,8 @@
     if (mode === 'detail') {
       return `<div class="stats-sub-row">
         <div class="stats-sub">基于已缓存 ${report.snapCount}/${report.totalHw} 项 · 共 ${report.totals.problems} 题 · 点姓名看明细，点格子跳该次作业</div>
-        ${snapped.length ? '<button type="button" class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>' : ''}
+        ${snapped.length ? `<button type="button" class="mini-btn shot-card-btn" data-act="shot-matrix" title="截图保存并唤起微信发送">截图</button>
+        <button type="button" class="mini-btn shot-card-btn" data-act="detail-landscape" title="横屏全屏显示做题详情表">横屏</button>` : ''}
       </div>${renderHwDetailBoard(report)}${browserNote}`;
     }
     const pct = n => n == null ? '-' : n + '%';
@@ -916,36 +956,41 @@
     </div>`;
   }
 
+  /* 做题详情表：每行学生（姓名 + 作业/题数汇总）+ 各次作业完成格；竖屏与横屏共用 */
+  function renderDetailTable(report) {
+    const snapped = report.homeworks.filter(h => h.hasSnapshot);
+    if (!snapped.length) return '<div class="empty">还没有已缓存的作业快照；到「课堂作业」同步后会生成做题详情。</div>';
+    const order = snapped.map(h => h.hwId);
+    return `<div class="scroll-x detail-scroll"><table class="matrix-table detail-table">
+      <thead><tr><th class="mx-name">学生</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
+      <tbody>${report.overall.map(x => {
+        const rate = x.rate;
+        const cls = rate == null ? '' : (rate < 50 ? ' low' : (rate >= 80 ? ' good' : ' mid'));
+        return `<tr>
+          <td class="mx-name"><button class="dt-stu" data-act="stu-hw" data-id="${x.student.id}" title="查看该学生每次作业明细">
+            <span class="dt-name">${U.stuNameHtml(x.student)}</span>
+          </button><div class="dt-meta">${x.bound ? `<span class="dt-hw ${cls}">作业 ${x.doneHw}/${x.totalHw}</span> · 题 ${x.solved}/${x.totalProblems}` : '未绑定 OJ 账号'}</div></td>
+          ${order.map(hid => {
+            const y = x.byHw.find(b => b.hwId === hid);
+            if (!x.bound || !y) return '<td><span class="mx-cell">—</span></td>';
+            return `<td><button class="mx-cell ${y.status}" data-act="hw-jump" data-id="${hid}" title="${U.esc(x.student.name || '未填姓名')} · ${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</button></td>`;
+          }).join('')}
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <div class="mx-legend muted small"><span><i class="mx-dot done"></i>全部完成</span><span><i class="mx-dot partial"></i>部分完成</span><span><i class="mx-dot none"></i>未完成</span></div>`;
+  }
+
   /* 做题详情：学生作业汇总 + 学生 × 作业 完成矩阵合并为单表 */
   function renderHwDetailBoard(report) {
     const pct = n => n == null ? '-' : n + '%';
-    const snapped = report.homeworks.filter(h => h.hasSnapshot);
-    const order = snapped.map(h => h.hwId);
     return `<div class="stats-line">
         <div class="stat-pill s-ok"><b>${report.snapCount}/${report.totalHw}</b><span>已缓存作业</span></div>
         <div class="stat-pill s-leave"><b>${report.totals.problems}</b><span>总题数</span></div>
         <div class="stat-pill s-none"><b>${U.esc(report.totals.avgSolved)}</b><span>人均完成题</span></div>
         <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
       </div>
-      ${snapped.length ? `<div class="scroll-x detail-scroll"><table class="matrix-table detail-table">
-        <thead><tr><th class="mx-name">学生 / 完成率</th>${snapped.map(h => `<th><button class="mx-hw${h.hwId === V.hwSel ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
-        <tbody>${report.overall.map(x => {
-          const rate = x.rate;
-          const cls = rate == null ? '' : (rate < 50 ? ' low' : (rate >= 80 ? ' good' : ' mid'));
-          return `<tr>
-            <td class="mx-name"><button class="dt-stu" data-act="stu-hw" data-id="${x.student.id}" title="查看该学生每次作业明细">
-              <span class="dt-name">${U.stuNameHtml(x.student)}</span>${x.bound ? `<span class="dt-rate ${cls}">${rate == null ? '—' : rate + '%'}</span>` : '<span class="dt-rate none">未关联</span>'}
-            </button><div class="dt-meta">${x.bound ? `作业 ${x.doneHw}/${x.totalHw} · 题 ${x.solved}/${x.totalProblems}` : '未绑定 OJ 账号'}</div></td>
-            ${order.map(hid => {
-              const y = x.byHw.find(b => b.hwId === hid);
-              if (!x.bound || !y) return '<td><span class="mx-cell">—</span></td>';
-              return `<td><button class="mx-cell ${y.status}" data-act="hw-jump" data-id="${hid}" title="${U.esc(x.student.name || '未填姓名')} · ${y.status === 'done' ? '全部完成' : y.status === 'partial' ? '部分完成' : '未完成'}">${y.solved}/${y.total}</button></td>`;
-            }).join('')}
-          </tr>`;
-        }).join('')}</tbody>
-      </table></div>
-      <div class="mx-legend muted small"><span><i class="mx-dot done"></i>全部完成</span><span><i class="mx-dot partial"></i>部分完成</span><span><i class="mx-dot none"></i>未完成</span></div>`
-      : '<div class="empty">还没有已缓存的作业快照；到「课堂作业」同步后会生成做题详情。</div>'}
+      ${renderDetailTable(report)}
       <p class="stats-note">格内为完成题数/总题数；「完成作业」按全部题目通过计，部分完成计入完成题数但不计入完成作业。点姓名查看该生各次作业明细与未通过题目。</p>`;
   }
 
@@ -1584,7 +1629,9 @@
         };
         inp.click();
       }
-      else if (a === 'stats-tab') { V.statsTab = el.dataset.key || 'attendance'; V.statsMsg = ''; render(); }
+      else if (a === 'stats-tab') { V.statsTab = el.dataset.key || 'attendance'; V.statsMsg = ''; if (V.landscape) setLandscape(false); render(); }
+      else if (a === 'detail-landscape') { setLandscape(true); render(); }
+      else if (a === 'detail-landscape-exit') { setLandscape(false); render(); }
       else if (a === 'goto-oj') { V.tab = 'oj'; V.sub = null; render(); }
       else if (a === 'hw-select') {
         V.hwSel = V.hwSel === id ? '' : id;
@@ -1596,6 +1643,7 @@
         }
       }
       else if (a === 'hw-jump') {
+        if (V.landscape) setLandscape(false);
         V.statsTab = 'homework';
         V.hwSel = String(id);
         V.statsMsg = '';
@@ -1738,7 +1786,7 @@
         }, '确认下载');
       }
     };
-    document.querySelectorAll('#view [data-act], #class-bar [data-act]').forEach(el => el.onclick = () => act(el));
+    document.querySelectorAll('#view [data-act], #class-bar [data-act], #landscape-root [data-act]').forEach(el => el.onclick = () => act(el));
     const q = $('#ss-q'); if (q) q.oninput = e => { V.q = e.target.value.trim(); render(); const nq = $('#ss-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const stuq = $('#stu-q'); if (stuq) stuq.oninput = e => { V.stuQ = e.target.value.trim(); render(); const nq = $('#stu-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const exSel = $('#ex-session-id'); if (exSel) exSel.onchange = e => { V.exSid = e.target.value; render(); };
@@ -1751,7 +1799,9 @@
       const mroot = document.getElementById('modal-root');
       if (mroot && mroot.children.length) { U.closeModal(); return 'handled'; }
       if (S.settings.teacherName) {
+        if (V.landscape) { setLandscape(false); render(); return 'handled'; }
         if (V.sub) { V.sub = null; V.sid = null; render(); return 'handled'; }
+        if (V.tab === 'stats' && V.statsTab === 'homework' && V.hwSel) { V.hwSel = ''; V.statsMsg = ''; render(); return 'handled'; }
         if (V.tab !== 'home') { V.tab = 'home'; V.q = ''; render(); return 'handled'; }
       }
       const now = Date.now();
