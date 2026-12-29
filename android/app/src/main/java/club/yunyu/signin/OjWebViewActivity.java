@@ -54,6 +54,7 @@ public class OjWebViewActivity extends AppCompatActivity {
     private boolean waitLogin = false;
     private String baseUrl = "";
     private String prefillUser = "";
+    private String prefillPass = "";
 
     static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser, boolean silent) {
         OjWebViewActivity cur = CURRENT.get();
@@ -89,6 +90,8 @@ public class OjWebViewActivity extends AppCompatActivity {
         if (baseUrl == null) baseUrl = "";
         prefillUser = i.getStringExtra("prefillUser");
         if (prefillUser == null) prefillUser = "";
+        prefillPass = i.getStringExtra("prefillPass");
+        if (prefillPass == null) prefillPass = "";
 
         if (silent) {
             /* 不加载可见布局：窗口透明 + 1 个透明 WebView，完成抓取后立即结束，无白屏、无转场 */
@@ -160,13 +163,17 @@ public class OjWebViewActivity extends AppCompatActivity {
         });
     }
 
-    /* 默认账号（如 novice）预填用户名，仅省去手输账号；密码与验证码仍由用户人工完成 */
+    /* 回填账号与已加密保存的密码（若存在）；不自动提交表单，密码确认与验证码仍由用户完成 */
     private void prefillLogin(WebView v) {
-        if (prefillUser == null || prefillUser.isEmpty()) return;
-        String js = "(function(){var u=" + JSONObject.quote(prefillUser) + ";try{"
+        String user = prefillUser == null ? "" : prefillUser;
+        String pass = prefillPass == null ? "" : prefillPass;
+        if (user.isEmpty() && pass.isEmpty()) return;
+        String js = "(function(){var u=" + JSONObject.quote(user) + ",p=" + JSONObject.quote(pass) + ";try{"
                 + "var el=document.getElementById('username');"
-                + "if(el&&!el.value){el.value=u;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "var p=document.getElementById('password');if(p)setTimeout(function(){try{p.focus();}catch(e){}},300);}"
+                + "if(el&&u&&!el.value){el.value=u;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}"
+                + "var pw=document.getElementById('password');"
+                + "if(pw&&p&&!pw.value){pw.value=p;pw.dispatchEvent(new Event('input',{bubbles:true}));pw.dispatchEvent(new Event('change',{bubbles:true}));}"
+                + "if(pw)setTimeout(function(){try{pw.focus();}catch(e){}},300);"
                 + "}catch(e){}})();";
         v.evaluateJavascript(js, null);
     }
@@ -212,6 +219,10 @@ public class OjWebViewActivity extends AppCompatActivity {
                             cookies = cm.getCookie(baseUrl);
                             cm.flush();
                         } catch (Exception ignored) {}
+                        /* 登录成功后把本次密码加密落盘（兜底，避免仅经原生入口登录时漏存） */
+                        if (!prefillUser.isEmpty() && !prefillPass.isEmpty()) {
+                            OjPasswordStore.save(OjWebViewActivity.this, prefillUser, prefillPass);
+                        }
                         JSObject out = new JSObject();
                         out.put("ok", true);
                         out.put("loggedIn", true);

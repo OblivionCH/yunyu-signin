@@ -52,8 +52,8 @@
 
 ### OJ 班级号联动
 
-- 默认 OJ 账号 `novice`，登录页自动预填用户名（不保存、不内置密码）；验证码与 Cerberus 安全验证由老师人工完成。
-- **多账号凭证**：可保存多个 OJ 账号的登录 Cookie，点选即可切换登录态，无需重复登录；可删除单个凭证；升级自动迁移旧登录态。
+- 默认 OJ 账号 `novice`，登录页自动预填用户名与本机加密保存的密码（只回填、不自动提交）；验证码与 Cerberus 安全验证由老师人工完成。
+- **多账号凭证**：可保存多个 OJ 账号的登录 Cookie（持久化 30 天；启动或抓取时自动恢复写回 WebView，服务端会话真过期才要求重新登录）；密码经 Android Keystore AES-GCM 加密只存本机，随账号删除一并清除，不进备份或导出；点选账号即可切换登录态；升级自动迁移旧登录态。
 - 绑定班级号后可拉取学生名单、全部作业与完成情况；名单合并遵循「本机手改姓名优先，未手改跟随网站」，姓名差异可逐项选择「保留本机 / 采用网站」。
 - 站点基址与 6 个链接模板（登录、我的班级、班级页、班级作业列表、作业题目页、排行榜）可在设置页高级项中修改。
 
@@ -80,7 +80,7 @@
 | --- | --- |
 | 壳与打包 | Capacitor 7（`@capacitor/android` / `cli` / `core`），`webDir: web` |
 | 前端 | 原生 HTML / CSS / JavaScript（无框架、无构建步骤），Canvas 生成截图 |
-| 本地数据 | IndexedDB `yunyu_signin_v1`（v2，13 个 store）；少量偏好与 OJ 账号凭证存 `localStorage` |
+| 本地数据 | IndexedDB `yunyu_signin_v1`（v2，13 个 store）；少量偏好与 OJ 账号凭证存 `localStorage`；OJ 密码存 Android Keystore 加密的 `SharedPreferences` |
 | Excel | SheetJS（`web/vendor/xlsx.full.min.js`） |
 | 原生插件 | `SigninNativePlugin`（版本、安全区、截图保存/分享、APK 下载安装）、`OjBridgePlugin` + `OjWebViewActivity`（OJ 页面抓取与登录） |
 | 构建 | Android SDK 35 / minSdk 23 / JDK 21，Gradle `assembleRelease` |
@@ -178,7 +178,7 @@ bash tools/build-apk.sh
 ## 数据与隐私
 
 - 所有班级、学生、签到、课堂表现、OJ 快照数据都保存在本机 IndexedDB；无后台服务器，不上传任何数据。
-- OJ 密码不落盘、不写进 APK：登录页只预填账号名，由老师人工完成验证码与 Cerberus 验证；保存的账号凭证是本机 Cookie，可随时删除。
+- OJ 账号密码经 Android Keystore AES-GCM 加密仅存本机，不写进 WebView `localStorage`、不写进 APK、不参与任何备份或导出；只用于登录页回填，不自动提交登录，验证码与 Cerberus 验证仍由老师人工完成；Cookie 凭证与加密密码可随账号删除一并清除。
 - OJ 数据仅只读抓取；软件内修改学生姓名只影响本机副本，不回写网站。
 - 联系方式默认脱敏显示，导出时可选择是否脱敏。
 

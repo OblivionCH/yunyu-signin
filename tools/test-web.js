@@ -1222,6 +1222,56 @@ const server = http.createServer((req, res) => {
     await wait(`!window.__YS.DB.state.students.some(s=>s.id==='stu_del_test') && !document.querySelector('.modal')`, '删除学生并关闭弹窗', 40);
     assert(await ev(`return !document.querySelector('[data-id="stu_del_test"]') && document.querySelector('#toast-root').textContent.includes('待删同学')`), '编辑档案内删除学生后名单与页面同步移除');
 
+    console.log('28. OJ Cookie 启动恢复与加密密码回填');
+    await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, b=OJ.bridge();
+      window.__pwdCalls=[]; window.__pwClear=[];
+      b.savePassword=async o=>{ window.__pwdCalls.push(o); return {ok:true}; };
+      b.getSavedPassword=async o=>({ok:true, has:o.user==='newbie'});
+      b.clearSavedPassword=async o=>{ window.__pwClear.push(o); return {ok:true}; };
+      return true;
+    })()`);
+    await ev(`document.querySelector('[data-tab="oj"]').click(); return true;`);
+    await sleep(130);
+    await ev(`document.querySelector('[data-act="oj-account-manager"]')?.click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, '账号管理弹窗');
+    await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
+    await wait(`document.querySelector('#oj-acc-pass')`, '添加账号密码输入框');
+    assert(await ev(`const m=document.querySelector('.modal'); return !!m.querySelector('#oj-acc-pass') && m.querySelector('#oj-acc-pass').type==='password' && m.textContent.includes('不自动提交')`), '添加账号弹窗提供密码输入，说明加密只存本机且登录页不自动提交');
+    await takeShot('oj-add-password');
+    await ev(`document.querySelector('#oj-acc-name').value='newbie'; document.querySelector('#oj-acc-pass').value='P@ssw0rd!'; document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.some(x=>x.name==='newbie') && !document.querySelector('.modal'); })()`, '带密码添加账号', 80);
+    const pwdAdd = await ev(`return (async()=>({call:window.__ojLoginCalls[window.__ojLoginCalls.length-1], saved:window.__pwdCalls, has:await window.__YS.OJ.hasSavedPassword('newbie')}))()`);
+    assert(pwdAdd.call && pwdAdd.call.prefillPass === 'P@ssw0rd!' && pwdAdd.saved.length === 1 && pwdAdd.saved[0].user === 'newbie' && pwdAdd.saved[0].password === 'P@ssw0rd!' && pwdAdd.has, '登录时透传密码供登录页回填，成功后加密保存密码');
+    assert(await ev(`return !String(localStorage.getItem('signin_oj_accounts')).includes('P@ssw0rd!')`), '密码不写入 WebView localStorage 的账号凭证中');
+    const rest = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ;
+      window.__ojJar='PHPSESSID=lost_after_restart';
+      const before=window.__ojSetCalls.length;
+      const changed=await OJ.restoreCurrentAccount(false);
+      const after=window.__ojSetCalls.length;
+      const same=await OJ.restoreCurrentAccount(false);
+      return {changed, wrote:after-before, same, wrote2:window.__ojSetCalls.length-after, jar:window.__ojJar};
+    })()`);
+    assert(rest.changed && rest.wrote === 1 && rest.jar.includes('new_newbie') && !rest.same && rest.wrote2 === 0, '重启后 Cookie 丢失时自动从已存凭证恢复；已一致时重复调用不写回');
+    const fp = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, b=OJ.bridge(), orig=b.fetch;
+      let n=0;
+      b.fetch=async o=>{ n++; if(n===1) return {ok:false, isLogin:true}; return {ok:true, mode:o.mode}; };
+      window.__ojJar='PHPSESSID=expired_session';
+      let err=null, res=null;
+      try { res=await OJ.fetchPage('https://example.test/list','class_homeworks'); } catch(e){ err=e.code||e.message; }
+      const first={n, ok:!!(res&&res.ok), err};
+      b.fetch=async o=>{ n++; return {ok:false, isLogin:true}; };
+      let err2=null;
+      try { await OJ.fetchPage('https://example.test/list','class_homeworks'); } catch(e){ err2=e.code||e.message; }
+      b.fetch=orig;
+      return {first, err2, total:n};
+    })()`);
+    assert(fp.first.ok && fp.first.n === 2 && fp.err2 === 'NEED_LOGIN', '静默抓取遇未登录先恢复凭证重试一次；服务端会话真过期则提示重新登录');
+    const rm = await ev(`return (async()=>{ await window.__YS.OJ.removeAccount('newbie'); return {clears:window.__pwClear.map(x=>x.user), left:window.__YS.OJ.listAccounts().map(x=>x.name)}; })()`);
+    assert(rm.clears.includes('newbie') && !rm.left.includes('newbie'), '删除账号凭证同时清除本机加密密码');
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

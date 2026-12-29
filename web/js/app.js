@@ -1134,27 +1134,43 @@
   }
   function openOjAddAccountDialog() {
     U.modal(`<h3>添加 OJ 账号</h3>
-      <p class="muted small">填写要保存的 OJ 账号名（会预填到登录页）。完成安全验证并登录进入 OJ 首页后自动保存登录凭证；返回软件后即可快速切换，无需重复登录。同名账号会重新登录并更新凭证。</p>
+      <p class="muted small">账号与密码会预填到 OJ 登录页，仍需你确认登录并完成安全验证。登录成功后保存凭证；密码经系统加密只存本机，仅用于下次回填，不自动提交。</p>
       <label class="label">OJ 账号名 *</label>
       <input class="input" id="oj-acc-name" placeholder="例如：novice" autocomplete="off">
+      <label class="label" style="margin-top:10px">OJ 密码（选填，用于回填）</label>
+      <input class="input" id="oj-acc-pass" type="password" placeholder="留空则沿用已保存密码" autocomplete="off">
+      <div class="muted small pass-tip" style="margin-top:4px"></div>
       <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn" data-yes>去登录并保存</button></div>`, m => {
       const go = async () => {
         const name = (m.querySelector('#oj-acc-name').value || '').trim();
+        const pass = m.querySelector('#oj-acc-pass').value || '';
         if (!name) { U.toast('请填写 OJ 账号名'); return; }
         U.closeModal();
-        await runAddOjAccount(name);
+        await runAddOjAccount(name, pass);
       };
       m.querySelector('[data-no]').onclick = U.closeModal;
       m.querySelector('[data-yes]').onclick = go;
       const inp = m.querySelector('#oj-acc-name');
       inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+      const pin = m.querySelector('#oj-acc-pass');
+      pin.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+      /* 同名账号若已加密保存密码，回填提示但不把明文带到输入框 */
+      OJ.hasSavedPassword(inp.value.trim()).then(has => {
+        if (has && m.isConnected) { const tip = m.querySelector('.pass-tip'); if (tip) tip.textContent = '本机已加密保存该账号密码，留空将自动回填'; }
+      }).catch(() => {});
+      inp.oninput = () => {
+        OJ.hasSavedPassword(inp.value.trim()).then(has => {
+          const tip = m.querySelector('.pass-tip');
+          if (tip && m.isConnected) tip.textContent = has ? '本机已加密保存该账号密码，留空将自动回填' : '';
+        }).catch(() => {});
+      };
     });
   }
-  async function runAddOjAccount(name) {
+  async function runAddOjAccount(name, pass) {
     if (!OJ.isNative()) { U.toast('添加 OJ 账号需在 APK 内使用'); return; }
     U.toast(`正在打开 OJ 登录页（${name}），登录成功后自动保存凭证…`, 2600);
     try {
-      const r = await OJ.addAccount(name);
+      const r = await OJ.addAccount(name, pass);
       V.ojMsg = `已保存账号 ${r.name} 并设为当前账号（凭证已保存，切换无需重复登录）`;
       if (V.tab === 'home') V.homeMsg = V.ojMsg;
       U.toast(`账号 ${r.name} 已保存并设为当前账号`);
@@ -1773,6 +1789,7 @@
   DB.load().then(async () => {
     await applySafeArea();
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
+    try { if (window.OJ && OJ.restoreCurrentAccount) await OJ.restoreCurrentAccount(false); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();
   })
     .catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });

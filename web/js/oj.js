@@ -60,8 +60,39 @@ window.OJ = (() => {
       return [acc];
     } catch (_) { return list; }
   }
-  /* 添加（或同名重新登录更新）账号：清空当前登录态 → 打开登录页（预填账号名）→ 登录成功后自动抓取登录凭证保存并设为当前账号 */
-  async function addAccount(name) {
+  const sameCookies = (a, b) => {
+    const set = s => new Set(String(s || '').split(';').map(x => x.trim()).filter(Boolean));
+    const x = set(a), y = set(b);
+    if (x.size !== y.size) return false;
+    for (const kv of x) if (!y.has(kv)) return false;
+    return true;
+  };
+  /* 启动 / 抓取兜底：把当前账号已保存的 Cookie 写回 WebView；与现有登录态一致时不写，避免打断流程 */
+  async function restoreCurrentAccount(force) {
+    const b = bridge();
+    if (!b || typeof b.getCookies !== 'function' || typeof b.setCookies !== 'function') return false;
+    const acc = listAccounts().find(x => x.name === activeAccount());
+    if (!acc || !acc.cookies) return false;
+    let cur = '';
+    try { const r = await b.getCookies({ url: cleanBase() }); cur = String((r && r.cookies) || ''); } catch (_) {}
+    if (!force && sameCookies(cur, acc.cookies)) return false;
+    try {
+      const r = await b.setCookies({ url: cleanBase(), cookies: acc.cookies });
+      return !!(r && r.ok !== false);
+    } catch (_) { return false; }
+  }
+  const hasSavedPassword = async name => {
+    const b = bridge();
+    if (!b || typeof b.getSavedPassword !== 'function') return false;
+    try { const r = await b.getSavedPassword({ user: name }); return !!(r && r.has); } catch (_) { return false; }
+  };
+  const clearSavedPassword = async name => {
+    const b = bridge();
+    if (!b || typeof b.clearSavedPassword !== 'function') return false;
+    try { await b.clearSavedPassword({ user: name }); return true; } catch (_) { return false; }
+  };
+  /* 添加（或同名重新登录更新）账号：清空当前登录态 → 打开登录页（预填账号名与已保存密码）→ 登录成功后抓取凭证保存 */
+  async function addAccount(name, password) {
     const nm = String(name || '').trim();
     if (!nm) throw new Error('请填写 OJ 账号名');
     const b = bridge();
@@ -75,7 +106,7 @@ window.OJ = (() => {
       try { await b.setCookies({ url: cleanBase(), cookies: prevCookies }); } catch (_) {}
     };
     TEAMS_CACHE = null;
-    const r = await b.loginAccount({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser(), prefillUser: nm });
+    const r = await b.loginAccount({ baseUrl: cleanBase(), loginUrl: urlOf.login(), source: await ensureParser(), prefillUser: nm, prefillPass: String(password || '') });
     if (!r || !r.ok) {
       await restorePrev();
       const canceled = !r || r.reason === 'user_canceled';
@@ -91,10 +122,14 @@ window.OJ = (() => {
     const acc = { name: nm, cookies, createdAt: prev ? prev.createdAt : now, updatedAt: now };
     const next = prev ? list.map(x => x.name === nm ? acc : x) : list.concat([acc]);
     saveAccounts(next);
+    let passwordSaved = false;
+    if (password && typeof b.savePassword === 'function') {
+      try { const p = await b.savePassword({ user: nm, password: String(password) }); passwordSaved = !!(p && p.ok); } catch (_) {}
+    }
     S().settings.ojDefaultAccount = nm;
     await DB.saveSettings();
-    await DB.log('保存 OJ 账号凭证', `账号 ${nm}（已保存登录态）`);
-    return { ok: true, name: nm, accounts: next };
+    await DB.log('保存 OJ 账号凭证', `账号 ${nm}（已保存登录态${passwordSaved ? '与加密密码' : ''}）`);
+    return { ok: true, name: nm, accounts: next, passwordSaved };
   }
   async function switchAccount(name) {
     const nm = String(name || '').trim();
@@ -115,6 +150,7 @@ window.OJ = (() => {
     const nm = String(name || '').trim();
     const list = listAccounts();
     if (!list.some(x => x.name === nm)) return { ok: false, reason: '账号不存在' };
+    await clearSavedPassword(nm);
     const next = list.filter(x => x.name !== nm);
     saveAccounts(next);
     await DB.log('删除 OJ 账号凭证', nm);
@@ -143,9 +179,14 @@ window.OJ = (() => {
   async function fetchPage(url, mode) {
     const b = bridge();
     if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
-    const r = await b.fetch({ url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true });
+    const opts = { url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true };
+    let r = await b.fetch(opts);
     if (r && r.ok === false && (r.isLogin || r.isVerify)) {
-      const e = new Error('需要先在 OJ 登录页完成一次验证'); e.code = 'NEED_LOGIN'; throw e;
+      /* 会话 Cookie 丢失时先用已保存凭证恢复一次并重试；仍无效再要求登录 */
+      if (await restoreCurrentAccount(false)) r = await b.fetch(opts);
+      if (r && r.ok === false && (r.isLogin || r.isVerify)) {
+        const e = new Error('需要先在 OJ 登录页完成一次验证'); e.code = 'NEED_LOGIN'; throw e;
+      }
     }
     return r;
   }
@@ -678,7 +719,8 @@ window.OJ = (() => {
       snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
   }
 
-  return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, addAccount, switchAccount, removeAccount,
+  return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, restoreCurrentAccount,
+           hasSavedPassword, clearSavedPassword, addAccount, switchAccount, removeAccount,
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, syncAllRanks, homeworkReport, cellSolved, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };

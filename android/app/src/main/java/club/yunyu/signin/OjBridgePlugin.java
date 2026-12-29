@@ -71,7 +71,12 @@ public class OjBridgePlugin extends Plugin {
         String prefillUser = call.getString("prefillUser", "");
         if (loginUrl == null || loginUrl.isEmpty()) { call.reject("缺少 OJ 登录地址"); return; }
         final String base = (baseUrl == null || baseUrl.isEmpty()) ? loginUrl : baseUrl;
+        final String user = prefillUser == null ? "" : prefillUser;
         final String callId = register(call);
+        /* 密码来自本次输入，或该账号此前加密保存的密码；仅回填到登录页，不自动提交 */
+        String pass = call.getString("prefillPass", "");
+        if (pass == null || pass.isEmpty()) pass = OjPasswordStore.get(getContext(), user);
+        final String finalPass = pass == null ? "" : pass;
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         /* 先清空旧登录态，保证打开的是新账号登录页；回调线程不固定，统一 post 到主线程再启动 */
@@ -85,7 +90,8 @@ public class OjBridgePlugin extends Plugin {
                 i.putExtra("source", source);
                 i.putExtra("autoClose", true);
                 i.putExtra("silent", false);
-                i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
+                i.putExtra("prefillUser", user);
+                i.putExtra("prefillPass", finalPass);
                 i.putExtra("waitLogin", true);
                 i.putExtra("baseUrl", base);
                 getBridge().getActivity().startActivity(i);
@@ -127,7 +133,8 @@ public class OjBridgePlugin extends Plugin {
                             for (String part : cookies.split(";")) {
                                 String kv = part.trim();
                                 if (kv.isEmpty() || kv.indexOf('=') <= 0) continue;
-                                cm.setCookie(url, kv + "; path=/");
+                                /* 持久化 30 天，避免 App 重启后会话 Cookie 丢失 */
+                                cm.setCookie(url, kv + "; path=/; Max-Age=2592000");
                                 n++;
                             }
                         }
@@ -140,6 +147,34 @@ public class OjBridgePlugin extends Plugin {
                 }));
             } catch (Exception e) { call.reject("写入登录凭证失败：" + e.getMessage(), e); }
         });
+    }
+
+    /* OJ 账号密码：仅加密保存于本机，用于登录页回填 */
+    @PluginMethod
+    public void savePassword(PluginCall call) {
+        String user = call.getString("user", "");
+        String password = call.getString("password", "");
+        JSObject ret = new JSObject();
+        ret.put("ok", OjPasswordStore.save(getContext(), user, password));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getSavedPassword(PluginCall call) {
+        String user = call.getString("user", "");
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("has", OjPasswordStore.has(getContext(), user));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearSavedPassword(PluginCall call) {
+        String user = call.getString("user", "");
+        OjPasswordStore.remove(getContext(), user);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     @PluginMethod
