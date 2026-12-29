@@ -632,40 +632,23 @@
     const s = stu || {};
     const gender = s.gender || '';
     const status = s.status || '在读';
-    const pill = (field, val, label, cur) => `<button type="button" class="sf-pill${cur === val ? ' active' : ''}" data-pick="${field}" data-val="${U.esc(val)}">${U.esc(label)}</button>`;
-    const guaName = s.guardian || '';
+    const sel = (id, val, opts) => `<select class="input sf-select" id="${id}">${opts.map(o => `<option value="${U.esc(o[0])}"${val === o[0] ? ' selected' : ''}>${U.esc(o[1])}</option>`).join('')}</select>`;
     U.modal(`<div class="modal-hd">
         <span class="modal-avatar">${stu ? U.esc((U.stuName(stu) || '编').slice(0, 1)) : '新'}</span>
         <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可保存'}</div></div>
       </div>
       <div class="sf-card">
-        <div class="sf-field full"><label class="label">姓名</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
-        <div class="sf-field"><label class="label">性别</label>
-          <div class="sf-pills sf-pills-3" data-field="gender">${pill('gender', '', '未填', gender)}${pill('gender', '男', '男', gender)}${pill('gender', '女', '女', gender)}</div>
-          <input type="hidden" id="f-gender" value="${U.esc(gender)}">
-        </div>
-        <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(guaName)}" placeholder="家长姓名"></div>
+        <div class="sf-field"><label class="label">姓名</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
+        <div class="sf-field"><label class="label">性别</label>${sel('f-gender', gender, [['', '未填'], ['男', '男'], ['女', '女']])}</div>
+        <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(s.guardian || '')}" placeholder="家长姓名"></div>
         <div class="sf-field"><label class="label">联系方式</label><input class="input" id="f-phone" type="tel" inputmode="tel" value="${U.esc(s.phone || '')}" placeholder="手机号"></div>
         <div class="sf-field"><label class="label">OJ 账号</label><input class="input" id="f-oj" value="${U.esc(s.ojAccount || '')}" placeholder="OJ 用户名"></div>
-        <div class="sf-field full"><label class="label">学籍状态</label>
-          <div class="sf-pills sf-pills-4" data-field="status">${['在读', '休学', '转班', '退学'].map(x => pill('status', x, x, status)).join('')}</div>
-          <input type="hidden" id="f-status" value="${U.esc(status)}">
-        </div>
+        <div class="sf-field"><label class="label">学籍状态</label>${sel('f-status', status, [['在读', '在读'], ['休学', '休学'], ['转班', '转班'], ['退学', '退学']])}</div>
       </div>
       ${s.ojAccount ? '<p class="sf-note">姓名可以留空。软件内修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站未开放写接口，不会回写网站。</p>' : ''}
       ${stu && stu.id ? '<button type="button" class="btn danger sm block delete-stu-btn" data-del-student>删除该学生</button>' : ''}
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelectorAll('.sf-pills').forEach(box => {
-        const input = m.querySelector('#f-' + box.dataset.field);
-        box.querySelectorAll('.sf-pill').forEach(b => {
-          b.onclick = () => {
-            box.querySelectorAll('.sf-pill').forEach(x => x.classList.remove('active'));
-            b.classList.add('active');
-            if (input) input.value = b.dataset.val;
-          };
-        });
-      });
       const delBtn = m.querySelector('[data-del-student]');
       if (delBtn) delBtn.onclick = () => confirmDeleteStudent(stu, true);
       m.querySelector('[data-ok]').onclick = async () => {

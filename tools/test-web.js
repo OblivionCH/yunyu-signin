@@ -176,11 +176,18 @@ const server = http.createServer((req, res) => {
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
     await takeShot('students');
     await ev(`document.querySelector('[data-act="edit-student"]').click(); return true;`);
-    await wait('document.querySelector("#f-name") && document.querySelector(".sf-pills")', '编辑学生档案弹窗');
-    const sf = await ev(`const m=document.querySelector('.modal'); return { pills:[...m.querySelectorAll('.sf-pills')].map(b=>b.dataset.field+':'+b.querySelector('.sf-pill.active')?.textContent), labels:[...m.querySelectorAll('.sf-field .label')].map(x=>x.textContent.trim()), guardian:m.querySelector('#f-guardian').value, del:!!m.querySelector('[data-del-student]'), card:!!m.querySelector('.sf-card') };`);
-    assert(sf.labels.join(',') === '姓名,性别,监护人,联系方式,OJ 账号,学籍状态' && sf.pills.join(',') === 'gender:未填,status:在读' && sf.guardian === '家长张' && sf.del && sf.card, '编辑档案弹窗：6 项卡片式表单 + 胶囊选项（性别 / 学籍状态）默认回显');
-    await ev(`document.querySelector('.sf-pills[data-field="gender"] .sf-pill[data-val="男"]').click(); document.querySelector('.sf-pills[data-field="status"] .sf-pill[data-val="休学"]').click(); return true;`);
-    assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学' && document.querySelector('.sf-pills[data-field="gender"] .sf-pill.active').textContent==='男'`), '胶囊选项点击后同步写入隐藏字段');
+    await wait('document.querySelector("#f-name") && document.querySelector(".sf-select")', '编辑学生档案弹窗');
+    const sf = await ev(`const m=document.querySelector('.modal'); const fields=[...m.querySelectorAll('.sf-field')]; const rows=fields.map(f=>f.getBoundingClientRect().top); return {
+      labels: fields.map(f=>f.querySelector('.label').textContent.trim()), rows,
+      gTag: m.querySelector('#f-gender').tagName, sTag: m.querySelector('#f-status').tagName,
+      gVal: m.querySelector('#f-gender').value, sVal: m.querySelector('#f-status').value,
+      gOpts: [...m.querySelector('#f-gender').options].map(o=>o.textContent).join(','),
+      sOpts: [...m.querySelector('#f-status').options].map(o=>o.textContent).join(','),
+      guardian: m.querySelector('#f-guardian').value, del: !!m.querySelector('[data-del-student]'), card: !!m.querySelector('.sf-card') };`);
+    assert(sf.labels.join(',') === '姓名,性别,监护人,联系方式,OJ 账号,学籍状态' && Math.abs(sf.rows[0]-sf.rows[1]) < 2 && Math.abs(sf.rows[2]-sf.rows[3]) < 2 && Math.abs(sf.rows[4]-sf.rows[5]) < 2 && sf.rows[0] < sf.rows[2] && sf.rows[2] < sf.rows[4], '档案表单三行两列：姓名+性别 / 监护人+联系方式 / OJ 账号+学籍状态');
+    assert(sf.gTag === 'SELECT' && sf.sTag === 'SELECT' && sf.gOpts === '未填,男,女' && sf.sOpts === '在读,休学,转班,退学' && sf.gVal === '' && sf.sVal === '在读' && sf.guardian === '家长张' && sf.del && sf.card, '性别与学籍状态为下拉选择，编辑弹窗默认回显');
+    await ev(`document.querySelector('#f-gender').value='男'; document.querySelector('#f-status').value='休学'; return true;`);
+    assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学'`), '下拉选择可切换性别与学籍状态');
     await takeShot('student-form');
     await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
     await sleep(120);
