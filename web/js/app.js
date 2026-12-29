@@ -2,7 +2,7 @@
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
-    statsTab: 'attendance', hwSel: '', probSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
+    statsTab: 'attendance', hwSel: '', probSel: '', probClosed: {}, statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
     landscape: false, landscapeNative: false, reader: null, readerFont: 14 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
@@ -894,6 +894,7 @@
       </div>`;
     if (!classNo) return noOj;
     const report = OJ.homeworkReport(classNo, c.id, V.hwSel);
+    V.lastReport = report;
     if (V.hwSel && !report.homeworks.some(h => h.hwId === V.hwSel)) V.hwSel = '';
     const hws = report.homeworks;
     const snapped = hws.filter(h => h.hasSnapshot);
@@ -951,14 +952,18 @@
     </details>` : ''}`}${browserNote}`;
   }
 
+  const probOpen = (h, p) => {
+    const key = String(h.hwId) + ':' + String(p.index);
+    if (V.probSel === 'ALL:' + h.hwId) return !V.probClosed[key];
+    return V.probSel === key;
+  };
   function renderProbAttempts(h, p) {
-    const key = h.hwId + ':' + p.index;
-    if (V.probSel !== key) return '';
+    if (!probOpen(h, p)) return '';
     const list = p.attempts || [];
     return `<div class="prob-attempts">
       <div class="prob-attempts-head">做过该题 <b>${list.length}</b> 人 <span class="muted small">点编号卡查看该生最新提交代码</span></div>
       ${list.length ? `<div class="prob-attempt-list">${list.map(a => `<button type="button" class="prob-attempt-row" data-act="open-code"
-        data-hw="${h.hwId}" data-prob="${p.index}" data-short="${U.esc(p.short)}" data-stu="${U.esc(a.studentId)}" data-acc="${U.esc(a.account || '')}" data-name="${U.esc(a.name)}" data-score="${U.esc(a.score)}">
+        data-hw="${h.hwId}" data-prob="${p.index}" data-short="${U.esc(p.short)}" data-stu="${U.esc(a.studentId)}" data-acc="${U.esc(a.account || '')}" data-name="${U.esc(a.name)}" data-score="${U.esc(a.score)}" data-codeurl="${U.esc(a.codeUrl || '')}">
         <span class="prob-attempt-tag ${a.passed ? 'pass' : 'tried'}">${U.esc(p.short)}</span>
         <span class="prob-attempt-name">${U.esc(a.name)}</span>
         <span class="prob-attempt-score ${a.passed ? 'pass' : 'tried'}">${U.esc(a.score)}</span>
@@ -983,7 +988,9 @@
         <div class="stat-pill s-absent"><b>${st.none}</b><span>未完成</span></div>
         <div class="stat-pill s-none"><b>${U.esc(st.avgSolved)}</b><span>人均题数/${h.problems.length || '-'}</span></div>
       </div>
-      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">点标题看题面 · 点本行看做过该题者</span></div>
+      ${h.problems.length ? `<div class="sub-title-row"><div class="sub-title">各题通过情况</div>
+          <button type="button" class="mini-btn" data-act="prob-toggle-all" data-id="${h.hwId}">${V.probSel === 'ALL:' + h.hwId ? '一键折叠' : '一键展开'}</button></div>
+        <div class="sub-note muted small">点标题看题面 · 点本行看做过该题者</div>
         <div class="prob-list">${st.problemRates.map(p => `<div class="prob-wrap">
           <div class="prob-item${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}" data-act="prob-expand" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}">
             <span class="prob-tag">${U.esc(p.short)}</span>
@@ -1000,7 +1007,7 @@
             const state = r.attempted[i] ? (r.cells[i] ? 'pass ok' : 'tried') : 'none';
             const label = r.attempted[i] ? (r.cells[i] ? '通过' : '做过未通过') : '未做过';
             const score = r.rawCells[i] === '' || r.rawCells[i] == null ? '' : ' · ' + r.rawCells[i] + ' 分';
-            return `<i class="${state}" ${r.attempted[i] ? `data-act="open-code" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}" data-short="${U.esc(p.short)}" data-stu="${U.esc(r.student.id)}" data-acc="${U.esc(r.account || '')}" data-name="${U.esc(U.stuName(r.student))}" data-score="${U.esc(r.rawCells[i])}"` : ''} title="${U.esc(p.short)} ${U.esc(p.title)}：${label}${U.esc(score)}">${U.esc(p.short)}</i>`;
+            return `<i class="${state}" ${r.attempted[i] ? `data-act="open-code" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}" data-short="${U.esc(p.short)}" data-stu="${U.esc(r.student.id)}" data-acc="${U.esc(r.account || '')}" data-name="${U.esc(U.stuName(r.student))}" data-score="${U.esc(r.rawCells[i])}" data-codeurl="${U.esc((r.codeUrls || [])[i] || '')}"` : ''} title="${U.esc(p.short)} ${U.esc(p.title)}：${label}${U.esc(score)}">${U.esc(p.short)}</i>`;
           }).join('') : '<span class="muted small">无题目信息</span>'}</span>
           <span class="hw-stu-num">${r.solved}/${r.total}</span>
           <span class="hw-stu-score">${r.score === '' ? '—' : U.esc(r.score)}</span>
@@ -1249,7 +1256,10 @@
     render();
     if (d) return 'cache';
     try {
-      const r = await OJ.fetchLatestCode(hwId, probId, acc, el.dataset.title || '');
+      const codeUrl = el.dataset.codeurl || '';
+      const r = codeUrl
+        ? await OJ.fetchCodeByUrl(codeUrl, { hwId, probId, account: acc, score, title: el.dataset.title || '' })
+        : await OJ.fetchLatestCode(hwId, probId, acc, el.dataset.title || '');
       if (!V.reader || V.reader.cacheKey !== key) return '';
       if (r && r.ok) {
         V.reader.data = r;
@@ -1868,7 +1878,23 @@
       }
       else if (a === 'prob-expand') {
         const key = el.dataset.hw + ':' + el.dataset.prob;
-        V.probSel = V.probSel === key ? '' : key;
+        if (V.probSel === 'ALL:' + el.dataset.hw) {
+          V.probClosed = Object.assign({}, V.probClosed);
+          if (V.probClosed[key]) delete V.probClosed[key];
+          else V.probClosed[key] = true;
+          if (Object.keys(V.probClosed).length >= (V.probTotal || 0)) V.probSel = '';
+        } else V.probSel = V.probSel === key ? '' : key;
+        render();
+      }
+      else if (a === 'prob-toggle-all') {
+        const hwId = String(id || el.dataset.id || '');
+        if (V.probSel === 'ALL:' + hwId) { V.probSel = ''; V.probClosed = {}; }
+        else {
+          const h = (V.lastReport && V.lastReport.homeworks || []).find(x => String(x.hwId) === hwId);
+          V.probTotal = h ? h.problems.length : 0;
+          V.probSel = 'ALL:' + hwId;
+          V.probClosed = {};
+        }
         render();
       }
       else if (a === 'open-problem') { await openProblemReader(el); }
@@ -1880,6 +1906,7 @@
         const payload = {
           dataset: { hw: r.hwId, prob: r.probId, short: r.short, name: r.name,
             acc: r.acc || (r.data && r.data.account) || '',
+            codeurl: (r.data && r.data.url) || '',
             title: (r.data && r.data.title) || '' }
         };
         const res = r.kind === 'problem'

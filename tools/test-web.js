@@ -616,8 +616,10 @@ const server = http.createServer((req, res) => {
         if(mode==='ranklist'){
           window.__stRankFetches.push(o.url);
           if(o.url.includes('9001')) return { ok:true, mode:'ranklist', hwId:'9001', hwName:'12.13 作业', columns:[{key:'1',label:'A.加法'},{key:'2',label:'B.减法'}], rows:[
-            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:200, solved:2, problems:{'1':'100','2':'100'} },
-            { rank:'2', name:'李四改', ojUsername:'wc202', userId:'202', score:100, solved:1, problems:{'1':'100','2':''} }
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:200, solved:2, problems:{'1':'100','2':'100'},
+              codeLinks:{'1':'/submission/1001','2':'/submission/101'} },
+            { rank:'2', name:'李四改', ojUsername:'wc202', userId:'202', score:100, solved:1, problems:{'1':'100','2':''},
+              codeLinks:{'1':'/submission/1002','2':'/submission/102'} }
           ] };
           return { ok:true, mode:'ranklist', hwId:'9002', hwName:'12.20 作业', columns:[{key:'1',label:'A.乘法'}], rows:[
             { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:0, solved:0, problems:{'1':''} },
@@ -1459,12 +1461,17 @@ const server = http.createServer((req, res) => {
         f.onload=()=>{ try { f.contentWindow.eval(src); res(f.contentWindow.YUNYU_OJ_PARSE(mode)); } catch(e){ res({ok:false,reason:String(e)}); } f.remove(); };
         f.srcdoc=html;
       });
-      const prob=await run('problem_detail','<!doctype html><title>A. 测试题 - Liuser\\'s OJ</title><body><div class="ui main container"><h2>A. 测试题</h2><h4>题目描述</h4><p>计算两数之和</p><h4>样例</h4><pre>1 2\\n3</pre></div></body>');
+      const prob=await run('problem_detail','<!doctype html><title>#9850. 礼盒排序 入门 - Liuser\\'s OJ</title><body><div class="ui main container"><h1>#9850. 礼盒排序 <span class="ui label">出题人 novice</span> 入门</h1><p>时间限制：1000ms 内存限制：128MB 来源：CSP-J</p><h4>题目描述</h4><p>计算两数之和。</p><h4>输入格式</h4><p>一行两个整数 a 和 b。</p><h4>输出格式</h4><p>输出 a + b。</p><h4>样例</h4><p><strong>样例输入</strong></p><pre><button>复制</button>1 2</pre><p><strong>样例输出</strong></p><pre><button>复制</button>3</pre><h4>样例解释</h4><p>1 + 2 = 3，这段解释不应出现。</p><h4>数据范围与提示</h4><p>1 ≤ a, b ≤ 100。</p><h4>附件下载</h4><p>test.zip 不应出现</p></div></body>');
       const subs=await run('submission_list','<!doctype html><title>提交记录</title><body><table><thead><tr><th>提交者</th><th>题目</th><th>状态</th><th>提交时间</th></tr></thead><tbody><tr><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td><a href="/homework/9001/problem/2">B.减法</a></td><td>Accepted</td><td>2026-12-14 10:00</td><td><a href="/submission/101">查看代码</a></td></tr></tbody></table></body>');
-      const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
-      return {prob, subs, code};
+      const rk=await run('ranklist','<!doctype html><title>排名 - 12.13 作业 - Liuser\\'s OJ</title><body><table><thead><tr><th>#</th><th>用户名</th><th>总分</th><th><a class="hw-prob-link" href="/homework/9001/problem/2">B.减法</a></th></tr></thead><tbody><tr><td>1</td><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td>100</td><td><a href="/submission/101"><span class="score score_10">100</span></a></td></tr></tbody></table></body>');
+      const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><button>复制</button><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
+      return {prob, subs, rk, code};
     })()`);
-    assert(ojParsed.prob.ok && ojParsed.prob.sections.length === 2 && ojParsed.prob.sections[0].title === '题目描述' && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和' && ojParsed.prob.sections[1].blocks[0].type === 'code', '新增 problem_detail 解析器能从真实结构中提取分节题面与样例');
+    assert(ojParsed.prob.ok && ojParsed.prob.title === '礼盒排序' && ojParsed.prob.sections.map(x=>x.title).join('|') === '题面描述|输入格式|输出格式|样例输入|样例输出|数据范围与提示'
+      && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和。' && ojParsed.prob.sections[3].blocks[0].text === '1 2'
+      && ojParsed.prob.sections[4].blocks[0].text === '3' && !JSON.stringify(ojParsed.prob).includes('不应出现')
+      && !JSON.stringify(ojParsed.prob).includes('时间限制'), '题面只提取标题与六类正文节，过滤限制/样例解释/附件与「复制」按钮');
+    assert(ojParsed.rk.ok && ojParsed.rk.rows[0].codeLinks['2'].endsWith('/submission/101'), '排行榜解析器从分数单元格提取代码记录链接');
     assert(ojParsed.subs.ok && ojParsed.subs.rows.length === 1 && ojParsed.subs.rows[0].account === 'wc201' && ojParsed.subs.rows[0].probId === '2' && ojParsed.subs.rows[0].codeUrl.endsWith('/submission/101'), '新增 submission_list 解析器能定位账号、题号与代码详情链接');
     assert(ojParsed.code.ok && ojParsed.code.lang === 'cpp' && ojParsed.code.code.includes('int main'), '新增 submission_code 解析器能提取源码与语言');
 
@@ -1538,6 +1545,45 @@ const server = http.createServer((req, res) => {
       return {n, ok:!!rec && rec.data.title==='旧版缓存题' && rec.kind==='problem', old:localStorage.getItem('signin_oj_reader_cache')};
     })()`);
     assert(mig.n === 1 && mig.ok && mig.old === null, '旧版 localStorage 题面缓存自动迁移到 IndexedDB 并删除旧键');
+
+    console.log('33. 一键展开折叠 / 卡片缩进对齐 / 按钮紧凑 / 代码走排行榜分数直链');
+    const ui33 = await ev(`const d=document.querySelector('.hw-item[data-hw="9001"] .hw-detail');
+      const row=d.querySelector('.sub-title-row'), btn=row?.querySelector('[data-act="prob-toggle-all"]');
+      const note=row?.nextElementSibling, item=d.querySelector('.prob-item'), tag=item?.querySelector('.prob-tag');
+      const acts=d.querySelector('.hw-detail-actions'), shot=acts?.querySelector('[data-act="shot-hw"]'), sync=acts?.querySelector('[data-act="hw-sync-one"]');
+      const cs=el=>el?{h:Math.round(el.getBoundingClientRect().height),pl:getComputedStyle(el).paddingLeft,pr:getComputedStyle(el).paddingRight}:null;
+      return {btn:btn?.textContent.trim(), right:btn&&row?Math.round(row.getBoundingClientRect().right-btn.getBoundingClientRect().right):999,
+        rowTxt:row?.textContent.replace(/\\s+/g,'').trim(), note:note?.className+'|'+(note?.textContent.trim()||''),
+        shot:cs(shot), sync:cs(sync)};`);
+    assert(ui33.btn === '一键展开' && ui33.right <= 2 && ui33.rowTxt === '各题通过情况一键展开' && ui33.note.startsWith('sub-note') && ui33.note.includes('点标题看题面'), '「一键展开」按钮在「各题通过情况」行右侧，说明另起一行 ' + JSON.stringify(ui33));
+    assert(ui33.shot.h <= 27 && ui33.sync.h <= 27 && parseFloat(ui33.shot.pl) <= 8 && parseFloat(ui33.sync.pl) <= 8, '截图与同步按钮高度缩小到 26px、左右内边距缩到 7px ' + JSON.stringify({shot:ui33.shot, sync:ui33.sync}));
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] [data-act="prob-toggle-all"]').click(); return true;`);
+    await sleep(120);
+    const allOpen33 = await ev(`const d=document.querySelector('.hw-item[data-hw="9001"] .hw-detail');
+      const a=d.querySelectorAll('.prob-attempts'), card=a[0], tag=d.querySelector('.prob-item .prob-tag');
+      return {n:a.length, btn:d.querySelector('[data-act="prob-toggle-all"]')?.textContent.trim(),
+        cardLeft:card?Math.round(card.getBoundingClientRect().left):999, tagLeft:tag?Math.round(tag.getBoundingClientRect().left):0,
+        rows:d.querySelectorAll('.prob-attempt-row').length};`);
+    assert(allOpen33.n === 2 && allOpen33.btn === '一键折叠' && allOpen33.rows === 3, '点「一键展开」展开全部题目的做过者名单，按钮变为「一键折叠」' + JSON.stringify(allOpen33));
+    assert(Math.abs(allOpen33.cardLeft - allOpen33.tagLeft) <= 2, '展开卡片左边框与题目字母卡左边框对齐（缩进从 29px 改为 8px）' + JSON.stringify(allOpen33));
+    if (process.env.SHOT) {
+      await ev(`document.querySelector('.hw-item[data-hw="9001"]').scrollIntoView({block:'start'}); return true;`);
+      await takeShot('stats-prob-expand-all');
+    }
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] [data-act="prob-toggle-all"]').click(); return true;`);
+    await sleep(100);
+    assert(await ev(`return document.querySelectorAll('.hw-item[data-hw="9001"] .prob-attempts').length===0 && document.querySelector('.hw-item[data-hw="9001"] [data-act="prob-toggle-all"]').textContent.trim()==='一键展开'`), '再点「一键折叠」全部收起并恢复「一键展开」');
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] [data-act="prob-toggle-all"]').click(); document.querySelector('.hw-item[data-hw="9001"] .prob-item[data-prob="1"]').click(); return true;`);
+    await sleep(100);
+    assert(await ev(`const d=document.querySelector('.hw-item[data-hw="9001"] .hw-detail'); return d.querySelectorAll('.prob-attempts').length===1 && d.querySelectorAll('.prob-item[data-prob="1"] .prob-attempts').length===0;`), '一键展开后仍可单独折叠某题');
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] [data-act="prob-toggle-all"]').click(); document.querySelector('.hw-item[data-hw="9001"] .prob-item[data-prob="2"]').click(); return true;`);
+    await sleep(100);
+    const beforeDirect33 = await ev(`return window.__readerFetches.length`);
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-attempt-row').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '排行榜分数直链读代码', 40);
+    const direct33 = await ev(`return {fetches:window.__readerFetches.slice(${beforeDirect33}), url:document.querySelector('#reader-root [data-act="reader-open-oj"]')&&window.__YS.V.reader.url, code:document.querySelector('#reader-root .code-view').textContent, score:document.querySelector('#reader-root .code-info').textContent};`);
+    assert(direct33.fetches.length === 1 && direct33.fetches[0] === 'submission_code' && direct33.url.endsWith('/submission/101') && direct33.code.includes('int main'), '点编号卡直接按排行榜分数链接读取代码记录，仅一次 submission_code 请求，不再翻提交列表 ' + JSON.stringify(direct33.fetches));
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

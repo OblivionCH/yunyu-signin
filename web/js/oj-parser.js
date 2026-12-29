@@ -1,6 +1,7 @@
 /* 云屿签到 · OJ 页面解析器
  * 纯 DOM 解析，无外部依赖，可在浏览器 / Android WebView 页面上下文直接执行。
  * 用法：window.YUNYU_OJ_PARSE(mode)，mode = detect | class | class_homeworks | homework_problem | ranklist | teams
+ *       | problem_detail | submission_list | submission_code
  */
 (function (root) {
   const txt = el => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
@@ -115,6 +116,26 @@
     return Object.assign({ ok: true, mode: 'homework_problem', hwId: b.homeworkId, hwName, problems }, b);
   }
 
+  /* 排行榜题分单元格里的链接直达「该得分的代码记录」，优先记下它，避免再去翻提交列表 */
+  const codeLinkOf = td => {
+    if (!td) return '';
+    const a = td.querySelector('a[href]');
+    if (a) {
+      const href = String(a.getAttribute('href') || '').trim();
+      const oc = String(a.getAttribute('onclick') || '');
+      if (/\/submissions?\/\d+|\/code\/|showCode\s*\(|getCode\s*\(/i.test(href + ' ' + oc)) {
+        const m = oc.match(/\/submissions?\/\d+/i) || oc.match(/showCode\s*\(\s*'?(\d+)/i);
+        return absUrl(href || (m ? (String(m[0]).startsWith('/') ? m[0] : '/submission/' + (m[1] || '')) : ''));
+      }
+      if (td.querySelector('.score') || /^\s*\d+(?:\.\d+)?\s*$/.test(txt(a))) return absUrl(href);
+    }
+    const oc = String(td.getAttribute('onclick') || '') +
+      (td.querySelector('[onclick]') ? String(td.querySelector('[onclick]').getAttribute('onclick') || '') : '');
+    const m = oc.match(/\/submissions?\/\d+/i) || oc.match(/showCode\s*\(\s*'?(\d+)/i);
+    if (m) return absUrl(String(m[0]).startsWith('/') ? m[0] : '/submission/' + (m[1] || ''));
+    return '';
+  };
+
   function parseRanklist() {
     const b = baseInfo();
     const table = findTable(t => { const h = headers(t); return colOf(h, ['用户名']) >= 0 && colOf(h, ['总分']) >= 0; });
@@ -147,17 +168,19 @@
       }
       const scoreRaw = txt(tds[iScore >= 0 ? iScore : 2]);
       const score = scoreRaw === '' ? '' : (Number(scoreRaw.replace(/[^\d.\-]/g, '')) || 0);
-      const problems = {};
+      const problems = {}, codeLinks = {};
       let solved = 0;
       columns.forEach(c => {
-        const v = txt(tds[c.index]);
+        const td = tds[c.index];
+        const v = txt(td);
         problems[c.key] = v;
+        codeLinks[c.key] = codeLinkOf(td);
         if (v && v !== '0' && !/^-?0(\.0+)?$/.test(v)) solved++;
       });
       return {
         rank: txt(tds[iRank >= 0 ? iRank : 0]), name, ojUsername,
         userId: a ? pathNum(/\/user\/(\d+)/, a.getAttribute('href')) : '',
-        score, solved, problems
+        score, solved, problems, codeLinks
       };
     }).filter(r => r && (r.ojUsername || r.name));
     const hwName = b.title.replace(/^排名\s*-\s*/, '').replace(/\s*-\s*Liuser's OJ\s*$/, '').trim();
@@ -205,7 +228,8 @@
   }
 
   /* ---------- 题面详情：/homework/{hw}/problem/{prob} 或 /problem/{prob} ----------
-   * 输出分节文本与代码块，供手机端重新排版；不直接注入原站 HTML，避免样式与脚本冲突。 */
+   * 只取「标题 + 题面描述 / 输入格式 / 输出格式 / 样例输入 / 样例输出 / 数据范围与提示」，
+   * 丢弃导航、时间/内存限制、出题人、来源、评分、样例解释、附件下载等无关内容，按固定顺序重排。 */
   const absUrl = u => {
     if (!u) return '';
     if (/^(https?:|data:)/i.test(u)) return u;
@@ -213,40 +237,38 @@
   };
   const noiseEl = el => {
     const tag = (el.tagName || '').toUpperCase();
-    if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|FOOTER|HEADER|ASIDE|SVG|IFRAME|FORM)$/.test(tag)) return true;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|FOOTER|HEADER|ASIDE|SVG|IFRAME|FORM|BUTTON)$/.test(tag)) return true;
     const cls = String(el.className || '');
-    return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|advertisement)(-\w+)?(\s|$)/i.test(cls);
+    return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|advertisement|copy)(-btn|-code)?(\s|$)/i.test(cls);
   };
-  const SECTION_RE = /^(题目描述|题目|描述|题意|输入格式|输入描述|输入|输出格式|输出描述|输出|样例|样例输入|样例输出|输入样例|输出样例|数据范围|数据规模|数据说明|提示|说明|备注|约束|限制|来源|时间限制|内存限制|评分|Subtasks?|Input|Output|Examples?|Sample|Constraints?|Hint|Note)\s*[:：]?$/i;
-
-  function collectProblemBlocks(rootEl) {
-    const blocks = [];
-    const push = (type, payload) => {
-      const last = blocks[blocks.length - 1];
-      if (type === 'text' && last && last.type === 'text') { last.text = (last.text + '\n' + payload).trim(); return; }
-      if (!payload) return;
-      blocks.push(type === 'code' ? { type, text: payload } : type === 'image' ? { type, src: payload } : { type, text: payload });
-    };
-    const walk = node => {
-      for (const el of Array.from(node.children || [])) {
-        if (noiseEl(el)) continue;
-        const tag = (el.tagName || '').toUpperCase();
-        if (tag === 'PRE') { push('code', (el.innerText || el.textContent || '').trim()); continue; }
-        if (tag === 'IMG') { const src = absUrl(el.getAttribute('src')); if (src) push('image', src); continue; }
-        if (/^H[1-5]$/.test(tag)) { const t = txt(el); if (t) push('heading', t); continue; }
-        if (tag === 'TABLE') {
-          const t = Array.from(el.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).map(txt).join('  ')).filter(Boolean).join('\n');
-          if (t) push('text', t);
-          continue;
-        }
-        if (el.querySelector('pre, img, h1, h2, h3, h4, h5, table, .ui.segment, .ui.grid')) { walk(el); continue; }
-        const raw = (el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').trim();
-        if (raw) push('text', raw);
-      }
-    };
-    walk(rootEl);
-    return blocks;
-  }
+  const PROBLEM_SECTIONS = [
+    { key: 'description', title: '题面描述', re: /^(题目描述|题面描述|题目|描述|题意|problem\s*(description|statement)|description|statement)$/i },
+    { key: 'input', title: '输入格式', re: /^(输入格式|输入描述|输入|input(\s*format)?)$/i },
+    { key: 'output', title: '输出格式', re: /^(输出格式|输出描述|输出|output(\s*format)?)$/i },
+    { key: 'sampleInput', title: '样例输入', re: /^(样例输入\s*\d*|输入样例\s*\d*|样例入|sample\s*input\s*\d*)$/i },
+    { key: 'sampleOutput', title: '样例输出', re: /^(样例输出\s*\d*|输出样例\s*\d*|sample\s*output\s*\d*)$/i },
+    { key: 'range', title: '数据范围与提示', re: /^(数据范围与提示|数据范围|数据规模与约定|数据规模|数据说明|提示|说明|备注|约束|限制|constraints?|hint|note)$/i }
+  ];
+  const SAMPLE_HEAD_RE = /^(样例|样例\s*\d+|例子|examples?|samples?)$/i;
+  const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
+  const normHead = s => String(s || '').replace(/^[#*【\[\s]+|[\]】*:：\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  const matchSection = (s, isHeading) => {
+    const h = normHead(s);
+    if (!h || h.length > 30) return null;
+    for (const sec of PROBLEM_SECTIONS) if (sec.re.test(h)) return sec.key;
+    if (SAMPLE_HEAD_RE.test(h)) return 'sample';
+    if (isHeading || (SKIP_HEAD_RE.test(h) && !/[。；，,.!?！？]/.test(h))) return 'skip';
+    return null;
+  };
+  const cleanCode = s => String(s || '').replace(/\r\n?/g, '\n').split('\n')
+    .map(line => line.replace(/^\s*复制\s*/, '').trimEnd())
+    .filter(line => line.trim() !== '复制').join('\n').trim();
+  const cleanText = s => String(s || '').replace(/\u00a0/g, ' ').replace(/^\s*复制\s*/, '').trim();
+  const cleanTitle = s => String(s || '')
+    .replace(/^#\d+\.\s*/, '')
+    .replace(/\s*-\s*Liuser'?s\s*OJ\s*$/i, '')
+    .replace(/[\s\u3000]+(入门|普及[−\-]?|提高|省选|NOI|IOI|特级|简单|中等|困难)$/, '')
+    .trim();
 
   function parseProblemDetail() {
     const b = baseInfo();
@@ -254,38 +276,89 @@
     const bodyClone = document.body ? document.body.cloneNode(true) : null;
     if (!bodyClone) return fail('题面页面尚未加载');
     const candidates = ['#problem-content', '.problem-content', '.problem-detail', '#problem', '.problem-statement',
-      '.ui.main.container', '.oj-content-wrap', '.content', 'main', 'article'];
+      '.ui.main.container', '#main-container', '.oj-content-wrap', '.content', 'main', 'article'];
     let rootEl = null;
     for (const sel of candidates) {
       const found = bodyClone.querySelector(sel);
       if (found && (found.innerText || found.textContent || '').trim().length > 40) { rootEl = found; break; }
     }
     if (!rootEl) {
-      /* 兜底：取正文文本最长的非导航容器 */
       const divs = Array.from(bodyClone.querySelectorAll('div, section')).filter(d => !noiseEl(d));
       rootEl = divs.sort((a, c) => (c.innerText || c.textContent || '').length - (a.innerText || a.textContent || '').length)[0] || bodyClone;
     }
     const h1 = rootEl.querySelector('h1, h2, h3');
-    const title = (h1 ? txt(h1) : b.title.replace(/\s*-\s*Liuser's OJ\s*$/, '').trim()) || '题目详情';
-    const blocks = collectProblemBlocks(rootEl);
-    const sections = [];
-    for (const blk of blocks) {
-      const isHead = blk.type === 'heading' || (blk.type === 'text' && blk.text.length <= 28 && SECTION_RE.test(blk.text.split('\n')[0].trim()));
-      if (isHead) {
-        sections.push({ title: blk.text.split('\n')[0].replace(/[:：]\s*$/, '').trim(), blocks: [] });
-      } else {
-        if (!sections.length) sections.push({ title: '题面', blocks: [] });
-        sections[sections.length - 1].blocks.push(blk);
-      }
+    let titleText = '';
+    if (h1) {
+      const c = h1.cloneNode(true);
+      c.querySelectorAll('.ui.label, .label, small, .tag').forEach(x => x.remove());
+      titleText = txt(c);
     }
-    /* 过滤掉空节与导航栏残留 */
-    const clean = sections.filter(s => s.blocks.length).map(s => ({
-      title: s.title,
-      blocks: s.blocks.filter(x => (x.type === 'image' ? x.src : (x.text || '').trim()).length > 0)
-    })).filter(s => s.blocks.length);
+    const title = cleanTitle(titleText || b.title.replace(/\s*-\s*Liuser's OJ\s*$/i, '').trim()) || '题目详情';
+    const buckets = {};
+    PROBLEM_SECTIONS.forEach(s => { buckets[s.key] = []; });
+    let curKey = '', inSample = 0;
+    const push = (block, forceKey) => {
+      const k = forceKey || curKey;
+      if (!k || !buckets[k]) return;
+      const list = buckets[k];
+      const last = list[list.length - 1];
+      if (block.type === 'text' && last && last.type === 'text') { last.text = (last.text + '\n' + block.text).trim(); return; }
+      if (block.type === 'code' && last && last.type === 'code') { last.text = (last.text + '\n' + block.text).trim(); return; }
+      list.push(block);
+    };
+    const walk = node => {
+      for (const el of Array.from(node.children || [])) {
+        if (noiseEl(el)) continue;
+        const tag = (el.tagName || '').toUpperCase();
+        if (/^H[1-5]$/.test(tag)) {
+          const m = matchSection(txt(el), true);
+          if (m === 'sample') { curKey = ''; inSample = 1; }
+          else if (m && m !== 'skip') { curKey = m; inSample = 0; }
+          else { curKey = ''; inSample = 0; }
+          continue;
+        }
+        if (tag === 'P' || tag === 'DIV' || tag === 'STRONG' || tag === 'B' || tag === 'SPAN') {
+          if (!el.querySelector('pre, img, table, h1, h2, h3, h4, h5')) {
+            const t = txt(el);
+            const label = (tag === 'P' || tag === 'DIV') ? txt(el.querySelector('strong, b')) : '';
+            const m = (label && matchSection(label, false)) || (t.length <= 30 ? matchSection(t, false) : null);
+            if (m === 'sample') { curKey = ''; inSample = 1; continue; }
+            if (m && m !== 'skip') { curKey = m; inSample = 0; continue; }
+            if (m === 'skip') { curKey = ''; inSample = 0; continue; }
+          }
+        }
+        if (tag === 'PRE') {
+          const code = cleanCode(el.innerText || el.textContent || '');
+          if (code) {
+            if (curKey === 'sampleInput' || curKey === 'sampleOutput') push({ type: 'code', text: code });
+            else if (inSample) { push({ type: 'code', text: code }, inSample === 1 ? 'sampleInput' : 'sampleOutput'); inSample++; }
+            else push({ type: 'code', text: code });
+          }
+          continue;
+        }
+        if (tag === 'IMG') {
+          const src = absUrl(el.getAttribute('src'));
+          const small = (Number(el.getAttribute('width')) || 999) < 40 || (Number(el.getAttribute('height')) || 999) < 40;
+          if (src && !small) push({ type: 'image', src });
+          continue;
+        }
+        if (tag === 'TABLE') {
+          const t = Array.from(el.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).map(txt).join('  ')).filter(Boolean).join('\n');
+          if (t) push({ type: 'text', text: t });
+          continue;
+        }
+        if (el.querySelector('pre, img, h1, h2, h3, h4, h5, table, .ui.segment, .ui.grid')) { walk(el); continue; }
+        const raw = cleanText((el.innerText || el.textContent || '').replace(/\u00a0/g, ' '));
+        if (raw && raw !== '复制' && !/^[\w.\-]+\.(in|out|ans)$/i.test(raw)) push({ type: 'text', text: raw });
+      }
+    };
+    walk(rootEl);
+    const clean = PROBLEM_SECTIONS
+      .map(s => ({ key: s.key, title: s.title, blocks: (buckets[s.key] || []).filter(x => (x.type === 'image' ? x.src : (x.text || '').trim()).length > 0) }))
+      .filter(s => s.blocks.length);
     if (!clean.length) return fail('未找到题面内容，可点「在 OJ 打开」查看原页');
-    return Object.assign({ ok: true, mode: 'problem_detail', title, hwId: b.homeworkId,
-      probId: pathNum(/\/problem\/(\d+)$/, b.pathname), sections: clean }, b);
+    return Object.assign({}, b, { ok: true, mode: 'problem_detail', title, hwId: b.homeworkId,
+      probId: pathNum(/\/problem\/(\d+)$/, b.pathname), sections: clean });
   }
 
   /* ---------- 提交列表：筛出某账号某题的最新提交 ---------- */
@@ -340,23 +413,33 @@
     return Object.assign({ ok: true, mode: 'submission_list', rows, count: rows.length }, b);
   }
 
-  /* ---------- 提交详情：提取源代码 ---------- */
+  /* ---------- 提交详情：提取源代码（只取代码容器，去掉「复制」按钮与行号槽） ---------- */
   function parseSubmissionCode() {
     const b = baseInfo();
     if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
-    const nodes = Array.from(document.querySelectorAll('pre code, pre, textarea, .CodeMirror-code, .hljs, code, [data-code]'));
+    const groups = [
+      'pre code, pre, textarea, [data-code], .CodeMirror-code, .hljs',
+      'code'
+    ];
     let best = '', lang = '';
-    nodes.forEach(el => {
-      let t = el.hasAttribute('data-code') ? el.getAttribute('data-code') :
-        (el.tagName === 'TEXTAREA' ? el.value : (el.innerText || el.textContent || ''));
-      t = String(t || '').replace(/\r\n?/g, '\n').trim();
-      if (t.length > best.length) {
-        best = t;
-        const cls = String(el.className || '') + ' ' + String((el.parentElement && el.parentElement.className) || '');
-        const m = cls.match(/(?:language-|lang-|\b)(c\+\+|cpp|cc|c|python3?|py|java|pascal|rust|javascript|js)\b/i);
-        if (m) lang = m[1].toLowerCase();
-      }
-    });
+    for (const sel of groups) {
+      const nodes = Array.from(document.querySelectorAll(sel));
+      nodes.forEach(el => {
+        let t = el.hasAttribute('data-code') ? el.getAttribute('data-code') :
+          (el.tagName === 'TEXTAREA' ? el.value : (el.innerText || el.textContent || ''));
+        t = cleanCode(t);
+        if (el.classList && /CodeMirror-code/.test(el.className)) {
+          t = t.split('\n').map(line => line.replace(/^\s*\d+\s+/, '')).join('\n');
+        }
+        if (t.length > best.length) {
+          best = t;
+          const cls = String(el.className || '') + ' ' + String((el.parentElement && el.parentElement.className) || '');
+          const m = cls.match(/(?:language-|lang-|\b)(c\+\+|cpp|cc|c|python3?|py|java|pascal|rust|javascript|js)\b/i);
+          if (m) lang = m[1].toLowerCase();
+        }
+      });
+      if (best) break;
+    }
     if (!best) return fail('未找到提交代码区域，可点「在 OJ 打开」查看原页');
     if (!lang) lang = /^\s*#include\b/m.test(best) ? 'cpp' : (/^\s*(def|import)\s/m.test(best) ? 'python' : 'cpp');
     const bodyText = (document.body.innerText || '').slice(0, 3000);

@@ -654,3 +654,12 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .cache-stat{padding:9px 11px;border-radius:10px;background:var(--gray-soft);border:1px solid var(--line);font-size:12.5px;color:var(--sub)}
 .cache-stat b{color:var(--primary);font-size:14px}
 .code-font-ctl{margin-left:auto;display:inline-flex;gap:5px;flex:none}
+
+/* ---------- 课堂作业：按钮紧凑、展开卡片对齐、一键展开折叠 ---------- */
+.hw-detail-actions .btn{min-height:26px;height:26px;padding:0 7px;font-size:11px;border-radius:7px;gap:3px}
+.hw-detail-actions .shot-card-btn{height:26px;padding:0 7px;font-size:11px}
+.sub-title-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 2px}
+.sub-title-row .sub-title{margin:0}
+.sub-title-row .mini-btn{flex:none;min-height:24px;padding:0 8px;font-size:11px}
+.sub-note{margin:0 0 6px;font-size:11px;line-height:1.4}
+.prob-attempts{margin:0 0 3px 8px}

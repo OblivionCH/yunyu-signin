@@ -404,6 +404,7 @@ window.OJ = (() => {
         key, hwId, hwName: parsed.hwName, classNo: String(classNo || ''),
         rank: r.rank, name: r.name, account: r.ojUsername, userId: r.userId,
         score: r.score, solved: r.solved || 0, problems: r.problems || {},
+        codeLinks: r.codeLinks || {},
         columns: (parsed.columns || []).map(c => ({ key: c.key, label: c.label })),
         capturedAt, complete: true
       });
@@ -587,6 +588,30 @@ window.OJ = (() => {
       }
     }
     return { ok: false, reason: lastErr || '未找到该生该题的提交记录' };
+  }
+
+  /* 首选链路：排行榜分数单元格里的链接直达该得分代码记录，一次抓取拿到源码并写缓存 */
+  async function fetchCodeByUrl(codeUrl, meta = {}) {
+    const url = urlOf.abs(codeUrl);
+    if (!url) return { ok: false, reason: '排行榜未提供该分数的代码链接' };
+    const hid = String(meta.hwId || ''), pid = String(meta.probId || ''), acc = String(meta.account || '').trim();
+    try {
+      const d = await fetchPage(url, 'submission_code');
+      if (d && (d.isLogin || d.isVerify)) {
+        const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e;
+      }
+      if (d && d.ok && d.code) {
+        const out = { ok: true, code: d.code, lang: d.lang || 'cpp', status: d.status || '',
+          score: d.score !== '' && d.score != null ? d.score : (meta.score || ''), time: d.time || '',
+          account: acc, probId: pid, url, title: meta.title || '' };
+        if (acc) await readerCacheSet(readerCacheKey.code(hid, pid, acc), 'code', out, { hwId: hid, probId: pid, account: acc });
+        return out;
+      }
+      return { ok: false, reason: (d && d.reason) || '读取该得分代码记录失败' };
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') throw e;
+      return { ok: false, reason: e.message || '读取该得分代码记录失败' };
+    }
   }
 
   async function openPage(url) {
@@ -785,6 +810,7 @@ window.OJ = (() => {
       const rows = bound.map(s => {
         const r = rankOf(hw.hwId, s.ojAccount);
         const rawCells = probs.map(p => (r && r.problems && r.problems[p.index] != null) ? r.problems[p.index] : '');
+        const codeUrls = probs.map(p => (r && r.codeLinks && r.codeLinks[p.index]) || '');
         const cells = rawCells.map(cellSolved);
         const attempted = rawCells.map(cellAttempted);
         const hasCellData = !!r && !!r.problems && probs.some(p => r.problems[p.index] !== undefined);
@@ -799,7 +825,7 @@ window.OJ = (() => {
           else if (solved > 0 || scorePos) status = 'partial';
         }
         return { student: s, account: s.ojAccount, rank: r ? r.rank : '', row: r || null, score, solved,
-          total: probs.length, cells, rawCells, attempted, hasCellData, status };
+          total: probs.length, cells, rawCells, attempted, codeUrls, hasCellData, status };
       });
       const done = rows.filter(x => x.status === 'done').length;
       const partial = rows.filter(x => x.status === 'partial').length;
@@ -821,7 +847,7 @@ window.OJ = (() => {
             const passed = rows.filter(x => x.cells[i]).length;
             const attempts = rows.filter(x => x.attempted[i]).map(x => ({
               studentId: x.student.id, name: U.stuName(x.student), account: x.account,
-              score: x.rawCells[i], passed: x.cells[i]
+              score: x.rawCells[i], passed: x.cells[i], codeUrl: x.codeUrls[i] || ''
             })).sort((a, b) => (b.passed ? 1 : 0) - (a.passed ? 1 : 0) || String(b.score).localeCompare(String(a.score)) || a.name.localeCompare(b.name));
             return { index: p.index, label: p.label, short: p.short, title: p.title, passed, total: bound.length,
               attemptedCount: attempts.length, attempts,
@@ -893,7 +919,7 @@ window.OJ = (() => {
   return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, restoreCurrentAccount,
            hasSavedPassword, clearSavedPassword, addAccount, switchAccount, removeAccount,
            detect, fetchPage, listTeams, syncClass,
-           fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, openPage,
+           fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, fetchCodeByUrl, openPage,
            readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
