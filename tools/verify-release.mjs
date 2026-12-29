@@ -123,18 +123,23 @@ let manifest = null, manifestSrc = '';
 if (!has('no-github')) {
   const sources = manifestSources();
   const hit = await new Promise(resolve => {
-    let pending = sources.length, done = false;
+    let pending = sources.length, done = false, first = null;
     const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
-    const timer = setTimeout(() => finish(null), Math.min(timeout, 8000) + 1000);
+    const timer = setTimeout(() => finish(first), Math.min(timeout, 8000) + 1000);
     for (const src of sources) {
       (async () => {
         for (let attempt = 0; attempt < 2 && !done; attempt++) {   /* 镜像偶发慢/429，重试一次 */
           try {
             const data = await fetchJson(src, Math.min(timeout, 7000));
-            if (data && data.version && data.apk && data.apk.sha256) { finish({ src, data }); return; }
+            if (data && data.version && data.apk && data.apk.sha256) {
+              if (!first) first = { src, data };
+              /* 部分 CDN 边缘会短时缓存旧清单：优先等与本地版本一致的源，避免误判 */
+              if (String(data.version) === version) { finish({ src, data }); return; }
+              break;
+            }
           } catch (_) {}
         }
-        if (--pending === 0) finish(null);
+        if (--pending === 0) finish(first);
       })();
     }
   });
