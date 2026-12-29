@@ -456,13 +456,19 @@ window.OJ = (() => {
   const CACHE_STORE = 'ojReaderCache';
   const CACHE_MAX = 400;
   const CACHE_TTL = { problem: 7 * 864e5, code: 3 * 864e5 };
+  const CACHE_PARSER_VERSION = 3;   /* 3: 修复题目描述漏抓后，旧题面缓存自动失效重抓 */
   const readerCacheKey = {
     problem: (hwId, probId) => 'p:' + String(hwId || '') + ':' + String(probId || ''),
     code: (hwId, probId, account) => 'c:' + String(hwId || '') + ':' + String(probId || '') + ':' + String(account || '').trim().toLowerCase()
   };
-  const readerCacheGet = key => (S()[CACHE_STORE] || []).find(x => x.key === key) || null;
+  const readerCacheGet = key => {
+    const rec = (S()[CACHE_STORE] || []).find(x => x.key === key);
+    if (!rec) return null;
+    if (rec.kind === 'problem' && Number(rec.pv || 0) < CACHE_PARSER_VERSION) return null;
+    return rec;
+  };
   async function readerCacheSet(key, kind, data, meta) {
-    const rec = Object.assign({ key, kind, at: Date.now(), ttl: CACHE_TTL[kind] || 864e5 }, meta || {}, { data });
+    const rec = Object.assign({ key, kind, pv: CACHE_PARSER_VERSION, at: Date.now(), ttl: CACHE_TTL[kind] || 864e5 }, meta || {}, { data });
     await DB.put(CACHE_STORE, rec);
     const list = S()[CACHE_STORE] || [];
     if (list.length > CACHE_MAX) {

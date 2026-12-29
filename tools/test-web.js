@@ -1467,7 +1467,7 @@ const server = http.createServer((req, res) => {
       const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><button>复制</button><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
       return {prob, subs, rk, code};
     })()`);
-    assert(ojParsed.prob.ok && ojParsed.prob.title === '礼盒排序' && ojParsed.prob.sections.map(x=>x.title).join('|') === '题面描述|输入格式|输出格式|样例输入|样例输出|数据范围与提示'
+    assert(ojParsed.prob.ok && ojParsed.prob.title === '礼盒排序' && ojParsed.prob.sections.map(x=>x.title).join('|') === '题目描述|输入格式|输出格式|样例输入|样例输出|数据范围与提示'
       && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和。' && ojParsed.prob.sections[3].blocks[0].text === '1 2'
       && ojParsed.prob.sections[4].blocks[0].text === '3' && !JSON.stringify(ojParsed.prob).includes('不应出现')
       && !JSON.stringify(ojParsed.prob).includes('时间限制'), '题面只提取标题与六类正文节，过滤限制/样例解释/附件与「复制」按钮');
@@ -1584,6 +1584,36 @@ const server = http.createServer((req, res) => {
     const direct33 = await ev(`return {fetches:window.__readerFetches.slice(${beforeDirect33}), url:document.querySelector('#reader-root [data-act="reader-open-oj"]')&&window.__YS.V.reader.url, code:document.querySelector('#reader-root .code-view').textContent, score:document.querySelector('#reader-root .code-info').textContent};`);
     assert(direct33.fetches.length === 1 && direct33.fetches[0] === 'submission_code' && direct33.url.endsWith('/submission/101') && direct33.code.includes('int main'), '点编号卡直接按排行榜分数链接读取代码记录，仅一次 submission_code 请求，不再翻提交列表 ' + JSON.stringify(direct33.fetches));
     await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+
+    console.log('34. 题目描述不漏抓 / 标题变体 / 无标题兜底 / 元信息过滤 / 旧缓存失效');
+    const prob34 = await ev(`return (async()=>{
+      const src=await (await fetch('js/oj-parser.js')).text();
+      const run=html=>new Promise(res=>{
+        const f=document.createElement('iframe'); f.style.display='none'; document.body.appendChild(f);
+        f.onload=()=>{ try { f.contentWindow.eval(src); res(f.contentWindow.YUNYU_OJ_PARSE('problem_detail')); } catch(e){ res({ok:false,reason:String(e)}); } f.remove(); };
+        f.srcdoc=html;
+      });
+      const head='<!doctype html><title>#9850. 礼盒排序 入门 - Liuser\\'s OJ</title><body><div class="ui main container"><h1>#9850. 礼盒排序 <span class="ui label">出题人 novice</span> 入门</h1><p>时间限制：1000ms 内存限制：128MB 来源：CSP-J</p>';
+      const tail='<h4>输入格式</h4><p>一行两个整数 a 和 b。</p></div></body>';
+      const variant=await run(head+'<h4>一、题目描述 Description</h4><p>计算两数之和，注意不漏正文。</p>'+tail);
+      const untitled=await run(head+'<p>计算两数之和，无小节标题。</p>'+tail);
+      const meta=await run(head+'<h4>题目描述</h4><p>输入两个整数。</p><h4>样例解释</h4><p>解释不应出现。</p>'+tail);
+      return {variant, untitled, meta};
+    })()`);
+    assert(prob34.variant.ok && prob34.variant.sections[0].title === '题目描述' && prob34.variant.sections[0].blocks.some(b => (b.text || '').includes('计算两数之和，注意不漏正文'))
+      && prob34.untitled.ok && prob34.untitled.sections[0].title === '题目描述' && prob34.untitled.sections[0].blocks.some(b => (b.text || '').includes('无小节标题')), '带序号/中英对照的「题目描述」标题与无标题首段均不漏抓 ' + JSON.stringify({v:prob34.variant.sections.map(s=>s.title), u:prob34.untitled.sections.map(s=>s.title)}));
+    assert(prob34.meta.ok && !JSON.stringify(prob34.meta).includes('解释不应出现') && !JSON.stringify(prob34.meta).includes('时间限制') && !JSON.stringify(prob34.meta).includes('内存限制') && !JSON.stringify(prob34.meta).includes('来源'), '首段兜底不夹带时间限制/内存限制/来源与样例解释');
+    const pv34 = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, k='p:tester:99';
+      await OJ.readerCacheSet(k,'problem',{title:'旧缓存',sections:[{title:'题面描述',blocks:[]}],url:''},{hwId:'tester',probId:'99'});
+      const rec=window.__YS.DB.state.ojReaderCache.find(x=>x.key===k); rec.pv=2;
+      const miss=OJ.readerCacheGet(k)===null;
+      await OJ.readerCacheSet(k,'problem',{title:'新缓存',sections:[{title:'题目描述',blocks:[{type:'text',text:'计算两数之和'}]}],url:''},{hwId:'tester',probId:'99'});
+      const hit=OJ.readerCacheGet(k);
+      await OJ.readerCacheClear();
+      return {miss, title:hit && hit.data.title, pv:hit && hit.pv};
+    })()`);
+    assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 3, '旧版题面缓存（pv<3）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

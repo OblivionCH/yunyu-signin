@@ -242,20 +242,33 @@
     return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|advertisement|copy)(-btn|-code)?(\s|$)/i.test(cls);
   };
   const PROBLEM_SECTIONS = [
-    { key: 'description', title: '题面描述', re: /^(题目描述|题面描述|题目|描述|题意|problem\s*(description|statement)|description|statement)$/i },
+    { key: 'description', title: '题目描述', re: /^(题目描述|题面描述|题目|描述|题意|problem\s*(description|statement)|description|statement)$/i },
     { key: 'input', title: '输入格式', re: /^(输入格式|输入描述|输入|input(\s*format)?)$/i },
     { key: 'output', title: '输出格式', re: /^(输出格式|输出描述|输出|output(\s*format)?)$/i },
     { key: 'sampleInput', title: '样例输入', re: /^(样例输入\s*\d*|输入样例\s*\d*|样例入|sample\s*input\s*\d*)$/i },
     { key: 'sampleOutput', title: '样例输出', re: /^(样例输出\s*\d*|输出样例\s*\d*|sample\s*output\s*\d*)$/i },
     { key: 'range', title: '数据范围与提示', re: /^(数据范围与提示|数据范围|数据规模与约定|数据规模|数据说明|提示|说明|备注|约束|限制|constraints?|hint|note)$/i }
   ];
+  /* 小节标题常见变体（序号、中英对照）：仍要求整行匹配，避免误伤描述正文 */
+  const LOOSE_HEAD = [
+    ['description', /^(?:题目描述|题面描述|题目说明|题意)(?:\s*[-—/（(]?\s*(?:description|statement|题意))?$/i],
+    ['input', /^(?:输入格式|输入描述)(?:\s*[-—/（(]?\s*(?:input(?:\s*format)?))?$/i],
+    ['output', /^(?:输出格式|输出描述)(?:\s*[-—/（(]?\s*(?:output(?:\s*format)?))?$/i],
+    ['sampleInput', /^(?:样例输入|输入样例)\s*\d*(?:\s*[-—/（(]?\s*sample\s*input\s*\d*)?$/i],
+    ['sampleOutput', /^(?:样例输出|输出样例)\s*\d*(?:\s*[-—/（(]?\s*sample\s*output\s*\d*)?$/i],
+    ['range', /^(?:数据范围与提示|数据范围|数据规模与约定|数据规模|数据说明)(?:\s*[-—/（(]?\s*(?:constraints?|hint|note))?$/i]
+  ];
   const SAMPLE_HEAD_RE = /^(样例|样例\s*\d+|例子|examples?|samples?)$/i;
   const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
-  const normHead = s => String(s || '').replace(/^[#*【\[\s]+|[\]】*:：\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  const META_LINE_RE = /^(?:时间限制|内存限制|来源|出题人|标签|评分|评测方式|评测说明|难度|通过率|提交数|时间|内存)\s*[:：]/i;
+  const normHead = s => String(s || '').replace(/^[#*【\[\s]+|[\]】*:：\s]+$/g, '')
+    .replace(/^(?:[一二三四五六七八九十\d]+[、.．)）]\s*)+/, '').replace(/\s+/g, ' ').trim();
   const matchSection = (s, isHeading) => {
     const h = normHead(s);
-    if (!h || h.length > 30) return null;
+    if (!h || h.length > 40) return null;
+    if (META_LINE_RE.test(h)) return 'skip';
     for (const sec of PROBLEM_SECTIONS) if (sec.re.test(h)) return sec.key;
+    for (const [key, re] of LOOSE_HEAD) if (re.test(h)) return key;
     if (SAMPLE_HEAD_RE.test(h)) return 'sample';
     if (isHeading || (SKIP_HEAD_RE.test(h) && !/[。；，,.!?！？]/.test(h))) return 'skip';
     return null;
@@ -296,7 +309,8 @@
     const title = cleanTitle(titleText || b.title.replace(/\s*-\s*Liuser's OJ\s*$/i, '').trim()) || '题目详情';
     const buckets = {};
     PROBLEM_SECTIONS.forEach(s => { buckets[s.key] = []; });
-    let curKey = '', inSample = 0;
+    /* 题名之后若没有可识别的「题目描述」小节标题，正文默认归入描述，避免整段漏掉 */
+    let curKey = 'description', inSample = 0, seenTitle = false;
     const push = (block, forceKey) => {
       const k = forceKey || curKey;
       if (!k || !buckets[k]) return;
@@ -311,10 +325,11 @@
         if (noiseEl(el)) continue;
         const tag = (el.tagName || '').toUpperCase();
         if (/^H[1-5]$/.test(tag)) {
+          if (tag === 'H1' && !seenTitle) { seenTitle = true; curKey = 'description'; inSample = 0; continue; }
           const m = matchSection(txt(el), true);
           if (m === 'sample') { curKey = ''; inSample = 1; }
           else if (m && m !== 'skip') { curKey = m; inSample = 0; }
-          else { curKey = ''; inSample = 0; }
+          else if (m === 'skip' || curKey !== 'description') { curKey = ''; inSample = 0; }
           continue;
         }
         if (tag === 'P' || tag === 'DIV' || tag === 'STRONG' || tag === 'B' || tag === 'SPAN') {
@@ -325,6 +340,7 @@
             if (m === 'sample') { curKey = ''; inSample = 1; continue; }
             if (m && m !== 'skip') { curKey = m; inSample = 0; continue; }
             if (m === 'skip') { curKey = ''; inSample = 0; continue; }
+            if (META_LINE_RE.test(normHead(t))) continue;   /* 只跳过元信息行，不影响后续描述归属 */
           }
         }
         if (tag === 'PRE') {
@@ -349,7 +365,7 @@
         }
         if (el.querySelector('pre, img, h1, h2, h3, h4, h5, table, .ui.segment, .ui.grid')) { walk(el); continue; }
         const raw = cleanText((el.innerText || el.textContent || '').replace(/\u00a0/g, ' '));
-        if (raw && raw !== '复制' && !/^[\w.\-]+\.(in|out|ans)$/i.test(raw)) push({ type: 'text', text: raw });
+        if (raw && raw !== '复制' && !META_LINE_RE.test(normHead(raw)) && !/^[\w.\-]+\.(in|out|ans)$/i.test(raw)) push({ type: 'text', text: raw });
       }
     };
     walk(rootEl);
