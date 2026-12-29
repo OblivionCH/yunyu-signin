@@ -16,6 +16,8 @@ window.DB = (() => {
     ojTeamsTemplate: '/teamsnew',
     ojClassHomeworksTemplate: '/teamnew/{class_id}/homeworks?page={page}',
     ojProblemTemplate: '/homework/{hw_id}/problem',
+    ojProblemDetailTemplate: '/homework/{hw_id}/problem/{prob_id}',
+    ojSubmissionsTemplate: '/homework/{hw_id}/submissions',
     ojRankTemplate: '/homework/{hw_id}/ranklist',
     ojLoginTemplate: '/login'
   };

@@ -204,7 +204,171 @@
     return Object.assign({ ok: true, mode: 'teams', created, joined, total: created.length }, b);
   }
 
-  const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem, ranklist: parseRanklist, teams: parseTeams };
+  /* ---------- 题面详情：/homework/{hw}/problem/{prob} 或 /problem/{prob} ----------
+   * 输出分节文本与代码块，供手机端重新排版；不直接注入原站 HTML，避免样式与脚本冲突。 */
+  const absUrl = u => {
+    if (!u) return '';
+    if (/^(https?:|data:)/i.test(u)) return u;
+    return location.origin + (String(u).startsWith('/') ? '' : '/') + u;
+  };
+  const noiseEl = el => {
+    const tag = (el.tagName || '').toUpperCase();
+    if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|FOOTER|HEADER|ASIDE|SVG|IFRAME|FORM)$/.test(tag)) return true;
+    const cls = String(el.className || '');
+    return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|advertisement)(-\w+)?(\s|$)/i.test(cls);
+  };
+  const SECTION_RE = /^(题目描述|题目|描述|题意|输入格式|输入描述|输入|输出格式|输出描述|输出|样例|样例输入|样例输出|输入样例|输出样例|数据范围|数据规模|数据说明|提示|说明|备注|约束|限制|来源|时间限制|内存限制|评分|Subtasks?|Input|Output|Examples?|Sample|Constraints?|Hint|Note)\s*[:：]?$/i;
+
+  function collectProblemBlocks(rootEl) {
+    const blocks = [];
+    const push = (type, payload) => {
+      const last = blocks[blocks.length - 1];
+      if (type === 'text' && last && last.type === 'text') { last.text = (last.text + '\n' + payload).trim(); return; }
+      if (!payload) return;
+      blocks.push(type === 'code' ? { type, text: payload } : type === 'image' ? { type, src: payload } : { type, text: payload });
+    };
+    const walk = node => {
+      for (const el of Array.from(node.children || [])) {
+        if (noiseEl(el)) continue;
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'PRE') { push('code', (el.innerText || el.textContent || '').trim()); continue; }
+        if (tag === 'IMG') { const src = absUrl(el.getAttribute('src')); if (src) push('image', src); continue; }
+        if (/^H[1-5]$/.test(tag)) { const t = txt(el); if (t) push('heading', t); continue; }
+        if (tag === 'TABLE') {
+          const t = Array.from(el.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).map(txt).join('  ')).filter(Boolean).join('\n');
+          if (t) push('text', t);
+          continue;
+        }
+        if (el.querySelector('pre, img, h1, h2, h3, h4, h5, table, .ui.segment, .ui.grid')) { walk(el); continue; }
+        const raw = (el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').trim();
+        if (raw) push('text', raw);
+      }
+    };
+    walk(rootEl);
+    return blocks;
+  }
+
+  function parseProblemDetail() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    const bodyClone = document.body ? document.body.cloneNode(true) : null;
+    if (!bodyClone) return fail('题面页面尚未加载');
+    const candidates = ['#problem-content', '.problem-content', '.problem-detail', '#problem', '.problem-statement',
+      '.ui.main.container', '.oj-content-wrap', '.content', 'main', 'article'];
+    let rootEl = null;
+    for (const sel of candidates) {
+      const found = bodyClone.querySelector(sel);
+      if (found && (found.innerText || found.textContent || '').trim().length > 40) { rootEl = found; break; }
+    }
+    if (!rootEl) {
+      /* 兜底：取正文文本最长的非导航容器 */
+      const divs = Array.from(bodyClone.querySelectorAll('div, section')).filter(d => !noiseEl(d));
+      rootEl = divs.sort((a, c) => (c.innerText || c.textContent || '').length - (a.innerText || a.textContent || '').length)[0] || bodyClone;
+    }
+    const h1 = rootEl.querySelector('h1, h2, h3');
+    const title = (h1 ? txt(h1) : b.title.replace(/\s*-\s*Liuser's OJ\s*$/, '').trim()) || '题目详情';
+    const blocks = collectProblemBlocks(rootEl);
+    const sections = [];
+    for (const blk of blocks) {
+      const isHead = blk.type === 'heading' || (blk.type === 'text' && blk.text.length <= 28 && SECTION_RE.test(blk.text.split('\n')[0].trim()));
+      if (isHead) {
+        sections.push({ title: blk.text.split('\n')[0].replace(/[:：]\s*$/, '').trim(), blocks: [] });
+      } else {
+        if (!sections.length) sections.push({ title: '题面', blocks: [] });
+        sections[sections.length - 1].blocks.push(blk);
+      }
+    }
+    /* 过滤掉空节与导航栏残留 */
+    const clean = sections.filter(s => s.blocks.length).map(s => ({
+      title: s.title,
+      blocks: s.blocks.filter(x => (x.type === 'image' ? x.src : (x.text || '').trim()).length > 0)
+    })).filter(s => s.blocks.length);
+    if (!clean.length) return fail('未找到题面内容，可点「在 OJ 打开」查看原页');
+    return Object.assign({ ok: true, mode: 'problem_detail', title, hwId: b.homeworkId,
+      probId: pathNum(/\/problem\/(\d+)$/, b.pathname), sections: clean }, b);
+  }
+
+  /* ---------- 提交列表：筛出某账号某题的最新提交 ---------- */
+  function parseSubmissionList() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    const table = findTable(t => {
+      const h = headers(t);
+      return (colOf(h, ['提交者', '用户名', '提交人']) >= 0 || colOf(h, ['状态', '结果']) >= 0) &&
+        (colOf(h, ['题目', '题号', '程序']) >= 0 || t.querySelector('a[href*="/submission"]'));
+    });
+    if (!table) return fail('未找到提交记录表');
+    const hs = headers(table);
+    const iUser = colOf(hs, ['提交者', '用户名', '提交人']);
+    const iProb = colOf(hs, ['题目', '题号', '程序']);
+    const iStatus = colOf(hs, ['状态', '结果']);
+    const iScore = colOf(hs, ['得分', '分数', '总分']);
+    const iTime = colOf(hs, ['时间', '提交时间']);
+    const rows = Array.from(table.querySelectorAll('tbody tr')).map(tr => {
+      const tds = Array.from(tr.querySelectorAll('td,th'));
+      const allA = Array.from(tr.querySelectorAll('a'));
+      const userA = allA.find(a => /\/user\/\d+/.test(a.getAttribute('href') || ''));
+      const probA = allA.find(a => /\/problem\/\d+/.test(a.getAttribute('href') || ''));
+      const codeA = allA.find(a => /\/submissions?\/\d+|代码|详情|查看/.test((a.getAttribute('href') || '') + txt(a)));
+      const onclick = tr.getAttribute('onclick') || (codeA && codeA.getAttribute('onclick')) || '';
+      const codeId = pathNum(/\/submissions?\/(\d+)/, (codeA && codeA.getAttribute('href')) || onclick) || pathNum(/showCode\(\s*'??(\d+)/, onclick);
+      const codeHref = (codeA && /\/submissions?\/\d+/.test(codeA.getAttribute('href') || '') && codeA.getAttribute('href')) ||
+        (codeId ? '/submission/' + codeId : '');
+      const rawCode = tr.querySelector('pre, code, textarea') ? txt(tr.querySelector('pre, code, textarea')) : '';
+      return {
+        id: codeId,
+        account: userA ? txt(userA.querySelector('div') || userA).trim() : '',
+        userId: userA ? pathNum(/\/user\/(\d+)/, userA.getAttribute('href')) : '',
+        username: userA ? txt(userA.querySelector('div') || userA).trim() : '',
+        userText: iUser >= 0 && tds[iUser] ? txt(tds[iUser]) : '',
+        probId: probA ? pathNum(/\/problem\/(\d+)/, probA.getAttribute('href')) : '',
+        probText: iProb >= 0 && tds[iProb] ? txt(tds[iProb]) : '',
+        status: iStatus >= 0 && tds[iStatus] ? txt(tds[iStatus]) : '',
+        score: iScore >= 0 && tds[iScore] ? txt(tds[iScore]) : '',
+        time: iTime >= 0 && tds[iTime] ? txt(tds[iTime]) : '',
+        codeUrl: codeHref ? absUrl(codeHref) : '',
+        code: rawCode
+      };
+    }).filter(r => r.username || r.userText);
+    /* 用户名单元格常见格式：「姓名 novice」，账号是最后一个英文/数字词 */
+    rows.forEach(r => {
+      if (!r.account) {
+        const parts = (r.userText || r.username || '').split(/\s+/).filter(Boolean);
+        r.account = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
+      }
+    });
+    return Object.assign({ ok: true, mode: 'submission_list', rows, count: rows.length }, b);
+  }
+
+  /* ---------- 提交详情：提取源代码 ---------- */
+  function parseSubmissionCode() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    const nodes = Array.from(document.querySelectorAll('pre code, pre, textarea, .CodeMirror-code, .hljs, code, [data-code]'));
+    let best = '', lang = '';
+    nodes.forEach(el => {
+      let t = el.hasAttribute('data-code') ? el.getAttribute('data-code') :
+        (el.tagName === 'TEXTAREA' ? el.value : (el.innerText || el.textContent || ''));
+      t = String(t || '').replace(/\r\n?/g, '\n').trim();
+      if (t.length > best.length) {
+        best = t;
+        const cls = String(el.className || '') + ' ' + String((el.parentElement && el.parentElement.className) || '');
+        const m = cls.match(/(?:language-|lang-|\b)(c\+\+|cpp|cc|c|python3?|py|java|pascal|rust|javascript|js)\b/i);
+        if (m) lang = m[1].toLowerCase();
+      }
+    });
+    if (!best) return fail('未找到提交代码区域，可点「在 OJ 打开」查看原页');
+    if (!lang) lang = /^\s*#include\b/m.test(best) ? 'cpp' : (/^\s*(def|import)\s/m.test(best) ? 'python' : 'cpp');
+    const bodyText = (document.body.innerText || '').slice(0, 3000);
+    const statusM = bodyText.match(/(Accepted|AC|通过|Wrong Answer|WA|答案错误|Compile Error|CE|编译错误|TLE|超时|MLE|RE|部分正确|Partial)\b/i);
+    const scoreM = bodyText.match(/(?:得分|分数|总分)\s*[:：]?\s*(\d+(?:\.\d+)?)/);
+    return Object.assign({ ok: true, mode: 'submission_code', code: best, lang,
+      status: statusM ? statusM[1] : '', score: scoreM ? scoreM[1] : '' }, b);
+  }
+
+  const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem,
+    ranklist: parseRanklist, teams: parseTeams, problem_detail: parseProblemDetail,
+    submission_list: parseSubmissionList, submission_code: parseSubmissionCode };
   root.YUNYU_OJ_PARSE = function (mode) {
     try { return (PARSERS[mode] || detect)(); }
     catch (e) { return fail('解析异常：' + (e && e.message ? e.message : String(e))); }

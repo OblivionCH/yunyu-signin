@@ -2,12 +2,13 @@
   const S = DB.state;
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojClassNo: '', ojAlias: '', ojLocalClassId: '', ojMsg: '', ojBusy: false, homeMsg: '',
-    statsTab: 'attendance', hwSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
-    landscape: false, landscapeNative: false };
+    statsTab: 'attendance', hwSel: '', probSel: '', statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
+    landscape: false, landscapeNative: false, reader: null, readerFont: 14 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
   let hwJumpTimer = 0;
+  let VIEW_ACT = null;
 
   const pad2 = n => String(n).padStart(2, '0');
   const shortTime = ts => {
@@ -66,6 +67,7 @@
     </div>`;
   }
   function render() {
+    renderReader();
     const lr = $('#landscape-root');
     if (lr) {
       const c = DB.activeClass();
@@ -949,13 +951,30 @@
     </details>` : ''}`}${browserNote}`;
   }
 
+  function renderProbAttempts(h, p) {
+    const key = h.hwId + ':' + p.index;
+    if (V.probSel !== key) return '';
+    const list = p.attempts || [];
+    return `<div class="prob-attempts">
+      <div class="prob-attempts-head">做过该题 <b>${list.length}</b> 人 <span class="muted small">点编号卡查看该生最新提交代码</span></div>
+      ${list.length ? `<div class="prob-attempt-list">${list.map(a => `<button type="button" class="prob-attempt-row" data-act="open-code"
+        data-hw="${h.hwId}" data-prob="${p.index}" data-short="${U.esc(p.short)}" data-stu="${U.esc(a.studentId)}" data-acc="${U.esc(a.account || '')}" data-name="${U.esc(a.name)}" data-score="${U.esc(a.score)}">
+        <span class="prob-attempt-tag ${a.passed ? 'pass' : 'tried'}">${U.esc(p.short)}</span>
+        <span class="prob-attempt-name">${U.esc(a.name)}</span>
+        <span class="prob-attempt-score ${a.passed ? 'pass' : 'tried'}">${U.esc(a.score)}</span>
+      </button>`).join('')}</div>` : '<div class="muted small" style="padding:6px 2px">暂无提交记录</div>'}
+    </div>`;
+  }
+
   function renderHwDetail(h) {
     const st = h.stats;
-    const range = `${U.esc((h.startTime || '').slice(0, 10))}${h.endTime ? ' ~ ' + U.esc(h.endTime.slice(0, 10)) : ''}`;
     return `<div class="hw-detail">
       <div class="row-between hw-detail-head">
-        <div class="grow muted small">${range}${h.capturedAt ? ' · 本机快照 ' + shortTime(h.capturedAt) : ''}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}</div>
-        <button class="btn sm ${h.hasSnapshot ? 'outline' : ''}" data-act="hw-sync-one" data-id="${h.hwId}" ${V.statsBusy ? 'disabled' : ''}>${h.hasSnapshot ? '重拉本次' : '拉取本次'}</button>
+        <div class="grow muted small">${h.capturedAt ? '快照 ' + shortTime(h.capturedAt) : '尚未快照'}${h.problems.length ? ' · ' + h.problems.length + ' 题' : ''}</div>
+        <div class="hw-detail-actions">
+          ${h.hasSnapshot ? `<button class="btn sm outline shot-card-btn" data-act="shot-hw" data-id="${h.hwId}" title="截图保存并唤起微信发送">截图</button>` : ''}
+          <button class="btn sm ${h.hasSnapshot ? 'outline' : ''}" data-act="hw-sync-one" data-id="${h.hwId}" ${V.statsBusy ? 'disabled' : ''}>${h.hasSnapshot ? '同步' : '拉取本次'}</button>
+        </div>
       </div>
       ${!h.hasSnapshot ? '<p class="muted small" style="margin:4px 0 0">本次作业尚未拉取，点右上角「拉取本次」读取题目编号/标题与完整排行榜。</p>' : ''}
       <div class="stats-line">
@@ -964,17 +983,25 @@
         <div class="stat-pill s-absent"><b>${st.none}</b><span>未完成</span></div>
         <div class="stat-pill s-none"><b>${U.esc(st.avgSolved)}</b><span>人均题数/${h.problems.length || '-'}</span></div>
       </div>
-      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">题号 · 题目 · 通过人数/通过率</span></div>
-        <div class="prob-list">${st.problemRates.map(p => `<div class="prob-item${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}">
-          <span class="prob-tag">${U.esc(p.short)}</span>
-          <span class="prob-main"><span class="prob-title">${U.esc(p.title)}</span><span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
-          <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
-        </div>`).join('')}</div>` : `<p class="muted small" style="margin:4px 0 0">${h.hasSnapshot ? '本次作业还没有题目编号与标题，点右上角「重拉本次」重新读取题目列表。' : ''}</p>`}
-      <div class="sub-title" style="margin-top:12px">学生完成情况 <span class="muted small" style="font-weight:400">绿=已通过，灰=未通过（格内为题号）</span></div>
+      ${h.problems.length ? `<div class="sub-title">各题通过情况 <span class="muted small" style="font-weight:400">点标题看题面 · 点本行看做过该题者</span></div>
+        <div class="prob-list">${st.problemRates.map(p => `<div class="prob-wrap">
+          <div class="prob-item${p.rate != null && p.rate >= 80 ? ' good' : (p.rate != null && p.rate < 50 ? ' bad' : '')}" data-act="prob-expand" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}">
+            <span class="prob-tag">${U.esc(p.short)}</span>
+            <span class="prob-main"><button type="button" class="prob-title" data-act="open-problem" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}" data-short="${U.esc(p.short)}" title="联网读取题面并适配手机显示">${U.esc(p.title)}</button><span class="prob-bar"><i style="width:${p.rate == null ? 0 : p.rate}%"></i></span></span>
+            <span class="prob-rate">${p.passed}/${p.total}<b>${p.rate == null ? '' : p.rate + '%'}</b></span>
+          </div>
+          ${renderProbAttempts(h, p)}
+        </div>`).join('')}</div>` : `<p class="muted small" style="margin:4px 0 0">${h.hasSnapshot ? '本次作业还没有题目编号与标题，点右上角「同步」重新读取题目列表。' : ''}</p>`}
+      <div class="sub-title" style="margin-top:12px">学生完成情况 <span class="muted small" style="font-weight:400">绿=通过，橙=做过未通过，灰=未做过；点彩色题号看最新提交代码</span></div>
       <div class="hw-stu-list">
         ${h.rows.length ? `<div class="hw-stu-head"><span class="hw-stu-name">学生</span><span class="prob-dots">题目</span><span class="hw-stu-num">题数</span><span class="hw-stu-score">得分</span></div>` + h.rows.map(r => `<div class="hw-stu-row">
           <span class="hw-stu-name">${U.stuNameHtml(r.student)}</span>
-          <span class="prob-dots">${h.problems.length ? h.problems.map((p, i) => `<i class="${r.cells[i] ? 'ok' : ''}" title="${U.esc(p.short)} ${U.esc(p.title)}：${r.cells[i] ? '已通过' : '未通过'}">${U.esc(p.short)}</i>`).join('') : '<span class="muted small">无题目信息</span>'}</span>
+          <span class="prob-dots">${h.problems.length ? h.problems.map((p, i) => {
+            const state = r.attempted[i] ? (r.cells[i] ? 'pass ok' : 'tried') : 'none';
+            const label = r.attempted[i] ? (r.cells[i] ? '通过' : '做过未通过') : '未做过';
+            const score = r.rawCells[i] === '' || r.rawCells[i] == null ? '' : ' · ' + r.rawCells[i] + ' 分';
+            return `<i class="${state}" ${r.attempted[i] ? `data-act="open-code" data-hw="${h.hwId}" data-prob="${U.esc(p.index)}" data-short="${U.esc(p.short)}" data-stu="${U.esc(r.student.id)}" data-acc="${U.esc(r.account || '')}" data-name="${U.esc(U.stuName(r.student))}" data-score="${U.esc(r.rawCells[i])}"` : ''} title="${U.esc(p.short)} ${U.esc(p.title)}：${label}${U.esc(score)}">${U.esc(p.short)}</i>`;
+          }).join('') : '<span class="muted small">无题目信息</span>'}</span>
           <span class="hw-stu-num">${r.solved}/${r.total}</span>
           <span class="hw-stu-score">${r.score === '' ? '—' : U.esc(r.score)}</span>
         </div>`).join('') : '<div class="empty">还没有关联 OJ 账号的学生</div>'}
@@ -1056,6 +1083,188 @@
       </div>` : '<p class="muted" style="margin:8px 0">该学生未关联 OJ 账号，无法统计作业完成情况。</p>'}
       <div class="shw-list">${rowsHtml || '<div class="empty">暂无作业</div>'}</div>
       <div class="modal-foot"><button class="btn" data-close>关闭</button></div>`, m => { m.querySelector('[data-close]').onclick = U.closeModal; });
+  }
+
+  /* ---------- 全屏阅读页：题面重排 / 最新提交代码高亮 ---------- */
+  const READER_CACHE_KEY = 'signin_oj_reader_cache';
+  let readerSamples = [];
+  function readerCache() {
+    try { const v = JSON.parse(localStorage.getItem(READER_CACHE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
+    catch (_) { return {}; }
+  }
+  function readerCacheSet(key, val) {
+    try {
+      const c = readerCache(); c[key] = val;
+      let str = JSON.stringify(c), keys = Object.keys(c);
+      while (str.length > 180000 && keys.length > 1) { delete c[keys.shift()]; str = JSON.stringify(c); }
+      localStorage.setItem(READER_CACHE_KEY, str);
+    } catch (_) {}
+  }
+  function closeReader() { V.reader = null; readerSamples = []; render(); }
+
+  const CODE_KW = new Set(('int long short char float double void bool const static struct union enum class public private protected ' +
+    'if else for while do switch case default break continue return try catch throw new delete sizeof namespace using template typename ' +
+    'auto register inline extern virtual override final nullptr true false this cin cout cerr endl scanf printf puts getchar ' +
+    'vector string map set pair queue stack deque sort reverse max min abs pow sqrt memset memcpy size_t include define ' +
+    'def import from as pass raise with yield lambda None True False and or not in is async await print input len range ' +
+    'public static void main System out println String import').split(/\s+/));
+  function tokHtml(cls, s) { return `<span class="tok-${cls}">${U.esc(s)}</span>`; }
+  function highlightLine(line, lang, state) {
+    const isPy = /python|py/i.test(lang || '');
+    let out = '', i = 0;
+    while (i < line.length) {
+      if (state.block) {
+        const end = line.indexOf('*/', i);
+        const seg = end < 0 ? line.slice(i) : line.slice(i, end + 2);
+        out += tokHtml('com', seg); i += seg.length;
+        if (end >= 0) state.block = false;
+        continue;
+      }
+      const rest = line.slice(i);
+      if (!isPy && rest.startsWith('//')) { out += tokHtml('com', rest); break; }
+      if (isPy && rest.startsWith('#')) { out += tokHtml('com', rest); break; }
+      if (!isPy && rest.startsWith('/*')) {
+        const end = rest.indexOf('*/', 2);
+        const seg = end < 0 ? rest : rest.slice(0, end + 2);
+        out += tokHtml('com', seg); i += seg.length;
+        if (end < 0) state.block = true;
+        continue;
+      }
+      if (!isPy && line[i] === '#') { out += tokHtml('pre', rest); break; }
+      if (line[i] === '"' || line[i] === "'") {
+        const q = line[i]; let j = i + 1;
+        while (j < line.length && line[j] !== q) { if (line[j] === '\\') j++; j++; }
+        const seg = line.slice(i, Math.min(line.length, j + 1));
+        out += tokHtml('str', seg); i += seg.length; continue;
+      }
+      const numM = rest.match(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[uUlLfF]?/);
+      if (numM) { out += tokHtml('num', numM[0]); i += numM[0].length; continue; }
+      const idM = rest.match(/^[A-Za-z_]\w*/);
+      if (idM) {
+        const w = idM[0];
+        out += CODE_KW.has(w) ? tokHtml('kw', w) :
+          (/^[A-Z]/.test(w) ? tokHtml('typ', w) : U.esc(w));
+        i += w.length; continue;
+      }
+      out += /[{}()[\];,.<>=+\-*/%!&|^~?:]/.test(line[i]) ? tokHtml('op', line[i]) : U.esc(line[i]);
+      i++;
+    }
+    return out;
+  }
+  function highlightCode(code, lang) {
+    const state = { block: false };
+    return String(code || '').replace(/\r\n?/g, '\n').split('\n').map((line, idx) =>
+      `<div class="code-line"><span class="ln">${idx + 1}</span><span class="lc">${highlightLine(line, lang, state) || ' '}</span></div>`).join('');
+  }
+  function renderReader() {
+    const root = document.getElementById('reader-root');
+    if (!root) return;
+    const r = V.reader;
+    if (!r) { root.innerHTML = ''; return; }
+    const isCode = r.kind === 'code';
+    const d = r.data || {};
+    const body = r.loading ? '<div class="reader-state"><div class="reader-spin"></div><p>正在从 OJ 读取内容…</p></div>'
+      : r.error ? `<div class="reader-state reader-error"><p>${U.esc(r.error)}</p>
+          <div class="reader-state-btns"><button class="btn sm" data-act="reader-retry">重试</button>
+          <button class="btn sm secondary" data-act="reader-open-oj">在 OJ 打开原页</button></div></div>`
+      : isCode ? `<div class="code-info"><span class="code-lang">${U.esc((d.lang || 'cpp').toUpperCase())}</span>
+          ${d.status ? `<span class="badge ${/AC|Accepted|通过/i.test(d.status) ? 'present' : 'absent'}">${U.esc(d.status)}</span>` : ''}
+          ${d.score !== '' && d.score != null ? `<span>得分 ${U.esc(d.score)}</span>` : ''}
+          <span class="muted small">最新提交代码 · 可左右滑动阅读</span></div>
+        <div class="code-view" style="font-size:${V.readerFont}px">${highlightCode(d.code, d.lang)}</div>`
+      : `<div class="reader-content">${(d.sections || []).map(s => `<section class="reader-sec">
+          <h4 class="reader-sec-t">${U.esc(s.title || '题面')}</h4>
+          ${(s.blocks || []).map(b => {
+            if (b.type === 'code') {
+              const idx = readerSamples.push(b.text || '') - 1;
+              return `<pre class="reader-sample"><button type="button" class="reader-copy-sample" data-act="reader-copy-sample" data-idx="${idx}">复制</button><code>${U.esc(b.text || '')}</code></pre>`;
+            }
+            if (b.type === 'image') return `<div class="reader-img-wrap"><img class="reader-img" src="${U.esc(b.src)}" alt="${U.esc(b.alt || '')}"></div>`;
+            return `<p class="reader-text">${U.esc(b.text || '').replace(/\n/g, '<br>')}</p>`;
+          }).join('')}
+        </section>`).join('')}</div>`;
+    root.innerHTML = `<div class="reader-view">
+      <div class="reader-head">
+        <button type="button" class="reader-back" data-act="reader-close" aria-label="返回">‹</button>
+        <div class="reader-title">${U.esc(r.title || '')}</div>
+        <div class="reader-actions">
+          ${isCode && !r.loading && !r.error ? `<button type="button" class="mini-btn" data-act="reader-font" data-dir="-1" title="缩小字号">A-</button>
+            <button type="button" class="mini-btn" data-act="reader-font" data-dir="1" title="放大字号">A+</button>
+            <button type="button" class="mini-btn primary" data-act="reader-copy-code" title="复制完整代码">复制</button>` : ''}
+          <button type="button" class="mini-btn" data-act="reader-open-oj" title="在 OJ 中打开原页面">原页</button>
+        </div>
+      </div>
+      <div class="reader-body">${body}</div>
+    </div>`;
+    bindReader();
+  }
+  function bindReader() {
+    if (!VIEW_ACT) return;
+    document.querySelectorAll('#reader-root [data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); VIEW_ACT(el); });
+  }
+  async function readerFail(e, fallback) {
+    const msg = (e && e.message) || fallback;
+    if (V.reader) { V.reader.error = msg; V.reader.loading = false; render(); }
+    if (e && e.code === 'NEED_LOGIN') { U.toast('需先完成 OJ 登录验证'); try { await OJ.openLogin(); } catch (_) {} }
+  }
+  async function openProblemReader(el) {
+    const hwId = String(el.dataset.hw || ''), probId = String(el.dataset.prob || ''), short = el.dataset.short || '';
+    if (!hwId || !probId) return;
+    const key = 'p:' + hwId + ':' + probId;
+    const cached = readerCache()[key];
+    V.reader = { kind: 'problem', hwId, probId, short, loading: !cached, error: '',
+      title: cached && short ? short + '. ' + cached.title : (short ? short + '. 题目详情' : '题目详情'),
+      url: OJ.urlOf.problemDetail(hwId, probId), data: cached || null };
+    render();
+    if (cached) return;
+    try {
+      const r = await OJ.fetchProblemDetail(hwId, probId);
+      if (!V.reader || V.reader.hwId !== hwId || V.reader.probId !== probId) return;
+      if (r && r.ok) {
+        V.reader.data = { title: r.title, sections: r.sections || [], url: r.url || V.reader.url };
+        V.reader.title = short ? short + '. ' + r.title : (r.title || '题目详情');
+        V.reader.url = r.url || V.reader.url;
+        readerCacheSet(key, V.reader.data);
+      } else {
+        const e = new Error((r && r.reason) || '读取题面失败');
+        if (r && (r.isLogin || r.isVerify)) e.code = 'NEED_LOGIN';
+        throw e;
+      }
+    } catch (e) { await readerFail(e, '读取题面失败'); return; }
+    if (V.reader) { V.reader.loading = false; render(); }
+  }
+  async function openCodeReader(el) {
+    const hwId = String(el.dataset.hw || ''), probId = String(el.dataset.prob || '');
+    const short = el.dataset.short || '', name = el.dataset.name || el.dataset.acc || '学生';
+    const score = el.dataset.score || '';
+    if (!hwId || !probId) return;
+    V.reader = { kind: 'code', hwId, probId, short, name, score, loading: true, error: '',
+      title: `${short ? short + ' · ' : ''}${name} 的最新提交`, url: '', data: null };
+    render();
+    try {
+      const r = await OJ.fetchLatestCode(hwId, probId, el.dataset.acc || '', el.dataset.title || '');
+      if (!V.reader || V.reader.hwId !== hwId || V.reader.probId !== probId) return;
+      if (r && r.ok) {
+        V.reader.data = r;
+        if (r.url) V.reader.url = r.url;
+      } else {
+        const e = new Error((r && r.reason) || '读取提交代码失败');
+        if (r && (r.isLogin || r.isVerify)) e.code = 'NEED_LOGIN';
+        throw e;
+      }
+    } catch (e) { await readerFail(e, '读取提交代码失败'); return; }
+    if (V.reader) { V.reader.loading = false; render(); }
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement('textarea'); ta.value = text;
+        ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove();
+      }
+      U.toast('已复制到剪贴板');
+    } catch (_) { U.toast('复制失败，请长按代码手动复制'); }
   }
 
   /* ---------- OJ 班级号联动 ---------- */
@@ -1320,6 +1529,8 @@
         <label class="label">班级页模板（{class_id}）</label><input class="input" id="se-oj-class" value="${U.esc(s.ojClassTemplate)}" placeholder="/teamnew/{class_id}">
         <label class="label">班级作业列表模板（{class_id} / {page}）</label><input class="input" id="se-oj-hws" value="${U.esc(s.ojClassHomeworksTemplate)}" placeholder="/teamnew/{class_id}/homeworks?page={page}">
         <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
+        <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
+        <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
         <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
       </details>
       <label class="label">当前本机班级的 OJ 班级号</label><input class="input" id="se-oj-no" value="${U.esc(c?.ojClassNo || '')}" placeholder="例如：306">
@@ -1528,7 +1739,7 @@
         if (mode === 'list') {
           V.statsMsg = `作业列表已更新：共 ${r.hwTotal} 项` + (r.pending ? `，其中 ${r.pending} 项尚未拉取完成情况` : '，完成情况均已缓存（无需重拉）');
         } else if (mode === 'single') {
-          V.statsMsg = r.synced ? '已重拉本次作业：题目编号/标题与完整完成情况已更新到本机' : `本次作业重拉失败${failText}`;
+          V.statsMsg = r.synced ? '已同步本次作业：题目编号/标题与完整完成情况已更新到本机' : `本次作业同步失败${failText}`;
         } else if (mode === 'full') {
           V.statsMsg = `全量重拉完成：读取 ${r.synced}/${r.targets} 项作业的题目与完成情况${failText}`;
         } else if (r.targets === 0) {
@@ -1619,6 +1830,49 @@
           await saveShotAndWechat(shot);
         } catch (e) { U.toast('截图失败：' + (e.message || e)); }
       }
+      else if (a === 'shot-hw') {
+        const c = DB.activeClass();
+        if (!c) return;
+        try {
+          const shot = await EX.homeworkShot(c.id, String(id));
+          await saveShotAndWechat(shot);
+        } catch (e) { U.toast('截图失败：' + (e.message || e)); }
+      }
+      else if (a === 'prob-expand') {
+        const key = el.dataset.hw + ':' + el.dataset.prob;
+        V.probSel = V.probSel === key ? '' : key;
+        render();
+      }
+      else if (a === 'open-problem') { await openProblemReader(el); }
+      else if (a === 'open-code') { await openCodeReader(el); }
+      else if (a === 'reader-close') { closeReader(); }
+      else if (a === 'reader-retry') {
+        if (!V.reader) return;
+        const r = V.reader;
+        if (r.kind === 'problem') await openProblemReader({ dataset: { hw: r.hwId, prob: r.probId, short: r.short } });
+        else await openCodeReader({ dataset: { hw: r.hwId, prob: r.probId, short: r.short, name: r.name, acc: r.data && r.data.account || '' } });
+      }
+      else if (a === 'reader-open-oj') {
+        const url = V.reader && V.reader.url;
+        if (!url) { U.toast('暂无原页地址'); return; }
+        try {
+          const r = await OJ.openPage(url);
+          if (r && r.ok === false) U.toast(r.reason || '打开原页失败');
+        } catch (e) { U.toast('打开原页失败：' + (e.message || e)); }
+      }
+      else if (a === 'reader-copy-code') {
+        const code = V.reader && V.reader.data && V.reader.data.code;
+        if (code) await copyText(code);
+      }
+      else if (a === 'reader-copy-sample') {
+        const txt = readerSamples[Number(el.dataset.idx)];
+        if (txt != null) await copyText(txt);
+      }
+      else if (a === 'reader-font') {
+        const delta = Number(el.dataset.dir) || 0;
+        V.readerFont = Math.max(11, Math.min(22, V.readerFont + delta));
+        renderReader();
+      }
       else if (a === 'del-session') {
         const s = DB.sessionOf(id);
         if (!s) return;
@@ -1704,7 +1958,7 @@
           const hw = report.homeworks.find(h => h.hwId === String(id));
           if (!hw) return;
           if (hw.hasSnapshot) {
-            U.confirm('重拉本次作业', `将联网重新读取「${hw.name}」的题目编号/标题与完整排行榜，并覆盖本机这份作业的完成情况快照（网站没更新时无需重拉）。`, () => { runHwSync(no, 'single', hw.hwId); }, '确认重拉');
+            U.confirm('同步本次作业', `将联网重新读取「${hw.name}」的题目编号/标题与完整排行榜，并覆盖本机这份作业的完成情况快照（网站没更新时无需同步）。`, () => { runHwSync(no, 'single', hw.hwId); }, '确认同步');
           } else await runHwSync(no, 'single', hw.hwId);
           return;
         }
@@ -1716,7 +1970,7 @@
               <button type="button" class="btn sync-choice-opt" data-list><b>刷新作业列表</b><span>只更新作业目录，不改已缓存的完成情况（快）</span></button>
               <button type="button" class="btn secondary sync-choice-opt" data-full><b>全量重拉全部</b><span>联网逐项读取并覆盖全部 ${report.totalHw} 项快照，比较耗时</span></button>
             </div>
-            <p class="muted small" style="margin:10px 0 0">只更新某次作业，请展开该次作业点「重拉本次」。</p>
+            <p class="muted small" style="margin:10px 0 0">只更新某次作业，请展开该次作业点「同步」。</p>
             <div class="modal-foot"><button type="button" class="btn secondary" data-no>取消</button></div>`,
             m => {
               m.querySelector('[data-list]').onclick = () => { U.closeModal(); runHwSync(no, 'list'); };
@@ -1740,6 +1994,8 @@
           ojClassTemplate: $('#se-oj-class').value.trim() || DB.DEFAULT_SETTINGS.ojClassTemplate,
           ojClassHomeworksTemplate: $('#se-oj-hws').value.trim() || DB.DEFAULT_SETTINGS.ojClassHomeworksTemplate,
           ojProblemTemplate: $('#se-oj-prob').value.trim() || DB.DEFAULT_SETTINGS.ojProblemTemplate,
+          ojProblemDetailTemplate: $('#se-oj-prob-detail')?.value.trim() || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate,
+          ojSubmissionsTemplate: $('#se-oj-subs')?.value.trim() || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate,
           ojRankTemplate: $('#se-oj-rank').value.trim() || DB.DEFAULT_SETTINGS.ojRankTemplate
         });
         const c = DB.activeClass(); if (c) { c.ojClassNo = $('#se-oj-no').value.trim(); await DB.put('classes', c); }
@@ -1828,7 +2084,9 @@
         }, '确认下载');
       }
     };
-    document.querySelectorAll('#view [data-act], #class-bar [data-act], #landscape-root [data-act]').forEach(el => el.onclick = () => act(el));
+    VIEW_ACT = act;
+    document.querySelectorAll('#view [data-act], #class-bar [data-act], #landscape-root [data-act], #reader-root [data-act]')
+      .forEach(el => el.onclick = e => { e.stopPropagation(); act(el); });
     const q = $('#ss-q'); if (q) q.oninput = e => { V.q = e.target.value.trim(); render(); const nq = $('#ss-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const stuq = $('#stu-q'); if (stuq) stuq.oninput = e => { V.stuQ = e.target.value.trim(); render(); const nq = $('#stu-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const exSel = $('#ex-session-id'); if (exSel) exSel.onchange = e => { V.exSid = e.target.value; render(); };
@@ -1841,6 +2099,7 @@
       clearTimeout(hwJumpTimer); hwJumpTimer = 0;
       const mroot = document.getElementById('modal-root');
       if (mroot && mroot.children.length) { U.closeModal(); return 'handled'; }
+      if (V.reader) { closeReader(); return 'handled'; }
       if (S.settings.teacherName) {
         if (V.landscape) { setLandscape(false); render(); return 'handled'; }
         if (V.sub) { V.sub = null; V.sid = null; render(); return 'handled'; }

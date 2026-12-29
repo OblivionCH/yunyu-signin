@@ -714,16 +714,16 @@ const server = http.createServer((req, res) => {
     await sleep(120);
     await ev(`document.querySelector('[data-act="hw-sync-one"]').click();`);
     await sleep(150);
-    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('重拉本次作业') && window.__stRankFetches.length === 2 && window.__stProbFetches === 2`), '已缓存的单次作业点「重拉本次」先弹窗确认，未确认不发请求');
+    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('同步本次作业') && window.__stRankFetches.length === 2 && window.__stProbFetches === 2`), '已缓存的单次作业点「同步」先弹窗确认，未确认不发请求');
     await ev(`document.querySelector('.modal [data-no]').click();`);
     await sleep(120);
-    assert(await ev(`return !document.querySelector('.modal') && window.__stRankFetches.length === 2`), '取消单项重拉不发请求');
+    assert(await ev(`return !document.querySelector('.modal') && window.__stRankFetches.length === 2`), '取消单项同步不发请求');
     await ev(`document.querySelector('[data-act="hw-sync-one"]').click();`);
     await sleep(120);
     await ev(`document.querySelector('.modal [data-yes]').click();`);
-    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 3 && window.__stProbFetches === 3`, '确认后重拉本次作业', 80);
+    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 3 && window.__stProbFetches === 3`, '确认后同步本次作业', 80);
     await sleep(120);
-    assert(await ev(`return (window.__YS.V.statsMsg||'').includes('已重拉本次作业')`), '确认后只重拉该次作业并提示完成');
+    assert(await ev(`return (window.__YS.V.statsMsg||'').includes('已同步本次作业')`), '确认后只同步该次作业并提示完成');
 
     /* 单一同步入口：全部已缓存时弹窗双选，明确「刷新列表」与「全量重拉」的区别 */
     const syncBtn = await ev(`const bs=[...document.querySelectorAll('[data-act="hw-sync"]')]; return bs.length===1?{mode:bs[0].dataset.mode,label:bs[0].textContent.trim()}:null;`);
@@ -1370,6 +1370,101 @@ const server = http.createServer((req, res) => {
     const attPshot = await ev(`return (async()=>{ const c=window.__YS.DB.activeClass(); const r=await window.__YS.EX.attendanceShot(c.id); return {fn:r.filename, w:r.width, land:!!r.landscape, dl:window.__dl[window.__dl.length-1]}; })()`);
     assert(attPshot.dl === attPshot.fn && attPshot.fn.endsWith('_出勤统计.png') && !attPshot.land && attPshot.w === 750 && attPshot.w < attLshot.w, '出勤竖屏「截图」仍生成原竖版出勤统计长图，与横屏图区分');
     await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
+
+    console.log('31. 单次作业：快照/同步/截图 · 三态 · 做过者展开 · 题面与代码阅读页');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, c=DB.state.classes.find(x=>x.ojClassNo==='307');
+      DB.state.ui.activeClassId=c.id; await DB.saveUi();
+      /* 造出三种题目状态：100=通过，30=做过未通过，空=未做过 */
+      for (const r of DB.state.ojRanks) {
+        if (String(r.hwId)==='9001' && r.account==='wc202') { r.problems['1']=''; r.problems['2']='30'; r.solved=0; }
+      }
+      const fetch0 = window.__YS.OJ.bridge().fetch;
+      window.__pages=[];
+      window.__YS.OJ.bridge().fetch = async o=>{
+        if(o.mode==='problem_detail') return { ok:true, mode:'problem_detail', title:'减法', hwId:'9001', probId:'2', url:o.url,
+          sections:[{title:'题目描述',blocks:[{type:'text',text:'输入两个整数，输出它们的差。'}]},
+            {title:'输入格式',blocks:[{type:'text',text:'一行两个整数 a 和 b。'}]},
+            {title:'输出格式',blocks:[{type:'text',text:'输出 a - b。'}]},
+            {title:'样例',blocks:[{type:'code',text:'5 3\\n2'}]}] };
+        if(o.mode==='submission_list') return { ok:true, mode:'submission_list', url:o.url, rows:[
+          { id:'102', account:'wc202', username:'wc202', probId:'2', probText:'B.减法', status:'Wrong Answer', score:'30', time:'2026-12-14 11:00',
+            codeUrl:window.__YS.OJ.urlOf.abs('/submission/102') },
+          { id:'101', account:'wc201', username:'wc201', probId:'2', probText:'B.减法', status:'Accepted', score:'100', time:'2026-12-14 10:00',
+            codeUrl:window.__YS.OJ.urlOf.abs('/submission/101') }
+        ] };
+        if(o.mode==='submission_code') return { ok:true, mode:'submission_code', lang:'cpp', status:'Accepted', score:'100',
+          code:'#include <bits/stdc++.h>\\nusing namespace std;\\nint main() {\\n  int a, b; cin >> a >> b;\\n  cout << a - b << endl;\\n  return 0;\\n}' };
+        return fetch0(o);
+      };
+      window.Capacitor.Plugins=window.Capacitor.Plugins||{};
+      window.Capacitor.Plugins.OjBridge.openPage = async o=>{ window.__pages.push(o.url); return {ok:true}; };
+      window.__copied=[];
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>window.__copied.push(t)}});
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='homework'; window.__YS.V.hwSel='9001'; window.__YS.V.probSel='';
+      window.__YS.V.reader=null; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(150);
+    const hwHead = await ev(`const d=document.querySelector('.hw-item[data-hw="9001"] .hw-detail'); const b=d.querySelector('.hw-detail-head'); return {txt:b.textContent.replace(/\\s+/g,' ').trim(), shot:b.querySelector('[data-act="shot-hw"]')?.textContent.trim(), sync:b.querySelector('[data-act="hw-sync-one"]')?.textContent.trim(), noRange:!b.textContent.includes('2026-12-13 ~'), noLocal:!b.textContent.includes('本机快照')};`);
+    assert(hwHead.noRange && hwHead.noLocal && hwHead.txt.includes('快照') && hwHead.shot === '截图' && hwHead.sync === '同步', '作业详情去掉重复有效时间，仅留「快照」；按钮为「截图」+「同步」' + JSON.stringify(hwHead));
+    await ev(`window.__dl=[]; document.querySelector('.hw-item[data-hw="9001"] [data-act="shot-hw"]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('作业情况'))`, '单次作业截图下载', 60);
+    const hwShot = await ev(`return (async()=>{ const r=await window.__YS.EX.homeworkShot(window.__YS.DB.activeClass().id,'9001'); return {fn:r.filename, w:r.width, h:r.height, probs:r.problemCount, dl:window.__dl[window.__dl.length-1]}; })()`);
+    assert(hwShot.dl === hwShot.fn && hwShot.fn.endsWith('_作业情况.png') && hwShot.w === 750 && hwShot.h > hwShot.w && hwShot.probs === 2, '单次作业「截图」生成作业情况长图并触发微信发送流程 ' + JSON.stringify(hwShot));
+    if (process.env.SHOT) {
+      const d = await ev(`return window.__YS.EX.homeworkShot(window.__YS.DB.activeClass().id,'9001').then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'homework-shot.png'), Buffer.from(d.split(',')[1], 'base64'));
+    }
+    const states = await ev(`const d=document.querySelector('.hw-item[data-hw="9001"] .hw-detail'); return {pass:d.querySelectorAll('.prob-dots i.pass.ok').length, tried:d.querySelectorAll('.prob-dots i.tried').length, none:d.querySelectorAll('.prob-dots i.none').length, tips:[...d.querySelectorAll('.prob-dots i')].map(x=>x.title), clickable:d.querySelectorAll('.prob-dots i[data-act="open-code"]').length};`);
+    assert(states.pass === 2 && states.tried === 1 && states.none === 1 && states.clickable === 3 && states.tips.some(t=>t.includes('做过未通过')) && states.tips.some(t=>t.includes('通过')) && states.tips.some(t=>t.includes('未做过')), '题目状态区分三态：通过 / 做过未通过 / 未做过（当前 2/1/1）' + JSON.stringify(states));
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-item[data-prob="2"]').click(); return true;`);
+    await sleep(120);
+    const attempts = await ev(`const a=document.querySelector('.hw-item[data-hw="9001"] .prob-attempts'); return {open:!!a, text:a?.textContent.replace(/\\s+/g,' ').trim(), rows:a?.querySelectorAll('.prob-attempt-row').length, tags:[...a?.querySelectorAll('.prob-attempt-tag')||[]].map(x=>x.textContent)};`);
+    assert(attempts.open && attempts.rows === 2 && attempts.text.includes('张三丰') && attempts.text.includes('100') && attempts.text.includes('李四改') && attempts.text.includes('30') && attempts.tags.join(',') === 'B,B', '点题目卡向下展开做过该题者姓名+该题分数，并带编号卡 B' + JSON.stringify(attempts));
+    await takeShot('stats-prob-attempts');
+    const selBefore = await ev(`return window.__YS.V.probSel;`);
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-title[data-act="open-problem"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .reader-view') && !document.querySelector('#reader-root .reader-spin')`, '题面阅读页加载', 60);
+    const probRead = await ev(`const v=document.querySelector('#reader-root'); return {title:v.querySelector('.reader-title')?.textContent.trim(), secs:[...v.querySelectorAll('.reader-sec-t')].map(x=>x.textContent), text:v.querySelector('.reader-body').textContent, sample:!!v.querySelector('.reader-sample'), noExpand:window.__YS.V.probSel===${JSON.stringify(selBefore)}};`);
+    assert(probRead.title.includes('减法') && probRead.secs.length >= 3 && probRead.text.includes('输入两个整数') && probRead.sample && probRead.noExpand, '点题目标题联网读取题面并进入手机重排新页，且不误触发题目卡折叠' + JSON.stringify(probRead));
+    await takeShot('reader-problem');
+    assert(await ev(`return window.__ysHandleBack()==='handled' && !document.querySelector('#reader-root .reader-view')`), '题面阅读页按返回键关闭');
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-attempt-row').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '代码阅读页加载', 60);
+    const codeRead = await ev(`const v=document.querySelector('#reader-root'); return {title:v.querySelector('.reader-title')?.textContent.trim(), lines:v.querySelectorAll('.code-line').length, kw:v.querySelectorAll('.tok-kw').length, nums:v.querySelectorAll('.tok-num').length, copy:!!v.querySelector('[data-act="reader-copy-code"]'), font:v.querySelector('.code-view').style.fontSize, hasCode:v.querySelector('.code-view').textContent.includes('int main')};`);
+    assert(codeRead.title.includes('张三丰') && codeRead.lines >= 5 && codeRead.kw >= 3 && codeRead.nums >= 1 && codeRead.copy && codeRead.hasCode, '点编号卡进入最新提交代码页，语法高亮带行号与复制按钮' + JSON.stringify(codeRead));
+    await takeShot('reader-code');
+    await ev(`document.querySelector('#reader-root [data-act="reader-font"][data-dir="1"]').click(); return true;`);
+    assert(await ev(`return document.querySelector('#reader-root .code-view').style.fontSize==='15px'`), '代码页支持字号放大便于手机阅读');
+    await ev(`document.querySelector('#reader-root [data-act="reader-copy-code"]').click(); return true;`);
+    await wait(`window.__copied.some(t=>t.includes('int main'))`, '复制代码', 20);
+    await ev(`document.querySelector('#reader-root [data-act="reader-open-oj"]').click(); return true;`);
+    await sleep(80);
+    assert(await ev(`return window.__pages.length===1 && window.__pages[0].includes('/submission/101')`), '阅读页「原页」按钮在 OJ WebView 打开原始链接');
+    assert(await ev(`return window.__ysHandleBack()==='handled' && !document.querySelector('#reader-root .reader-view')`), '代码阅读页按返回键关闭');
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-dots i.tried[data-act="open-code"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '从三态题号卡进入代码页', 60);
+    assert(await ev(`return document.querySelector('#reader-root .reader-title').textContent.includes('李四改')`), '学生完成情况中点「做过未通过」题号卡，同样打开该生该题最新提交代码');
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-item[data-prob="2"]').click(); return true;`);
+    assert(await ev(`return window.__YS.V.probSel===''`), '再次点题目卡收起做过者列表');
+
+    const ojParsed = await ev(`return (async()=>{
+      const src=await (await fetch('js/oj-parser.js')).text();
+      const run=(mode,html)=>new Promise(res=>{
+        const f=document.createElement('iframe'); f.style.display='none'; document.body.appendChild(f);
+        f.onload=()=>{ try { f.contentWindow.eval(src); res(f.contentWindow.YUNYU_OJ_PARSE(mode)); } catch(e){ res({ok:false,reason:String(e)}); } f.remove(); };
+        f.srcdoc=html;
+      });
+      const prob=await run('problem_detail','<!doctype html><title>A. 测试题 - Liuser\\'s OJ</title><body><div class="ui main container"><h2>A. 测试题</h2><h4>题目描述</h4><p>计算两数之和</p><h4>样例</h4><pre>1 2\\n3</pre></div></body>');
+      const subs=await run('submission_list','<!doctype html><title>提交记录</title><body><table><thead><tr><th>提交者</th><th>题目</th><th>状态</th><th>提交时间</th></tr></thead><tbody><tr><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td><a href="/homework/9001/problem/2">B.减法</a></td><td>Accepted</td><td>2026-12-14 10:00</td><td><a href="/submission/101">查看代码</a></td></tr></tbody></table></body>');
+      const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
+      return {prob, subs, code};
+    })()`);
+    assert(ojParsed.prob.ok && ojParsed.prob.sections.length === 2 && ojParsed.prob.sections[0].title === '题目描述' && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和' && ojParsed.prob.sections[1].blocks[0].type === 'code', '新增 problem_detail 解析器能从真实结构中提取分节题面与样例');
+    assert(ojParsed.subs.ok && ojParsed.subs.rows.length === 1 && ojParsed.subs.rows[0].account === 'wc201' && ojParsed.subs.rows[0].probId === '2' && ojParsed.subs.rows[0].codeUrl.endsWith('/submission/101'), '新增 submission_list 解析器能定位账号、题号与代码详情链接');
+    assert(ojParsed.code.ok && ojParsed.code.lang === 'cpp' && ojParsed.code.code.includes('int main'), '新增 submission_code 解析器能提取源码与语言');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

@@ -193,4 +193,22 @@ public class OjBridgePlugin extends Plugin {
         boolean silent = call.getBoolean("silent", autoClose);
         OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser, silent);
     }
+
+    /* 在可见 OJ WebView 中打开原始页面（题面/提交详情解析兜底） */
+    @PluginMethod
+    public void openPage(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.isEmpty()) { call.reject("缺少页面地址"); return; }
+        Intent i = new Intent(getBridge().getActivity(), OjWebViewActivity.class);
+        i.putExtra("callId", "");
+        i.putExtra("url", url);
+        i.putExtra("mode", "detect");
+        i.putExtra("source", "");
+        i.putExtra("autoClose", false);
+        i.putExtra("silent", false);
+        getBridge().getActivity().startActivity(i);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
 }

@@ -587,3 +587,64 @@ th{color:var(--sub);font-weight:500;white-space:nowrap}
 .landscape-body .matrix-table thead th:first-child{z-index:3}
 /* 浏览器预览（无原生方向锁）用 CSS 旋转模拟横屏；APK 内由原生锁定真实横屏，不走旋转 */
 body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;width:100vh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center center}
+
+/* ---------- 课堂作业：同步/截图、三态、做过该题者展开 ---------- */
+.hw-detail-actions{display:flex;gap:6px;flex:none;align-items:center}
+.prob-wrap{display:flex;flex-direction:column;gap:4px}
+.prob-item{cursor:pointer}
+.prob-title{display:block;width:100%;padding:0;text-align:left;color:var(--text);line-height:1.35;word-break:break-word}
+.prob-title::after{content:' ↗';font-size:10px;color:var(--primary)}
+.prob-title:hover{color:var(--primary)}
+.prob-attempts{margin:0 0 3px 29px;padding:7px 9px;border-radius:10px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-sm)}
+.prob-attempts-head{font-size:11px;color:var(--text);font-weight:650;margin-bottom:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.prob-attempt-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}
+.prob-attempt-row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 6px;border-radius:8px;background:var(--gray-soft);text-align:left}
+.prob-attempt-row:active{background:var(--primary-soft)}
+.prob-attempt-tag{flex:none;min-width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:750;color:#fff}
+.prob-attempt-tag.pass{background:var(--green)}
+.prob-attempt-tag.tried{background:var(--amber)}
+.prob-attempt-name{flex:1;min-width:0;font-size:12px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prob-attempt-score{flex:none;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.prob-attempt-score.pass{color:var(--green)}
+.prob-attempt-score.tried{color:var(--amber)}
+.prob-dots i{cursor:default;font-style:normal}
+.prob-dots i.pass.ok{background:#16a34a;color:#fff}
+.prob-dots i.tried{background:#f59e0b;color:#fff}
+.prob-dots i.none{background:#eef2f8;color:#98a5b8}
+.prob-dots i[data-act]{cursor:pointer}
+.prob-dots i[data-act]:active{transform:scale(1.12)}
+
+/* ---------- 全屏阅读页：题面手机重排 / 代码高亮 ---------- */
+.reader-view{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;background:var(--bg);padding:calc(var(--safe-top) + 6px) 10px calc(var(--safe-bottom) + 8px);box-sizing:border-box}
+.reader-head{display:flex;align-items:center;gap:7px;flex:none;padding:2px 2px 8px}
+.reader-back{flex:none;width:34px;height:34px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:23px;line-height:1;color:var(--primary);font-weight:600;box-shadow:var(--shadow-sm)}
+.reader-title{flex:1;min-width:0;font-size:14px;font-weight:750;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reader-actions{display:flex;gap:5px;flex:none;align-items:center}
+.reader-body{flex:1;min-height:0;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 15px 24px;box-shadow:var(--shadow)}
+.reader-state{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:220px;color:var(--sub);font-size:13px;gap:12px}
+.reader-spin{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--primary);animation:reader-spin .7s linear infinite}
+@keyframes reader-spin{to{transform:rotate(360deg)}}
+.reader-error p{margin:0;text-align:center;color:var(--red)}
+.reader-state-btns{display:flex;gap:8px}
+.reader-content{display:flex;flex-direction:column;gap:14px}
+.reader-sec-t{margin:0 0 7px;font-size:14px;font-weight:750;color:var(--primary);padding-left:8px;border-left:3px solid var(--primary)}
+.reader-text{margin:0 0 8px;font-size:14px;line-height:1.78;color:var(--text);word-break:break-word;white-space:normal}
+.reader-sample{position:relative;margin:0 0 8px;padding:12px 12px 10px;border-radius:10px;background:#f5f8fd;border:1px solid var(--line);overflow-x:auto;-webkit-overflow-scrolling:touch}
+.reader-sample code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:12.5px;line-height:1.6;white-space:pre;color:#1e293b}
+.reader-copy-sample{position:absolute;top:6px;right:6px;padding:2px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:11px;color:var(--primary)}
+.reader-img-wrap{margin:6px 0;overflow-x:auto;text-align:center}
+.reader-img{max-width:100%;border-radius:8px;border:1px solid var(--line)}
+.code-info{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px;color:var(--sub)}
+.code-lang{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--primary-soft);color:var(--primary)}
+.code-view{overflow-x:auto;-webkit-overflow-scrolling:touch;background:#0f172a;border-radius:12px;padding:10px 0;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;line-height:1.65;color:#e2e8f0}
+.code-line{display:flex;min-width:max-content;padding:0 12px 0 0}
+.code-line:hover{background:rgba(148,163,184,.10)}
+.code-line .ln{flex:none;width:38px;padding-right:10px;text-align:right;color:#64748b;user-select:none;border-right:1px solid #263449;margin-right:12px}
+.code-line .lc{white-space:pre}
+.tok-kw{color:#c084fc;font-weight:600}
+.tok-typ{color:#38bdf8}
+.tok-str{color:#86efac}
+.tok-num{color:#fbbf24}
+.tok-com{color:#64748b;font-style:italic}
+.tok-pre{color:#f472b6}
+.tok-op{color:#94a3b8}

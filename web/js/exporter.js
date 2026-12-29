@@ -900,7 +900,154 @@ window.EX = (() => {
     };
   }
 
+  /* ---------- 单次作业截图：题号/标题、各题通过情况、学生三态做题明细（保存相册 + 唤起微信） ---------- */
+  async function homeworkShot(classId, hwId) {
+    const c = DB.state.classes.find(x => x.id === classId) || DB.activeClass();
+    if (!c || !c.ojClassNo) throw new Error('当前班级尚未关联 OJ 班号');
+    const report = OJ.homeworkReport(String(c.ojClassNo), c.id, String(hwId));
+    const h = report.homeworks.find(x => x.hwId === String(hwId)) || report.selected;
+    if (!h || !h.hasSnapshot) throw new Error('该次作业尚未同步，暂无可截图的数据');
+    const icon = await loadShotIcon();
+    const W = 750, PAD = 24, CARD_X = PAD, CARD_W = W - PAD * 2, INNER = CARD_X + 16, INNER_W = CARD_W - 32;
+    const HEAD_H = 176, TILE_H = 92, SEC_H = 32, PROB_ROW_H = 40, STU_HEAD_H = 34, STU_ROW_H = 44;
+    const st = h.stats, probs = h.problems || [], rows = h.rows || [];
+    const tilesY = PAD + HEAD_H + 20;
+    const probY = tilesY + TILE_H + 24;
+    const probListY = probY + SEC_H;
+    const probListH = probs.length ? probs.length * PROB_ROW_H : 46;
+    const stuY = probListY + probListH + 20;
+    const stuHeadY = stuY + SEC_H;
+    const stuListY = stuHeadY + STU_HEAD_H;
+    const stuListH = rows.length ? rows.length * STU_ROW_H : 56;
+    const footTop = stuListY + stuListH + 22;
+    const H = footTop + 90 + PAD;
+
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    if (!ctx) throw new Error('当前环境不支持画布');
+    ctx.fillStyle = '#EEF3FB'; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.shadowColor = 'rgba(23,32,51,.10)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = '#FFFFFF'; shotRoundRect(ctx, CARD_X, PAD, CARD_W, H - PAD * 2, 28); ctx.fill(); ctx.restore();
+
+    ctx.save();
+    shotRoundRect(ctx, CARD_X, PAD, CARD_W, HEAD_H, 28, [28, 28, 0, 0]); ctx.clip();
+    const hg = ctx.createLinearGradient(CARD_X, PAD, CARD_X + CARD_W, PAD + HEAD_H);
+    hg.addColorStop(0, '#3170F0'); hg.addColorStop(0.55, '#2459DB'); hg.addColorStop(1, '#1B44BC');
+    ctx.fillStyle = hg; ctx.fillRect(CARD_X, PAD, CARD_W, HEAD_H);
+    ctx.fillStyle = 'rgba(255,255,255,.07)';
+    ctx.beginPath(); ctx.arc(CARD_X + CARD_W - 60, PAD + 4, 120, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    if (icon) ctx.drawImage(icon, CARD_X + CARD_W - 28 - 56, PAD + 22, 56, 56);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255,255,255,.86)'; ctx.font = SHOT_FONT(600, 19);
+    ctx.fillText('云屿签到 · 单次作业', CARD_X + 26, PAD + 30);
+    ctx.fillStyle = '#FFFFFF'; ctx.font = SHOT_FONT(700, 31);
+    ctx.fillText(shotFit(ctx, h.name, CARD_W - 52 - 66), CARD_X + 26, PAD + 80);
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = SHOT_FONT(500, 21);
+    const snapTxt = h.capturedAt ? '快照 ' + new Date(h.capturedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '尚未快照';
+    ctx.fillText(shotFit(ctx, [c.name, probs.length + ' 题', snapTxt].filter(Boolean).join(' · '), CARD_W - 52), CARD_X + 26, PAD + 124);
+    ctx.fillStyle = 'rgba(255,255,255,.78)'; ctx.font = SHOT_FONT(400, 19);
+    ctx.fillText(shotFit(ctx, '授课教师：' + teacher(), CARD_W - 52), CARD_X + 26, PAD + 156);
+
+    const tiles = [
+      ['全部完成', st.done, '#15803D', '#E8F8EE'],
+      ['部分完成', st.partial, '#B45309', '#FFF4E4'],
+      ['未完成', st.none, '#DC2626', '#FEEEEE'],
+      ['人均题数', st.avgSolved, '#1D4ED8', '#EEF4FF']
+    ];
+    const gap = 10, tw = (INNER_W - gap * 3) / 4;
+    tiles.forEach(([lab, val, fg, bg], i) => {
+      const x = INNER + i * (tw + gap);
+      ctx.fillStyle = bg; shotRoundRect(ctx, x, tilesY, tw, TILE_H, 16); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = fg; ctx.font = SHOT_FONT(700, 32);
+      ctx.fillText(String(val), x + tw / 2, tilesY + 36);
+      ctx.fillStyle = '#64748B'; ctx.font = SHOT_FONT(500, 18);
+      ctx.fillText(lab, x + tw / 2, tilesY + 70);
+    });
+
+    const secTitle = (y, title, right) => {
+      ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(700, 24);
+      ctx.fillText(title, INNER, y + 16);
+      if (right) { ctx.textAlign = 'right'; ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 18); ctx.fillText(shotFit(ctx, right, 380), INNER + INNER_W, y + 16); }
+      ctx.textAlign = 'left';
+    };
+    secTitle(probY, '各题通过情况', probs.length ? probs.length + ' 道题 · 通过人数/通过率' : '');
+    if (!probs.length) {
+      ctx.fillStyle = '#F8FAFD'; shotRoundRect(ctx, INNER, probListY, INNER_W, probListH, 12); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 20);
+      ctx.fillText('暂无题目信息', INNER + INNER_W / 2, probListY + probListH / 2);
+    } else st.problemRates.forEach((p, i) => {
+      const ry = probListY + i * PROB_ROW_H;
+      if (i % 2 === 1) { ctx.fillStyle = '#F8FAFE'; shotRoundRect(ctx, INNER, ry, INNER_W, PROB_ROW_H, 8); ctx.fill(); }
+      ctx.fillStyle = '#EEF4FF'; shotRoundRect(ctx, INNER + 4, ry + 7, 30, 26, 7); ctx.fill();
+      ctx.fillStyle = '#2459DB'; ctx.font = SHOT_FONT(700, 17); ctx.textAlign = 'center';
+      ctx.fillText(shotFit(ctx, p.short, 26), INNER + 19, ry + 20);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(600, 19);
+      const titleMax = INNER_W - 52 - 180;
+      ctx.fillText(shotFit(ctx, p.title, titleMax), INNER + 44, ry + 15);
+      ctx.fillStyle = '#DCE7F8'; shotRoundRect(ctx, INNER + 44, ry + 28, Math.min(titleMax, 280), 5, 3); ctx.fill();
+      ctx.fillStyle = (p.rate != null && p.rate >= 80) ? '#16A34A' : (p.rate != null && p.rate < 50 ? '#DC2626' : '#2459DB');
+      shotRoundRect(ctx, INNER + 44, ry + 28, Math.max(2, Math.min(titleMax, 280) * (p.rate || 0) / 100), 5, 3); ctx.fill();
+      ctx.textAlign = 'right'; ctx.font = SHOT_FONT(600, 18); ctx.fillStyle = '#4B5B76';
+      ctx.fillText(`${p.passed}/${p.total}`, INNER + INNER_W - 16, ry + 14);
+      ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 15);
+      ctx.fillText(p.rate == null ? '' : p.rate + '%', INNER + INNER_W - 16, ry + 30);
+    });
+
+    secTitle(stuY, '学生完成情况', '绿=通过 · 橙=做过未通过 · 灰=未做过');
+    const nameW = 128, numW = 50, scoreW = 54;
+    const probAreaW = INNER_W - nameW - numW - scoreW;
+    const colW = probs.length ? Math.min(58, Math.floor(probAreaW / probs.length)) : 0;
+    ctx.fillStyle = '#EEF4FF'; shotRoundRect(ctx, INNER, stuHeadY, INNER_W, STU_HEAD_H - 4, 9); ctx.fill();
+    ctx.font = SHOT_FONT(700, 17); ctx.fillStyle = '#4B5B76';
+    ctx.textAlign = 'left'; ctx.fillText('学生', INNER + 10, stuHeadY + 15);
+    ctx.textAlign = 'center'; ctx.fillText('题目', INNER + nameW + probAreaW / 2, stuHeadY + 15);
+    ctx.fillText('题数', INNER + nameW + probAreaW + numW / 2, stuHeadY + 15);
+    ctx.fillText('得分', INNER + nameW + probAreaW + numW + scoreW / 2, stuHeadY + 15);
+    if (!rows.length) {
+      ctx.fillStyle = '#F8FAFD'; shotRoundRect(ctx, INNER, stuListY, INNER_W, stuListH, 12); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 20);
+      ctx.fillText('暂无关联 OJ 账号的学生', INNER + INNER_W / 2, stuListY + stuListH / 2);
+    } else rows.forEach((x, r) => {
+      const ry = stuListY + r * STU_ROW_H;
+      if (r % 2 === 1) { ctx.fillStyle = '#F8FAFE'; ctx.fillRect(INNER, ry, INNER_W, STU_ROW_H); }
+      if (r > 0) { ctx.strokeStyle = '#EEF2F8'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(INNER, ry); ctx.lineTo(INNER + INNER_W, ry); ctx.stroke(); }
+      ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(600, 19);
+      ctx.fillText(shotFit(ctx, U.stuName(x.student), nameW - 16), INNER + 10, ry + STU_ROW_H / 2);
+      probs.forEach((p, i) => {
+        const state = x.attempted[i] ? (x.cells[i] ? 'pass' : 'tried') : 'none';
+        const col = state === 'pass' ? { bg: '#16A34A', fg: '#FFFFFF' } : state === 'tried' ? { bg: '#F59E0B', fg: '#FFFFFF' } : { bg: '#EEF2F8', fg: '#98A5B8' };
+        const bw = Math.max(20, Math.min(colW - 4, 44)), bh = 26;
+        const bx = INNER + nameW + i * colW + (colW - bw) / 2, by = ry + (STU_ROW_H - bh) / 2;
+        ctx.fillStyle = col.bg; shotRoundRect(ctx, bx, by, bw, bh, 6); ctx.fill();
+        ctx.fillStyle = col.fg; ctx.textAlign = 'center'; ctx.font = SHOT_FONT(700, 14);
+        ctx.fillText(shotFit(ctx, p.short, bw - 4), bx + bw / 2, by + bh / 2 + 1);
+      });
+      ctx.textAlign = 'center'; ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(500, 17);
+      ctx.fillText(`${x.solved}/${x.total}`, INNER + nameW + probAreaW + numW / 2, ry + STU_ROW_H / 2);
+      ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(700, 18);
+      ctx.fillText(x.score === '' ? '—' : shotFit(ctx, String(x.score), scoreW - 8), INNER + nameW + probAreaW + numW + scoreW / 2, ry + STU_ROW_H / 2);
+    });
+
+    ctx.strokeStyle = '#E6ECF6'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(CARD_X + 20, footTop); ctx.lineTo(CARD_X + CARD_W - 20, footTop); ctx.stroke();
+    ctx.font = SHOT_FONT(500, 20); ctx.fillStyle = '#4B5B76'; ctx.textAlign = 'left';
+    ctx.fillText(shotFit(ctx, '授课教师：' + teacher(), 300), CARD_X + 22, footTop + 28);
+    ctx.font = SHOT_FONT(400, 19); ctx.fillStyle = '#7B879B'; ctx.textAlign = 'right';
+    ctx.fillText(`生成时间：${U.today()} ${U.nowTime()}`, CARD_X + CARD_W - 22, footTop + 28);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#A3AEC0'; ctx.font = SHOT_FONT(400, 17);
+    ctx.fillText('云屿签到 · 本图由应用本地生成，数据仅保存在本机', CARD_X + CARD_W / 2, footTop + 62);
+
+    return {
+      dataUrl: cv.toDataURL('image/png'),
+      filename: `${U.today()}_${safe(teacher())}_${safe(c.name || '班级')}_${safe(h.name)}_作业情况.png`,
+      width: W, height: H, hwId: h.hwId, studentCount: rows.length, problemCount: probs.length
+    };
+  }
+
   return { rosterSheet, sessionSheet, matrixSheet, performanceSheet, homeworkSheet, comprehensiveSheet,
-           sessionShot, matrixShot, attendanceShot,
+           sessionShot, matrixShot, attendanceShot, homeworkShot,
            exportAll, writeBook, fname, exportTemplate, parseStudentsFile, downloadBackup, importBackup };
 })();

@@ -16,7 +16,10 @@ window.OJ = (() => {
     class: id => tpl('ojClassTemplate', { class_id: id }),
     homeworks: (id, page) => tpl('ojClassHomeworksTemplate', { class_id: id, page: page || 1 }),
     problem: hwId => tpl('ojProblemTemplate', { hw_id: hwId }),
-    rank: hwId => tpl('ojRankTemplate', { hw_id: hwId })
+    problemDetail: (hwId, probId) => tpl('ojProblemDetailTemplate', { hw_id: hwId, prob_id: probId }),
+    submissions: hwId => tpl('ojSubmissionsTemplate', { hw_id: hwId }),
+    rank: hwId => tpl('ojRankTemplate', { hw_id: hwId }),
+    abs: path => !path ? '' : (/^https?:\/\//i.test(path) ? path : cleanBase() + (String(path).startsWith('/') ? '' : '/') + String(path))
   };
   const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const bridge = () => {
@@ -448,6 +451,91 @@ window.OJ = (() => {
     return { ok: true, problem, rank: rk, rankStat, problems: (hw && hw.problems) || [] };
   }
 
+  /* ---------- 题面详情与最新提交代码（按需联网读取，供新页面手机排版） ---------- */
+  async function fetchProblemDetail(hwId, probId) {
+    const hid = String(hwId || ''), pid = String(probId || '');
+    const urls = [urlOf.problemDetail(hid, pid), cleanBase() + '/problem/' + pid].filter((u, i, a) => a.indexOf(u) === i);
+    let last = null;
+    for (const url of urls) {
+      try {
+        const r = await fetchPage(url, 'problem_detail');
+        if (r && r.ok) return Object.assign({}, r, { url });
+        last = r || last;
+        if (r && (r.isLogin || r.isVerify)) {
+          const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e;
+        }
+      } catch (e) {
+        if (e.code === 'NEED_LOGIN') throw e;
+        last = { ok: false, reason: e.message || '读取题面失败' };
+      }
+    }
+    return last || { ok: false, reason: '读取题面失败' };
+  }
+
+  function pickSubmission(rows, account, probId, probTitle) {
+    const acc = String(account || '').trim().toLowerCase();
+    const pid = String(probId || '').trim();
+    const title = String(probTitle || '').replace(/^[A-Za-z][.．、)）:：]\s*/, '').trim();
+    const matched = (rows || []).filter(r => {
+      const userOk = !acc || String(r.account || r.username || r.userText || '').toLowerCase().includes(acc);
+      const probOk = !pid && !title ? true :
+        (pid && String(r.probId || '') === pid) ||
+        (title && String(r.probText || '').includes(title.slice(0, Math.min(8, title.length))));
+      return userOk && probOk;
+    });
+    if (!matched.length) return null;
+    /* 提交列表一般按时间倒序；有 id 时取最大，保证「最新」 */
+    return matched.slice().sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0) ||
+      String(b.time || '').localeCompare(String(a.time || '')))[0];
+  }
+
+  async function fetchLatestCode(hwId, probId, account, probTitle) {
+    const hid = String(hwId || ''), pid = String(probId || ''), acc = String(account || '').trim();
+    if (!acc) return { ok: false, reason: '该生未关联 OJ 账号，无法读取提交代码' };
+    const base = urlOf.submissions(hid);
+    const urls = [
+      base + (base.includes('?') ? '&' : '?') + 'submitter=' + encodeURIComponent(acc),
+      base,
+      cleanBase() + '/submissions?submitter=' + encodeURIComponent(acc)
+    ].filter((u, i, a) => a.indexOf(u) === i);
+    let lastErr = '';
+    for (const url of urls) {
+      try {
+        const r = await fetchPage(url, 'submission_list');
+        if (r && (r.isLogin || r.isVerify)) {
+          const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e;
+        }
+        if (r && r.ok) {
+          const sub = pickSubmission(r.rows, acc, pid, probTitle);
+          if (!sub) { lastErr = '未找到该生该题的提交记录'; continue; }
+          if (sub.code) return Object.assign({ ok: true, url, account: acc, probId: pid }, sub);
+          if (sub.codeUrl) {
+            const d = await fetchPage(urlOf.abs(sub.codeUrl), 'submission_code');
+            if (d && d.ok && d.code) {
+              return { ok: true, code: d.code, lang: d.lang || 'cpp', status: sub.status || d.status || '',
+                score: sub.score || d.score || '', time: sub.time || '', account: acc, probId: pid,
+                url: urlOf.abs(sub.codeUrl), title: sub.probText || probTitle || '' };
+            }
+            lastErr = (d && d.reason) || '读取提交代码失败';
+          } else lastErr = '该条提交没有可读取的代码链接';
+        } else lastErr = (r && r.reason) || '读取提交记录失败';
+      } catch (e) {
+        if (e.code === 'NEED_LOGIN') throw e;
+        lastErr = e.message || '读取提交记录失败';
+      }
+    }
+    return { ok: false, reason: lastErr || '未找到该生该题的提交记录' };
+  }
+
+  async function openPage(url) {
+    const full = urlOf.abs(url);
+    if (!full) return { ok: false, reason: '缺少页面地址' };
+    const b = bridge();
+    if (b && typeof b.openPage === 'function') return b.openPage({ url: full });
+    if (typeof window.open === 'function') { window.open(full, '_blank'); return { ok: true }; }
+    return { ok: false, reason: '当前环境不支持打开网页' };
+  }
+
   /* ---------- 同步编排 ---------- */
   async function syncClass(classNo, opts = {}) {
     const id = String(classNo || '').trim();
@@ -582,11 +670,25 @@ window.OJ = (() => {
   }
 
   /* ---------- 作业完成报告（统计页：全部作业 / 单次作业 / 学生汇总） ---------- */
+  /* 通过：该题拿到满分（Liuser 排行榜单题满分一般为 100，亦兼容 AC / 100/100 / 通过）；
+   * 部分得分（如 30）算「做过未通过」，与「未做过」区分开。 */
   const cellSolved = v => {
     if (v == null) return false;
     const s = String(v).trim();
-    if (!s || s === '-' || s === '—' || s === '未交' || s === '未通过' || s === '0') return false;
-    return !/^-?0+(\.0+)?$/.test(s);
+    if (!s || s === '-' || s === '—' || s === '未交' || s === '未做' || s === '未提交' || s === '未通过') return false;
+    if (/^(AC|通过|√|✔)$/i.test(s)) return true;
+    const m = s.match(/^(\d+(?:\.\d+)?)\s*(?:\/\s*(\d+(?:\.\d+)?))?$/);
+    if (m) {
+      const got = Number(m[1]), full = m[2] != null ? Number(m[2]) : 100;
+      return got > 0 && got >= full;
+    }
+    return false;
+  };
+  /* 做过该题：排行榜该格有提交分数（含 0 分）；空白或「未交」视为未做过 */
+  const cellAttempted = v => {
+    if (v == null) return false;
+    const s = String(v).trim();
+    return !!s && !['-', '—', '未交', '未做', '未提交', '无'].includes(s);
   };
   const probShort = p => {
     const label = String(p.label || '');
@@ -620,7 +722,9 @@ window.OJ = (() => {
       const probs = normProblemList(rawProbs);
       const rows = bound.map(s => {
         const r = rankOf(hw.hwId, s.ojAccount);
-        const cells = probs.map(p => cellSolved(r && r.problems ? r.problems[p.index] : ''));
+        const rawCells = probs.map(p => (r && r.problems && r.problems[p.index] != null) ? r.problems[p.index] : '');
+        const cells = rawCells.map(cellSolved);
+        const attempted = rawCells.map(cellAttempted);
         const hasCellData = !!r && !!r.problems && probs.some(p => r.problems[p.index] !== undefined);
         let solved = hasCellData ? cells.filter(Boolean).length : (r ? Number(r.solved || 0) : 0);
         if (probs.length) solved = Math.min(solved, probs.length);
@@ -633,7 +737,7 @@ window.OJ = (() => {
           else if (solved > 0 || scorePos) status = 'partial';
         }
         return { student: s, account: s.ojAccount, rank: r ? r.rank : '', row: r || null, score, solved,
-          total: probs.length, cells, hasCellData, status };
+          total: probs.length, cells, rawCells, attempted, hasCellData, status };
       });
       const done = rows.filter(x => x.status === 'done').length;
       const partial = rows.filter(x => x.status === 'partial').length;
@@ -653,7 +757,12 @@ window.OJ = (() => {
           avgSolved: rows.length ? (solvedSum / rows.length).toFixed(1) : '-',
           problemRates: probs.map((p, i) => {
             const passed = rows.filter(x => x.cells[i]).length;
+            const attempts = rows.filter(x => x.attempted[i]).map(x => ({
+              studentId: x.student.id, name: U.stuName(x.student), account: x.account,
+              score: x.rawCells[i], passed: x.cells[i]
+            })).sort((a, b) => (b.passed ? 1 : 0) - (a.passed ? 1 : 0) || String(b.score).localeCompare(String(a.score)) || a.name.localeCompare(b.name));
             return { index: p.index, label: p.label, short: p.short, title: p.title, passed, total: bound.length,
+              attemptedCount: attempts.length, attempts,
               rate: bound.length ? Math.round(passed / bound.length * 100) : null };
           })
         }
@@ -722,6 +831,7 @@ window.OJ = (() => {
   return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, restoreCurrentAccount,
            hasSavedPassword, clearSavedPassword, addAccount, switchAccount, removeAccount,
            detect, fetchPage, listTeams, syncClass,
-           fetchHomeworkSnapshot, syncAllRanks, homeworkReport, cellSolved, hwHasSnapshot,
+           fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, openPage,
+           syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
 })();
