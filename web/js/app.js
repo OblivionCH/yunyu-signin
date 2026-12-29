@@ -632,23 +632,52 @@
     const s = stu || {};
     const gender = s.gender || '';
     const status = s.status || '在读';
-    const sel = (id, val, opts) => `<select class="input sf-select" id="${id}">${opts.map(o => `<option value="${U.esc(o[0])}"${val === o[0] ? ' selected' : ''}>${U.esc(o[1])}</option>`).join('')}</select>`;
+    const dd = (id, field, val, opts) => {
+      const cur = opts.find(o => o[0] === val) || opts[0];
+      return `<div class="sf-dd" data-field="${field}">
+        <input type="hidden" id="${id}" value="${U.esc(val)}">
+        <button type="button" class="sf-dd-btn" aria-haspopup="listbox"><span class="sf-dd-val">${U.esc(cur[1])}</span><i class="sf-dd-arrow"></i></button>
+        <div class="sf-dd-menu" role="listbox">${opts.map(o => `<button type="button" class="sf-dd-opt${o[0] === val ? ' active' : ''}" data-val="${U.esc(o[0])}">${U.esc(o[1])}</button>`).join('')}</div>
+      </div>`;
+    };
     U.modal(`<div class="modal-hd">
         <span class="modal-avatar">${stu ? U.esc((U.stuName(stu) || '编').slice(0, 1)) : '新'}</span>
         <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可保存'}</div></div>
       </div>
       <div class="sf-card">
         <div class="sf-field"><label class="label">姓名</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
-        <div class="sf-field"><label class="label">性别</label>${sel('f-gender', gender, [['', '未填'], ['男', '男'], ['女', '女']])}</div>
+        <div class="sf-field"><label class="label">性别</label>${dd('f-gender', 'gender', gender, [['', '未填'], ['男', '男'], ['女', '女']])}</div>
         <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(s.guardian || '')}" placeholder="家长姓名"></div>
         <div class="sf-field"><label class="label">联系方式</label><input class="input" id="f-phone" type="tel" inputmode="tel" value="${U.esc(s.phone || '')}" placeholder="手机号"></div>
         <div class="sf-field"><label class="label">OJ 账号</label><input class="input" id="f-oj" value="${U.esc(s.ojAccount || '')}" placeholder="OJ 用户名"></div>
-        <div class="sf-field"><label class="label">学籍状态</label>${sel('f-status', status, [['在读', '在读'], ['休学', '休学'], ['转班', '转班'], ['退学', '退学']])}</div>
+        <div class="sf-field"><label class="label">学籍状态</label>${dd('f-status', 'status', status, [['在读', '在读'], ['休学', '休学'], ['转班', '转班'], ['退学', '退学']])}</div>
       </div>
       ${s.ojAccount ? '<p class="sf-note">姓名可以留空。软件内修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站未开放写接口，不会回写网站。</p>' : ''}
       ${stu && stu.id ? '<button type="button" class="btn danger sm block delete-stu-btn" data-del-student>删除该学生</button>' : ''}
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
+      const dds = [...m.querySelectorAll('.sf-dd')];
+      const closeDds = () => dds.forEach(x => x.classList.remove('open'));
+      dds.forEach(d => {
+        const btn = d.querySelector('.sf-dd-btn');
+        const input = d.querySelector('input');
+        btn.onclick = e => {
+          e.stopPropagation();
+          const wasOpen = d.classList.contains('open');
+          closeDds();
+          if (!wasOpen) d.classList.add('open');
+        };
+        d.querySelectorAll('.sf-dd-opt').forEach(o => {
+          o.onclick = e => {
+            e.stopPropagation();
+            input.value = o.dataset.val;
+            d.querySelector('.sf-dd-val').textContent = o.textContent;
+            d.querySelectorAll('.sf-dd-opt').forEach(x => x.classList.toggle('active', x === o));
+            d.classList.remove('open');
+          };
+        });
+      });
+      m.addEventListener('click', closeDds);
       const delBtn = m.querySelector('[data-del-student]');
       if (delBtn) delBtn.onclick = () => confirmDeleteStudent(stu, true);
       m.querySelector('[data-ok]').onclick = async () => {

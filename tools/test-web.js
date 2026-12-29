@@ -176,19 +176,27 @@ const server = http.createServer((req, res) => {
     assert((await ev(`return document.querySelector('#view').textContent`)).includes('138****1111'), '列表电话脱敏');
     await takeShot('students');
     await ev(`document.querySelector('[data-act="edit-student"]').click(); return true;`);
-    await wait('document.querySelector("#f-name") && document.querySelector(".sf-select")', '编辑学生档案弹窗');
-    const sf = await ev(`const m=document.querySelector('.modal'); const fields=[...m.querySelectorAll('.sf-field')]; const rows=fields.map(f=>f.getBoundingClientRect().top); return {
-      labels: fields.map(f=>f.querySelector('.label').textContent.trim()), rows,
+    await wait('document.querySelector("#f-name") && document.querySelector(".sf-dd")', '编辑学生档案弹窗');
+    const sf = await ev(`const m=document.querySelector('.modal'); const fields=[...m.querySelectorAll('.sf-field')]; const rows=fields.map(f=>f.getBoundingClientRect().top); const dds=[...m.querySelectorAll('.sf-dd')]; return {
+      labels: fields.map(f=>f.querySelector('.label').textContent.trim()), rows, ddCount: dds.length,
       gTag: m.querySelector('#f-gender').tagName, sTag: m.querySelector('#f-status').tagName,
       gVal: m.querySelector('#f-gender').value, sVal: m.querySelector('#f-status').value,
-      gOpts: [...m.querySelector('#f-gender').options].map(o=>o.textContent).join(','),
-      sOpts: [...m.querySelector('#f-status').options].map(o=>o.textContent).join(','),
+      gText: dds[0]?.querySelector('.sf-dd-val').textContent, sText: dds[1]?.querySelector('.sf-dd-val').textContent,
+      gOpts: [...dds[0].querySelectorAll('.sf-dd-opt')].map(o=>o.textContent).join(','),
+      sOpts: [...dds[1].querySelectorAll('.sf-dd-opt')].map(o=>o.textContent).join(','),
+      bgImg: getComputedStyle(dds[0].querySelector('.sf-dd-btn')).backgroundImage,
+      menuDisp: getComputedStyle(dds[0].querySelector('.sf-dd-menu')).display,
+      noSelect: !m.querySelector('select'),
       guardian: m.querySelector('#f-guardian').value, del: !!m.querySelector('[data-del-student]'), card: !!m.querySelector('.sf-card') };`);
     assert(sf.labels.join(',') === '姓名,性别,监护人,联系方式,OJ 账号,学籍状态' && Math.abs(sf.rows[0]-sf.rows[1]) < 2 && Math.abs(sf.rows[2]-sf.rows[3]) < 2 && Math.abs(sf.rows[4]-sf.rows[5]) < 2 && sf.rows[0] < sf.rows[2] && sf.rows[2] < sf.rows[4], '档案表单三行两列：姓名+性别 / 监护人+联系方式 / OJ 账号+学籍状态');
-    assert(sf.gTag === 'SELECT' && sf.sTag === 'SELECT' && sf.gOpts === '未填,男,女' && sf.sOpts === '在读,休学,转班,退学' && sf.gVal === '' && sf.sVal === '在读' && sf.guardian === '家长张' && sf.del && sf.card, '性别与学籍状态为下拉选择，编辑弹窗默认回显');
-    await ev(`document.querySelector('#f-gender').value='男'; document.querySelector('#f-status').value='休学'; return true;`);
-    assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学'`), '下拉选择可切换性别与学籍状态');
+    assert(sf.ddCount === 2 && sf.noSelect && sf.gTag === 'INPUT' && sf.sTag === 'INPUT' && sf.gOpts === '未填,男,女' && sf.sOpts === '在读,休学,转班,退学' && sf.gVal === '' && sf.sVal === '在读' && sf.gText === '未填' && sf.sText === '在读' && sf.guardian === '家长张' && sf.del && sf.card, '性别与学籍状态为自定义下拉，编辑弹窗默认回显');
+    assert(sf.bgImg === 'none' && sf.menuDisp === 'none', '下拉框不使用图片背景，菜单默认收起（避免选项被图片撑大）');
+    await ev(`const m=document.querySelector('.modal'); m.querySelectorAll('.sf-dd')[0].querySelector('.sf-dd-btn').click(); return true;`);
+    const ddOpen = await ev(`const d=document.querySelector('.sf-dd.open'); return {open:!!d, disp:d?getComputedStyle(d.querySelector('.sf-dd-menu')).display:'', opts:d?d.querySelectorAll('.sf-dd-opt').length:0, h:d?Math.round(d.querySelector('.sf-dd-menu').getBoundingClientRect().height):0};`);
+    assert(ddOpen.open && ddOpen.disp === 'block' && ddOpen.opts === 3 && ddOpen.h > 0 && ddOpen.h < 220, '点击下拉框展开选项列表（紧凑列表，不占屏）');
     await takeShot('student-form');
+    await ev(`const m=document.querySelector('.modal'); const dds=m.querySelectorAll('.sf-dd'); dds[0].querySelector('.sf-dd-opt[data-val="男"]').click(); dds[1].querySelector('.sf-dd-btn').click(); [...dds[1].querySelectorAll('.sf-dd-opt')].find(x=>x.dataset.val==='休学').click(); return true;`);
+    assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学' && document.querySelectorAll('.sf-dd')[0].querySelector('.sf-dd-val').textContent==='男' && document.querySelectorAll('.sf-dd')[1].querySelector('.sf-dd-val').textContent==='休学' && !document.querySelector('.sf-dd.open')`), '点选下拉选项后更新值与显示并自动收起');
     await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
     await sleep(120);
     await ev(`document.querySelector('#btn-back').click();`);
