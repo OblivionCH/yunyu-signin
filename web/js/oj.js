@@ -451,7 +451,58 @@ window.OJ = (() => {
     return { ok: true, problem, rank: rk, rankStat, problems: (hw && hw.problems) || [] };
   }
 
-  /* ---------- 题面详情与最新提交代码（按需联网读取，供新页面手机排版） ---------- */
+  /* ---------- 题面与提交代码本机缓存（IndexedDB 独立 store，避免重复打开 OJ WebView） ---------- */
+  const CACHE_STORE = 'ojReaderCache';
+  const CACHE_MAX = 400;
+  const CACHE_TTL = { problem: 7 * 864e5, code: 3 * 864e5 };
+  const readerCacheKey = {
+    problem: (hwId, probId) => 'p:' + String(hwId || '') + ':' + String(probId || ''),
+    code: (hwId, probId, account) => 'c:' + String(hwId || '') + ':' + String(probId || '') + ':' + String(account || '').trim().toLowerCase()
+  };
+  const readerCacheGet = key => (S()[CACHE_STORE] || []).find(x => x.key === key) || null;
+  async function readerCacheSet(key, kind, data, meta) {
+    const rec = Object.assign({ key, kind, at: Date.now(), ttl: CACHE_TTL[kind] || 864e5 }, meta || {}, { data });
+    await DB.put(CACHE_STORE, rec);
+    const list = S()[CACHE_STORE] || [];
+    if (list.length > CACHE_MAX) {
+      const drop = list.slice().sort((a, b) => (a.at || 0) - (b.at || 0)).slice(0, list.length - CACHE_MAX);
+      for (const d of drop) await DB.del(CACHE_STORE, d.key);
+    }
+    return rec;
+  }
+  async function readerCacheClear(kind) {
+    const rows = (S()[CACHE_STORE] || []).filter(x => !kind || x.kind === kind);
+    for (const r of rows) await DB.del(CACHE_STORE, r.key);
+    return rows.length;
+  }
+  function readerCacheStats() {
+    const rows = S()[CACHE_STORE] || [];
+    let bytes = 0;
+    for (const r of rows) { try { bytes += JSON.stringify(r.data || '').length * 2; } catch (_) {} }
+    return { total: rows.length, problem: rows.filter(x => x.kind === 'problem').length,
+      code: rows.filter(x => x.kind === 'code').length, kb: Math.round(bytes / 1024) };
+  }
+  async function readerCacheMigrate() {
+    try {
+      const raw = localStorage.getItem('signin_oj_reader_cache');
+      if (!raw) return 0;
+      const obj = JSON.parse(raw);
+      let n = 0;
+      if (obj && typeof obj === 'object') for (const k of Object.keys(obj)) {
+        if (!/^p:/.test(k) || readerCacheGet(k)) continue;
+        const v = obj[k];
+        if (!v || !Array.isArray(v.sections)) continue;
+        const parts = k.split(':');
+        await readerCacheSet(k, 'problem', { title: v.title || '', sections: v.sections, url: v.url || '' },
+          { hwId: parts[1] || '', probId: parts[2] || '' });
+        n++;
+      }
+      localStorage.removeItem('signin_oj_reader_cache');
+      return n;
+    } catch (_) { return 0; }
+  }
+
+  /* ---------- 题面详情与最新提交代码（按需联网读取并写缓存，供新页面手机排版） ---------- */
   async function fetchProblemDetail(hwId, probId) {
     const hid = String(hwId || ''), pid = String(probId || '');
     const urls = [urlOf.problemDetail(hid, pid), cleanBase() + '/problem/' + pid].filter((u, i, a) => a.indexOf(u) === i);
@@ -459,7 +510,12 @@ window.OJ = (() => {
     for (const url of urls) {
       try {
         const r = await fetchPage(url, 'problem_detail');
-        if (r && r.ok) return Object.assign({}, r, { url });
+        if (r && r.ok) {
+          const out = Object.assign({}, r, { url });
+          await readerCacheSet(readerCacheKey.problem(hid, pid), 'problem',
+            { title: out.title || '', sections: out.sections || [], url: out.url || url }, { hwId: hid, probId: pid });
+          return out;
+        }
         last = r || last;
         if (r && (r.isLogin || r.isVerify)) {
           const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e;
@@ -508,13 +564,19 @@ window.OJ = (() => {
         if (r && r.ok) {
           const sub = pickSubmission(r.rows, acc, pid, probTitle);
           if (!sub) { lastErr = '未找到该生该题的提交记录'; continue; }
-          if (sub.code) return Object.assign({ ok: true, url, account: acc, probId: pid }, sub);
+          if (sub.code) {
+            const out = Object.assign({ ok: true, url, account: acc, probId: pid }, sub);
+            await readerCacheSet(readerCacheKey.code(hid, pid, acc), 'code', out, { hwId: hid, probId: pid, account: acc });
+            return out;
+          }
           if (sub.codeUrl) {
             const d = await fetchPage(urlOf.abs(sub.codeUrl), 'submission_code');
             if (d && d.ok && d.code) {
-              return { ok: true, code: d.code, lang: d.lang || 'cpp', status: sub.status || d.status || '',
+              const out = { ok: true, code: d.code, lang: d.lang || 'cpp', status: sub.status || d.status || '',
                 score: sub.score || d.score || '', time: sub.time || '', account: acc, probId: pid,
                 url: urlOf.abs(sub.codeUrl), title: sub.probText || probTitle || '' };
+              await readerCacheSet(readerCacheKey.code(hid, pid, acc), 'code', out, { hwId: hid, probId: pid, account: acc });
+              return out;
             }
             lastErr = (d && d.reason) || '读取提交代码失败';
           } else lastErr = '该条提交没有可读取的代码链接';
@@ -832,6 +894,7 @@ window.OJ = (() => {
            hasSavedPassword, clearSavedPassword, addAccount, switchAccount, removeAccount,
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, openPage,
+           readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
 })();

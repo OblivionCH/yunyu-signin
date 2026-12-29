@@ -1085,21 +1085,8 @@
       <div class="modal-foot"><button class="btn" data-close>关闭</button></div>`, m => { m.querySelector('[data-close]').onclick = U.closeModal; });
   }
 
-  /* ---------- 全屏阅读页：题面重排 / 最新提交代码高亮 ---------- */
-  const READER_CACHE_KEY = 'signin_oj_reader_cache';
+  /* ---------- 全屏阅读页：题面重排 / 最新提交代码高亮（缓存存在 OJ.readerCache*） ---------- */
   let readerSamples = [];
-  function readerCache() {
-    try { const v = JSON.parse(localStorage.getItem(READER_CACHE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
-    catch (_) { return {}; }
-  }
-  function readerCacheSet(key, val) {
-    try {
-      const c = readerCache(); c[key] = val;
-      let str = JSON.stringify(c), keys = Object.keys(c);
-      while (str.length > 180000 && keys.length > 1) { delete c[keys.shift()]; str = JSON.stringify(c); }
-      localStorage.setItem(READER_CACHE_KEY, str);
-    } catch (_) {}
-  }
   function closeReader() { V.reader = null; readerSamples = []; render(); }
 
   const CODE_KW = new Set(('int long short char float double void bool const static struct union enum class public private protected ' +
@@ -1170,7 +1157,9 @@
       : isCode ? `<div class="code-info"><span class="code-lang">${U.esc((d.lang || 'cpp').toUpperCase())}</span>
           ${d.status ? `<span class="badge ${/AC|Accepted|通过/i.test(d.status) ? 'present' : 'absent'}">${U.esc(d.status)}</span>` : ''}
           ${d.score !== '' && d.score != null ? `<span>得分 ${U.esc(d.score)}</span>` : ''}
-          <span class="muted small">最新提交代码 · 可左右滑动阅读</span></div>
+          <span class="muted small">最新提交代码 · 可左右滑动阅读</span>
+          <span class="code-font-ctl"><button type="button" class="mini-btn" data-act="reader-font" data-dir="-1" title="缩小字号">A-</button>
+            <button type="button" class="mini-btn" data-act="reader-font" data-dir="1" title="放大字号">A+</button></span></div>
         <div class="code-view" style="font-size:${V.readerFont}px">${highlightCode(d.code, d.lang)}</div>`
       : `<div class="reader-content">${(d.sections || []).map(s => `<section class="reader-sec">
           <h4 class="reader-sec-t">${U.esc(s.title || '题面')}</h4>
@@ -1188,13 +1177,12 @@
         <button type="button" class="reader-back" data-act="reader-close" aria-label="返回">‹</button>
         <div class="reader-title">${U.esc(r.title || '')}</div>
         <div class="reader-actions">
-          ${isCode && !r.loading && !r.error ? `<button type="button" class="mini-btn" data-act="reader-font" data-dir="-1" title="缩小字号">A-</button>
-            <button type="button" class="mini-btn" data-act="reader-font" data-dir="1" title="放大字号">A+</button>
-            <button type="button" class="mini-btn primary" data-act="reader-copy-code" title="复制完整代码">复制</button>` : ''}
+          ${isCode && !r.loading && !r.error ? `<button type="button" class="mini-btn primary" data-act="reader-copy-code" title="复制完整代码">复制</button>` : ''}
+          ${!r.loading && !r.error ? `<button type="button" class="mini-btn" data-act="reader-refresh" title="重新联网读取并更新本机缓存">刷新</button>` : ''}
           <button type="button" class="mini-btn" data-act="reader-open-oj" title="在 OJ 中打开原页面">原页</button>
         </div>
       </div>
-      <div class="reader-body">${body}</div>
+      <div class="reader-body">${r.cacheAt && !r.loading && !r.error ? `<div class="reader-cache-line">本机缓存于 ${U.esc(shortTime(r.cacheAt))}，重复查看不再请求网站；点右上「刷新」可联网更新</div>` : ''}${body}</div>
     </div>`;
     bindReader();
   }
@@ -1207,53 +1195,84 @@
     if (V.reader) { V.reader.error = msg; V.reader.loading = false; render(); }
     if (e && e.code === 'NEED_LOGIN') { U.toast('需先完成 OJ 登录验证'); try { await OJ.openLogin(); } catch (_) {} }
   }
-  async function openProblemReader(el) {
+  async function openProblemReader(el, opts = {}) {
     const hwId = String(el.dataset.hw || ''), probId = String(el.dataset.prob || ''), short = el.dataset.short || '';
     if (!hwId || !probId) return;
-    const key = 'p:' + hwId + ':' + probId;
-    const cached = readerCache()[key];
-    V.reader = { kind: 'problem', hwId, probId, short, loading: !cached, error: '',
-      title: cached && short ? short + '. ' + cached.title : (short ? short + '. 题目详情' : '题目详情'),
-      url: OJ.urlOf.problemDetail(hwId, probId), data: cached || null };
+    const key = OJ.readerCacheKey.problem(hwId, probId);
+    const cached = opts.force ? null : OJ.readerCacheGet(key);
+    const d = cached && cached.data;
+    V.reader = { kind: 'problem', hwId, probId, short, cacheKey: key, cacheAt: cached ? cached.at : 0,
+      loading: !d, error: '',
+      title: cached && d && d.title ? (short ? short + '. ' + d.title : d.title) : (short ? short + '. 题目详情' : '题目详情'),
+      url: (d && d.url) || OJ.urlOf.problemDetail(hwId, probId), data: d || null };
     render();
-    if (cached) return;
+    if (d) return 'cache';
     try {
       const r = await OJ.fetchProblemDetail(hwId, probId);
-      if (!V.reader || V.reader.hwId !== hwId || V.reader.probId !== probId) return;
+      if (!V.reader || V.reader.cacheKey !== key) return '';
       if (r && r.ok) {
         V.reader.data = { title: r.title, sections: r.sections || [], url: r.url || V.reader.url };
         V.reader.title = short ? short + '. ' + r.title : (r.title || '题目详情');
         V.reader.url = r.url || V.reader.url;
-        readerCacheSet(key, V.reader.data);
+        const rec = OJ.readerCacheGet(key);
+        V.reader.cacheAt = rec ? rec.at : 0;
       } else {
         const e = new Error((r && r.reason) || '读取题面失败');
         if (r && (r.isLogin || r.isVerify)) e.code = 'NEED_LOGIN';
         throw e;
       }
-    } catch (e) { await readerFail(e, '读取题面失败'); return; }
+    } catch (e) {
+      const old = OJ.readerCacheGet(key);
+      if (old && old.data && V.reader && V.reader.cacheKey === key) {
+        V.reader.data = old.data; V.reader.cacheAt = old.at; V.reader.loading = false; V.reader.error = '';
+        V.reader.title = short && old.data.title ? short + '. ' + old.data.title : (old.data.title || '题目详情');
+        V.reader.url = old.data.url || V.reader.url;
+        render(); U.toast('联网失败，已显示本机缓存');
+        return 'fallback';
+      }
+      await readerFail(e, '读取题面失败'); return 'error';
+    }
     if (V.reader) { V.reader.loading = false; render(); }
+    return 'fetch';
   }
-  async function openCodeReader(el) {
+  async function openCodeReader(el, opts = {}) {
     const hwId = String(el.dataset.hw || ''), probId = String(el.dataset.prob || '');
     const short = el.dataset.short || '', name = el.dataset.name || el.dataset.acc || '学生';
-    const score = el.dataset.score || '';
+    const score = el.dataset.score || '', acc = el.dataset.acc || '';
     if (!hwId || !probId) return;
-    V.reader = { kind: 'code', hwId, probId, short, name, score, loading: true, error: '',
-      title: `${short ? short + ' · ' : ''}${name} 的最新提交`, url: '', data: null };
+    const key = OJ.readerCacheKey.code(hwId, probId, acc);
+    const cached = opts.force ? null : OJ.readerCacheGet(key);
+    const d = cached && cached.data;
+    V.reader = { kind: 'code', hwId, probId, short, name, score, acc, cacheKey: key, cacheAt: cached ? cached.at : 0,
+      loading: !d, error: '', title: `${short ? short + ' · ' : ''}${name} 的最新提交`,
+      url: (d && d.url) || '', data: d || null };
     render();
+    if (d) return 'cache';
     try {
-      const r = await OJ.fetchLatestCode(hwId, probId, el.dataset.acc || '', el.dataset.title || '');
-      if (!V.reader || V.reader.hwId !== hwId || V.reader.probId !== probId) return;
+      const r = await OJ.fetchLatestCode(hwId, probId, acc, el.dataset.title || '');
+      if (!V.reader || V.reader.cacheKey !== key) return '';
       if (r && r.ok) {
         V.reader.data = r;
         if (r.url) V.reader.url = r.url;
+        const rec = OJ.readerCacheGet(key);
+        V.reader.cacheAt = rec ? rec.at : 0;
       } else {
         const e = new Error((r && r.reason) || '读取提交代码失败');
         if (r && (r.isLogin || r.isVerify)) e.code = 'NEED_LOGIN';
         throw e;
       }
-    } catch (e) { await readerFail(e, '读取提交代码失败'); return; }
+    } catch (e) {
+      const old = OJ.readerCacheGet(key);
+      if (old && old.data && V.reader && V.reader.cacheKey === key) {
+        V.reader.data = old.data; V.reader.cacheAt = old.at; V.reader.loading = false; V.reader.error = '';
+        if (old.data.url) V.reader.url = old.data.url;
+        render(); U.toast('联网失败，已显示本机缓存');
+        return 'fallback';
+      }
+      await readerFail(e, '读取提交代码失败'); return 'error';
+    }
     if (V.reader) { V.reader.loading = false; render(); }
+    return 'fetch';
   }
   async function copyText(text) {
     try {
@@ -1537,6 +1556,15 @@
       <button class="btn secondary block" style="margin-top:10px" data-act="save-oj">保存 OJ 配置</button>
       ${link ? `<div class="divider"></div><div class="muted small">拼出的班级链接：<br><span class="link">${U.esc(link)}</span></div>
         <button class="btn outline sm" style="margin-top:8px" data-act="copy-link">复制链接</button>` : ''}
+    </div>
+    <div class="card" id="oj-cache-card">
+      <h3 class="card-t">题面与代码缓存</h3>
+      <p class="muted small" style="margin-top:0">已读题面与提交代码保存在本机，重复查看直接读缓存、不再访问 OJ；点阅读页右上角「刷新」才联网更新。</p>
+      <div class="cache-stat" id="oj-cache-stat">共 <b>${OJ.readerCacheStats().total}</b> 条（题面 ${OJ.readerCacheStats().problem} · 代码 ${OJ.readerCacheStats().code}，约 ${OJ.readerCacheStats().kb} KB）</div>
+      <div class="btn-grid" style="margin-top:8px">
+        <button class="btn secondary sm" data-act="cache-clear" data-kind="problem">清除题面缓存</button>
+        <button class="btn secondary sm" data-act="cache-clear" data-kind="code">清除代码缓存</button>
+      </div>
     </div>
     <div class="card">
       <h3 class="card-t">本机学生档案</h3>
@@ -1846,11 +1874,25 @@
       else if (a === 'open-problem') { await openProblemReader(el); }
       else if (a === 'open-code') { await openCodeReader(el); }
       else if (a === 'reader-close') { closeReader(); }
-      else if (a === 'reader-retry') {
+      else if (a === 'reader-retry' || a === 'reader-refresh') {
         if (!V.reader) return;
-        const r = V.reader;
-        if (r.kind === 'problem') await openProblemReader({ dataset: { hw: r.hwId, prob: r.probId, short: r.short } });
-        else await openCodeReader({ dataset: { hw: r.hwId, prob: r.probId, short: r.short, name: r.name, acc: r.data && r.data.account || '' } });
+        const r = V.reader, had = !!r.data;
+        const payload = {
+          dataset: { hw: r.hwId, prob: r.probId, short: r.short, name: r.name,
+            acc: r.acc || (r.data && r.data.account) || '',
+            title: (r.data && r.data.title) || '' }
+        };
+        const res = r.kind === 'problem'
+          ? await openProblemReader(payload, { force: true })
+          : await openCodeReader(payload, { force: true });
+        if (res === 'fetch') U.toast('已联网更新并缓存');
+        else if (res === 'cache' && had && a === 'reader-refresh') U.toast('已读取本机缓存');
+      }
+      else if (a === 'cache-clear') {
+        const kind = el.dataset.kind || '';
+        const n = await OJ.readerCacheClear(kind);
+        U.toast(`已清除${kind === 'problem' ? '题面' : kind === 'code' ? '代码' : ''}缓存 ${n} 条`);
+        render();
       }
       else if (a === 'reader-open-oj') {
         const url = V.reader && V.reader.url;
@@ -2140,6 +2182,7 @@
 
   DB.load().then(async () => {
     await applySafeArea();
+    try { if (window.OJ && OJ.readerCacheMigrate) await OJ.readerCacheMigrate(); } catch (_) {}
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
     try { if (window.OJ && OJ.restoreCurrentAccount) await OJ.restoreCurrentAccount(false); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();

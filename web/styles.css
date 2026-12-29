@@ -648,3 +648,9 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .tok-com{color:#64748b;font-style:italic}
 .tok-pre{color:#f472b6}
 .tok-op{color:#94a3b8}
+
+/* ---------- 阅读页与代码缓存提示 ---------- */
+.reader-cache-line{margin:0 0 12px;padding:7px 10px;border-radius:9px;background:var(--primary-soft);color:var(--sub);font-size:11.5px;line-height:1.5}
+.cache-stat{padding:9px 11px;border-radius:10px;background:var(--gray-soft);border:1px solid var(--line);font-size:12.5px;color:var(--sub)}
+.cache-stat b{color:var(--primary);font-size:14px}
+.code-font-ctl{margin-left:auto;display:inline-flex;gap:5px;flex:none}

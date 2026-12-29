@@ -1,10 +1,10 @@
 window.DB = (() => {
   const NAME = 'yunyu_signin_v1';
-  const VERSION = 2;
+  const VERSION = 3;
   const STORES = ['meta', 'classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
-    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs'];
+    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojReaderCache'];
   const KEYPATH = { meta: 'key', classes: 'id', students: 'id', sessions: 'id', attendance: 'key', performance: 'key', audit: 'id',
-    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id' };
+    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojReaderCache: 'key' };
   const DATA_STORES = ['classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
     'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs'];
   const DEFAULT_SETTINGS = {
@@ -25,7 +25,7 @@ window.DB = (() => {
   const state = {
     settings: Object.assign({}, DEFAULT_SETTINGS),
     classes: [], students: [], sessions: [], attendance: [], performance: [], audit: [],
-    ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [],
+    ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [], ojReaderCache: [],
     ui: { activeClassId: '', ojHwId: '' }
   };
 
@@ -80,6 +80,7 @@ window.DB = (() => {
   async function clearAll() {
     for (const s of STORES) await reqP(tx(s, 'readwrite').clear());
     DATA_STORES.forEach(s => { state[s] = []; });
+    state.ojReaderCache = [];
     state.settings = Object.assign({}, DEFAULT_SETTINGS);
     state.ui = { activeClassId: '', ojHwId: '' };
     await saveSettings(); await saveUi();

@@ -87,7 +87,7 @@ const server = http.createServer((req, res) => {
     await send('Runtime.enable');
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: `(()=>{${expr}})()`, returnByValue: true, awaitPromise: true });
-      if (r.result.exceptionDetails) throw new Error('JS 异常: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+      if (r.result.exceptionDetails) throw new Error('JS 异常: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text) + ' | 表达式: ' + String(expr).slice(0, 160));
       return r.result.result.value;
     };
     /* 把升级检查指向本地测试镜像，避免回归测试依赖公网 */
@@ -1380,9 +1380,11 @@ const server = http.createServer((req, res) => {
         if (String(r.hwId)==='9001' && r.account==='wc202') { r.problems['1']=''; r.problems['2']='30'; r.solved=0; }
       }
       const fetch0 = window.__YS.OJ.bridge().fetch;
-      window.__pages=[];
+      window.__pages=[]; window.__readerFetches=[]; window.__probTitle='减法'; window.__codeText='#include <bits/stdc++.h>\\nusing namespace std;\\nint main() {\\n  int a, b; cin >> a >> b;\\n  cout << a - b << endl;\\n  return 0;\\n}';
       window.__YS.OJ.bridge().fetch = async o=>{
-        if(o.mode==='problem_detail') return { ok:true, mode:'problem_detail', title:'减法', hwId:'9001', probId:'2', url:o.url,
+        window.__readerFetches.push(o.mode||'');
+        if(window.__readerOffline && ['problem_detail','submission_list','submission_code'].includes(o.mode)) return { ok:false, reason:'模拟断网' };
+        if(o.mode==='problem_detail') return { ok:true, mode:'problem_detail', title:window.__probTitle, hwId:'9001', probId:'2', url:o.url,
           sections:[{title:'题目描述',blocks:[{type:'text',text:'输入两个整数，输出它们的差。'}]},
             {title:'输入格式',blocks:[{type:'text',text:'一行两个整数 a 和 b。'}]},
             {title:'输出格式',blocks:[{type:'text',text:'输出 a - b。'}]},
@@ -1394,7 +1396,7 @@ const server = http.createServer((req, res) => {
             codeUrl:window.__YS.OJ.urlOf.abs('/submission/101') }
         ] };
         if(o.mode==='submission_code') return { ok:true, mode:'submission_code', lang:'cpp', status:'Accepted', score:'100',
-          code:'#include <bits/stdc++.h>\\nusing namespace std;\\nint main() {\\n  int a, b; cin >> a >> b;\\n  cout << a - b << endl;\\n  return 0;\\n}' };
+          code:window.__codeText };
         return fetch0(o);
       };
       window.Capacitor.Plugins=window.Capacitor.Plugins||{};
@@ -1465,6 +1467,77 @@ const server = http.createServer((req, res) => {
     assert(ojParsed.prob.ok && ojParsed.prob.sections.length === 2 && ojParsed.prob.sections[0].title === '题目描述' && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和' && ojParsed.prob.sections[1].blocks[0].type === 'code', '新增 problem_detail 解析器能从真实结构中提取分节题面与样例');
     assert(ojParsed.subs.ok && ojParsed.subs.rows.length === 1 && ojParsed.subs.rows[0].account === 'wc201' && ojParsed.subs.rows[0].probId === '2' && ojParsed.subs.rows[0].codeUrl.endsWith('/submission/101'), '新增 submission_list 解析器能定位账号、题号与代码详情链接');
     assert(ojParsed.code.ok && ojParsed.code.lang === 'cpp' && ojParsed.code.code.includes('int main'), '新增 submission_code 解析器能提取源码与语言');
+
+    console.log('32. 题面与代码缓存：命中零请求 / 刷新覆盖 / 失败回退 / 账号隔离 / 统计与清理 / 旧缓存迁移');
+    const c0 = await ev(`return {n:window.__readerFetches.length, stat:window.__YS.OJ.readerCacheStats()}`);
+    assert(c0.stat.problem === 1 && c0.stat.code === 2, '首次阅读后题面与两份学生代码均已写入本机缓存 ' + JSON.stringify(c0.stat));
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-title[data-act="open-problem"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .reader-view') && !document.querySelector('#reader-root .reader-spin')`, '题面缓存命中', 30);
+    const p1 = await ev(`return {fetches:window.__readerFetches.length, title:document.querySelector('#reader-root .reader-title')?.textContent||'', tip:document.querySelector('#reader-root .reader-cache-line')?.textContent||'', refresh:!!document.querySelector('#reader-root [data-act="reader-refresh"]')};`);
+    assert(p1.fetches === c0.n && p1.title.includes('减法') && p1.tip.includes('本机缓存于') && p1.refresh, '再次打开题面直接读本机缓存、不请求 OJ，并显示缓存时间与「刷新」按钮');
+    if (process.env.SHOT) await takeShot('reader-cache');
+    await ev(`window.__probTitle='减法（更新）'; document.querySelector('#reader-root [data-act="reader-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .reader-title')?.textContent.includes('减法（更新）')`, '刷新题面并覆盖缓存', 40);
+    const p2 = await ev(`return {fetches:window.__readerFetches.length, key:window.__YS.V.reader.cacheKey, cache:window.__YS.OJ.readerCacheGet(window.__YS.V.reader.cacheKey).data.title};`);
+    assert(p2.fetches === c0.n + 1 && p2.cache === '减法（更新）', '点「刷新」才联网读取并覆盖本机题面缓存');
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-item[data-prob="2"]').click(); return true;`);
+    await sleep(100);
+    const codeFetchBefore = await ev(`return window.__readerFetches.length`);
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-attempt-row').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '代码缓存命中', 30);
+    const cHit = await ev(`return {fetches:window.__readerFetches.length, tip:document.querySelector('#reader-root .reader-cache-line')?.textContent||'', cacheAt:window.__YS.V.reader.cacheAt>0, code:document.querySelector('#reader-root .code-view').textContent};`);
+    assert(cHit.fetches === codeFetchBefore && cHit.cacheAt && cHit.tip.includes('本机缓存于') && cHit.code.includes('int main'), '重复点同一学生编号卡直接读代码缓存，不请求 OJ');
+    await ev(`window.__codeText='#include <iostream>\\nint main(){ return 42; }'; document.querySelector('#reader-root [data-act="reader-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')?.textContent.includes('return 42')`, '刷新代码并覆盖缓存', 40);
+    const cUp = await ev(`return {fetches:window.__readerFetches.length, cache:window.__YS.OJ.readerCacheGet('c:9001:2:wc201').data.code};`);
+    assert(cUp.fetches > codeFetchBefore && cUp.cache.includes('return 42'), '代码页点「刷新」联网更新并覆盖本机代码缓存');
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); document.querySelectorAll('.hw-item[data-hw="9001"] .prob-attempt-row')[1].click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '李四改代码缓存', 30);
+    const c2 = await ev(`return {fetches:window.__readerFetches.length, title:document.querySelector('#reader-root .reader-title').textContent, hasOther:!!window.__YS.OJ.readerCacheGet('c:9001:2:wc202')};`);
+    assert(c2.fetches === cUp.fetches && c2.title.includes('李四改') && c2.hasOther, '代码缓存按「作业+题目+OJ 账号」隔离，不同学生各自独立缓存');
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-title[data-act="open-problem"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .reader-view') && !document.querySelector('#reader-root .reader-spin')`, '断网前题面读缓存', 30);
+    await ev(`window.__readerOffline=true; document.querySelector('#reader-root [data-act="reader-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('本机缓存')`, '题面回退提示', 12);
+    const off1 = await ev(`return {err:!!document.querySelector('#reader-root .reader-error'), title:document.querySelector('#reader-root .reader-title')?.textContent||'', tip:!!document.querySelector('#reader-root .reader-cache-line'), toast:document.querySelector('#toast-root').textContent};`);
+    assert(!off1.err && off1.title.includes('减法（更新）') && off1.tip && off1.toast.includes('本机缓存'), '断网刷新题面时自动回退旧缓存，不弹错误页 ' + JSON.stringify(off1));
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); document.querySelector('.hw-item[data-hw="9001"] .prob-attempt-row').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .code-view')`, '断网前代码读缓存', 30);
+    await ev(`document.querySelector('#reader-root [data-act="reader-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('本机缓存')`, '代码回退提示', 12);
+    const off2 = await ev(`return {err:!!document.querySelector('#reader-root .reader-error'), code:document.querySelector('#reader-root .code-view').textContent, toast:document.querySelector('#toast-root').textContent};`);
+    assert(!off2.err && off2.code.includes('return 42') && off2.toast.includes('本机缓存'), '断网刷新代码时自动回退旧缓存，不弹错误页');
+    await ev(`window.__readerOffline=false; document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+
+    await ev(`window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await sleep(120);
+    const st0 = await ev(`return {txt:document.querySelector('#oj-cache-stat')?.textContent.replace(/\\s+/g,' '), stat:window.__YS.OJ.readerCacheStats()}`);
+    assert(st0.stat.problem === 1 && st0.stat.code === 2 && st0.txt.includes('共 3 条'), '设置页显示题面与代码缓存条数与体积 ' + JSON.stringify(st0));
+    if (process.env.SHOT) { await ev(`document.querySelector('#oj-cache-card').scrollIntoView({block:'center'}); return true;`); await takeShot('settings-cache'); }
+    await ev(`document.querySelector('[data-act="cache-clear"][data-kind="problem"]').click(); return true;`);
+    await wait(`window.__YS.OJ.readerCacheStats().problem===0`, '清除题面缓存', 30);
+    assert(await ev(`return window.__YS.OJ.readerCacheStats().code===2 && document.querySelector('#oj-cache-stat').textContent.includes('共 2 条')`), '清除题面缓存不影响代码缓存');
+    await ev(`document.querySelector('[data-act="cache-clear"][data-kind="code"]').click(); return true;`);
+    await wait(`window.__YS.OJ.readerCacheStats().total===0`, '清除代码缓存', 30);
+    await ev(`window.__YS.V.tab='stats'; window.__YS.V.statsTab='homework'; window.__YS.V.hwSel='9001'; window.__YS.V.probSel=''; window.__YS.render(); return true;`);
+    await sleep(120);
+    const before = await ev(`return window.__readerFetches.length`);
+    await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-title[data-act="open-problem"]').click(); return true;`);
+    await wait(`document.querySelector('#reader-root .reader-view') && !document.querySelector('#reader-root .reader-spin')`, '清理后重拉题面', 40);
+    assert(await ev(`return window.__readerFetches.length===${before + 1} && window.__YS.OJ.readerCacheStats().problem===1`), '缓存清除后再次打开才重新联网并写回缓存');
+    await ev(`document.querySelector('#reader-root [data-act="reader-close"]').click(); return true;`);
+
+    const mig = await ev(`return (async()=>{
+      localStorage.setItem('signin_oj_reader_cache', JSON.stringify({'p:9001:9':{title:'旧版缓存题',sections:[{title:'题目描述',blocks:[{type:'text',text:'老内容'}]}],url:'/homework/9001/problem/9'}}));
+      const n = await window.__YS.OJ.readerCacheMigrate();
+      const rec = window.__YS.OJ.readerCacheGet('p:9001:9');
+      return {n, ok:!!rec && rec.data.title==='旧版缓存题' && rec.kind==='problem', old:localStorage.getItem('signin_oj_reader_cache')};
+    })()`);
+    assert(mig.n === 1 && mig.ok && mig.old === null, '旧版 localStorage 题面缓存自动迁移到 IndexedDB 并删除旧键');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
