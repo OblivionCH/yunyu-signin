@@ -641,7 +641,7 @@ const server = http.createServer((req, res) => {
     assert(statSync.probs.join('|') === 'A:加法,B:减法|A:乘法', '题目编号与标题以题目列表页为准写入本机（每个作业保留序号+标题）');
     assert(statSync.rowsUi === 2 && statSync.hwNames[0] === '12.20 作业' && statSync.hwNames[1] === '12.13 作业', '统计页列出该班全部作业（按时间倒序）');
     assert(statSync.msg.includes('2/2'), '同步结果提示本次拉取的作业数');
-    assert(await ev(`return !document.querySelector('.hw-detail') && document.querySelectorAll('.hw-item').length === 2 && document.querySelectorAll('.stats-panel').length === 1 && !document.querySelector('.sync-card') && !document.querySelector('.detail-table') && !document.querySelector('.sum-list') && !!document.querySelector('.stats-sub-row [data-act="hw-sync"][data-mode="full"]')`), '统计页只有一张统一卡片，已删除同步卡；「全量重拉…」位于作业说明行右侧');
+    assert(await ev(`return !document.querySelector('.hw-detail') && document.querySelectorAll('.hw-item').length === 2 && document.querySelectorAll('.stats-panel').length === 1 && !document.querySelector('.sync-card') && !document.querySelector('.detail-table') && !document.querySelector('.sum-list') && document.querySelectorAll('.stats-sub-row [data-act="hw-sync"]').length === 1 && document.querySelector('.stats-sub-row [data-act="hw-sync"]').dataset.mode === 'ask'`), '统计页只有一张统一卡片，作业说明行右侧仅一个同步主按钮');
     await takeShot('stats-list');
     const inc = await ev(`return window.__YS.OJ.syncAllRanks('307', { fetchList:false })`);
     assert(inc.ok && inc.targets === 0 && inc.synced === 0, '已缓存的作业不重复拉取（增量只补缺）');
@@ -725,28 +725,31 @@ const server = http.createServer((req, res) => {
     await sleep(120);
     assert(await ev(`return (window.__YS.V.statsMsg||'').includes('已重拉本次作业')`), '确认后只重拉该次作业并提示完成');
 
-    /* 全量重拉门槛：弹窗确认后才会逐项重拉 */
-    await ev(`document.querySelector('[data-act="hw-sync"][data-mode="full"]').click();`);
+    /* 单一同步入口：全部已缓存时弹窗双选，明确「刷新列表」与「全量重拉」的区别 */
+    const syncBtn = await ev(`const bs=[...document.querySelectorAll('[data-act="hw-sync"]')]; return bs.length===1?{mode:bs[0].dataset.mode,label:bs[0].textContent.trim()}:null;`);
+    assert(syncBtn && syncBtn.mode === 'ask' && syncBtn.label === '同步作业…', '作业说明行只有一个主同步按钮「同步作业…」，不再并排「全量重拉」');
+    await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
     await sleep(150);
-    const fullModal = await ev(`const m=document.querySelector('.modal'); return {text:m?m.textContent.replace(/\\s+/g,' '):'', fetched:window.__stHwFetches, ranks:window.__stRankFetches.length};`);
-    assert(fullModal.text.includes('全量重拉作业完成情况') && fullModal.text.includes('2 项作业') && fullModal.fetched === 1 && fullModal.ranks === 3, '全量重拉是重操作：点击先说明将重拉全部作业并要求确认');
+    const syncModal = await ev(`const m=document.querySelector('.modal'); return {text:m?m.textContent.replace(/\\s+/g,' '):'', list:!!m?.querySelector('[data-list]'), full:!!m?.querySelector('[data-full]'), fetched:window.__stHwFetches, ranks:window.__stRankFetches.length};`);
+    assert(syncModal.list && syncModal.full && syncModal.text.includes('刷新作业列表') && syncModal.text.includes('全量重拉全部') && syncModal.text.includes('2 项') && syncModal.fetched === 1 && syncModal.ranks === 3, '点主按钮弹出双选：刷新作业列表 / 全量重拉全部，说明差异且未发请求');
+    await takeShot('sync-choice');
     await ev(`document.querySelector('.modal [data-no]').click();`);
     await sleep(120);
-    assert(await ev(`return window.__stRankFetches.length === 3 && window.__stHwFetches === 1`), '取消全量重拉不发起任何请求');
-    await ev(`document.querySelector('[data-act="hw-sync"][data-mode="full"]').click();`);
-    await sleep(120);
-    await ev(`document.querySelector('.modal [data-yes]').click();`);
-    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 5 && window.__stProbFetches === 5`, '确认后全量重拉', 80);
-    await sleep(120);
-    assert(await ev(`return window.__stHwFetches === 2 && (window.__YS.V.statsMsg||'').includes('全量重拉完成') && window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length === 4`), '确认后全量重拉 2 项作业并覆盖本机快照');
+    assert(await ev(`return !document.querySelector('.modal') && window.__stRankFetches.length === 3 && window.__stHwFetches === 1`), '取消弹窗不发任何请求');
 
-    /* 全部已缓存后，主按钮只刷新作业列表，不重复拉完成情况 */
-    const listBtn = await ev(`const b=document.querySelector('[data-act="hw-sync"]:not([data-mode="full"])'); return b?{mode:b.dataset.mode,label:b.textContent}:null;`);
-    assert(listBtn && listBtn.mode === 'list' && listBtn.label === '刷新作业列表', '全部作业已缓存后主按钮变为「刷新作业列表」');
-    await ev(`document.querySelector('[data-act="hw-sync"]:not([data-mode="full"])').click();`);
+    await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal [data-full]').click();`);
+    await wait(`!window.__YS.V.statsBusy && window.__stRankFetches.length === 5 && window.__stProbFetches === 5`, '全量重拉', 80);
+    await sleep(120);
+    assert(await ev(`return !document.querySelector('.modal') && window.__stHwFetches === 2 && (window.__YS.V.statsMsg||'').includes('全量重拉完成') && window.__YS.DB.state.ojRanks.filter(r=>['9001','9002'].includes(String(r.hwId))).length === 4`), '点「全量重拉全部」后逐项覆盖 2 项作业快照');
+
+    await ev(`document.querySelector('[data-act="hw-sync"]').click();`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal [data-list]').click();`);
     await wait(`!window.__YS.V.statsBusy && window.__stHwFetches === 3`, '刷新作业列表', 80);
     await sleep(120);
-    assert(await ev(`return window.__stRankFetches.length === 5 && window.__stProbFetches === 5 && (window.__YS.V.statsMsg||'').includes('均已缓存')`), '刷新列表不重复拉取已缓存的完成情况');
+    assert(await ev(`return window.__stRankFetches.length === 5 && window.__stProbFetches === 5 && (window.__YS.V.statsMsg||'').includes('均已缓存')`), '点「刷新作业列表」只更新目录，不重复拉取已缓存的完成情况');
 
     await ev(`document.querySelector('[data-act="stats-tab"][data-key="attendance"]').click();`);
     await sleep(150);

@@ -840,8 +840,8 @@
     const pct = n => n == null ? '-' : n + '%';
     const missing = hws.filter(h => !h.hasSnapshot).length;
     const allSynced = hws.length > 0 && missing === 0;
-    const primaryMode = allSynced ? 'list' : 'missing';
-    const primaryLabel = V.statsBusy ? '同步中…' : (allSynced ? '刷新作业列表' : (hws.length ? `同步未拉取（${missing} 项）` : '同步作业与完成情况'));
+    const primaryMode = allSynced ? 'ask' : 'missing';
+    const primaryLabel = V.statsBusy ? '同步中…' : (allSynced ? '同步作业…' : (hws.length ? `同步未拉取（${missing} 项）` : '同步作业与完成情况'));
     const hwHtml = hws.map(h => {
       const st = h.stats;
       const open = h.hwId === V.hwSel;
@@ -865,7 +865,6 @@
     return `<div class="stats-sub-row">
         <div class="stats-sub">${hws.length ? `${hws.length} 项 · 点条目展开完成情况` : `OJ 班 ${U.esc(classNo)} · 点右侧按钮同步作业`}</div>
         <button class="mini-btn primary" data-act="hw-sync" data-mode="${primaryMode}" ${V.statsBusy ? 'disabled' : ''}>${primaryLabel}</button>
-        ${hws.length ? `<button class="mini-btn" data-act="hw-sync" data-mode="full" ${V.statsBusy ? 'disabled' : ''}>全量重拉…</button>` : ''}
       </div>
       ${V.statsBusy ? `<div class="sync-progress"><div class="sync-label">${U.esc(V.statsMsg || '准备同步…')}</div><div class="progress" style="margin:6px 0 0"><i style="width:${V.statsPct || 0}%"></i></div></div>` : ''}
       ${!V.statsBusy && V.statsMsg ? `<div class="banner${V.statsMsgOk === false ? '' : ' info'} sign-banner">${U.esc(V.statsMsg)}</div>` : ''}
@@ -1604,9 +1603,20 @@
           return;
         }
         const mode = el.dataset.mode || 'missing';
-        if (mode === 'full') {
-          if (!report.totalHw) { U.toast('还没有作业列表'); return; }
-          U.confirm('全量重拉作业完成情况', `将联网逐项读取全部 ${report.totalHw} 项作业的题目与排行榜，并覆盖本机已有快照，比较耗时。网站数据没有更新时无需重拉；只更新某次作业请点该作业里的「重拉本次」。`, () => { runHwSync(no, 'full'); }, '仍要全量重拉');
+        if (mode === 'ask') {
+          U.modal(`<h3>同步作业</h3>
+            <p class="muted">全部 ${report.totalHw} 项作业的完成情况均已缓存。请选择本次操作：</p>
+            <div class="sync-choice">
+              <button type="button" class="btn sync-choice-opt" data-list><b>刷新作业列表</b><span>只更新作业目录，不改已缓存的完成情况（快）</span></button>
+              <button type="button" class="btn secondary sync-choice-opt" data-full><b>全量重拉全部</b><span>联网逐项读取并覆盖全部 ${report.totalHw} 项快照，比较耗时</span></button>
+            </div>
+            <p class="muted small" style="margin:10px 0 0">只更新某次作业，请展开该次作业点「重拉本次」。</p>
+            <div class="modal-foot"><button type="button" class="btn secondary" data-no>取消</button></div>`,
+            m => {
+              m.querySelector('[data-list]').onclick = () => { U.closeModal(); runHwSync(no, 'list'); };
+              m.querySelector('[data-full]').onclick = () => { U.closeModal(); runHwSync(no, 'full'); };
+              m.querySelector('[data-no]').onclick = U.closeModal;
+            });
           return;
         }
         await runHwSync(no, mode);
