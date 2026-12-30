@@ -2142,6 +2142,164 @@ const server = http.createServer((req, res) => {
     assert(sw40.modal.open && sw40.modal.after === 'home', '弹窗打开时滑动不穿透切页 ' + JSON.stringify(sw40.modal));
     assert(sw40.clickStats === 'stats' && sw40.clickHome === 'home', '点击底栏切换行为保持不变');
 
+    console.log('41. 出勤档案 / 档案汇总截图 / 做题详情表头切换与明细截图');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      window.__prevActive41 = S.ui.activeClassId;
+      const old41 = S.classes.find(x=>x.id==='cls_t41');
+      if (old41) {
+        for (const st of S.students.filter(x=>x.classId==='cls_t41')) await DB.del('students', st.id);
+        for (const se of S.sessions.filter(x=>x.classId==='cls_t41')) await DB.del('sessions', se.id);
+        for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t41'))) await DB.del('attendance', a.key);
+        for (const pf of S.performance.filter(x=>String(x.sessionId).startsWith('ses_t41'))) await DB.del('performance', pf.key);
+        for (const h of S.ojHomeworks.filter(x=>x.classNo==='410')) await DB.del('ojHomeworks', h.id);
+        for (const r of S.ojRanks.filter(x=>x.classNo==='410')) await DB.del('ojRanks', r.key);
+        await DB.del('classes','cls_t41');
+      }
+      await DB.put('classes', { id:'cls_t41', name:'测试档案班', ojClassNo:'410', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t41a', classId:'cls_t41', name:'学生甲', gender:'男', phone:'13800138001', ojAccount:'wc410a', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t41b', classId:'cls_t41', name:'学生乙', gender:'女', phone:'13800138002', ojAccount:'wc410b', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t41c', classId:'cls_t41', name:'无账号生', status:'在读', createdAt:Date.now() });
+      await DB.put('ojHomeworks', { id:'4101', hwId:'4101', classNo:'410', name:'11.01 作业', startTime:'2026-11-01 10:00:00', endTime:'2026-11-08 10:00:00', desc:'', problems:[{index:'1',label:'A',short:'A',title:'加法',probId:'1'},{index:'2',label:'B',short:'B',title:'减法',probId:'2'}], problemsFetchedAt:1800000000000, ranksSyncedAt:1800000000000, ranksCheckedAt:1800000000000, ranksSig:'t41a' });
+      await DB.put('ojHomeworks', { id:'4102', hwId:'4102', classNo:'410', name:'11.08 作业', startTime:'2026-11-08 10:00:00', endTime:'2026-11-15 10:00:00', desc:'', problems:[{index:'1',label:'A',short:'A',title:'乘法',probId:'3'}], problemsFetchedAt:1800000000000, ranksSyncedAt:1800000000000, ranksCheckedAt:1800000000000, ranksSig:'t41b' });
+      await DB.put('ojRanks', { key:'4101:wc410a', hwId:'4101', classNo:'410', rank:'1', name:'学生甲', account:'wc410a', score:100, solved:2, problems:{'1':'100','2':'100'}, columns:[{key:'1',label:'A.加法'},{key:'2',label:'B.减法'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojRanks', { key:'4101:wc410b', hwId:'4101', classNo:'410', rank:'2', name:'学生乙', account:'wc410b', score:0, solved:0, problems:{'1':'','2':''}, columns:[{key:'1',label:'A.加法'},{key:'2',label:'B.减法'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojRanks', { key:'4102:wc410a', hwId:'4102', classNo:'410', rank:'2', name:'学生甲', account:'wc410a', score:0, solved:0, problems:{'1':''}, columns:[{key:'1',label:'A.乘法'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojRanks', { key:'4102:wc410b', hwId:'4102', classNo:'410', rank:'1', name:'学生乙', account:'wc410b', score:100, solved:1, problems:{'1':'100'}, columns:[{key:'1',label:'A.乘法'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojUserStats', { key:'wc410a', account:'wc410a', userId:'', passed:123, passedAt:1800000000000, fetchedAt:1800000000000, source:'roster', ver:2, ok:true });
+      await DB.put('ojUserStats', { key:'wc410b', account:'wc410b', userId:'', passed:45, passedAt:1800000000000, fetchedAt:1800000000000, source:'roster', ver:2, ok:true });
+      await DB.put('sessions', { id:'ses_t41', classId:'cls_t41', date:'2026-11-01', course:'测试课', startTime:'09:00', status:'finished', finishedAt:Date.now(), rosterSnapshot:['stu_t41a','stu_t41b','stu_t41c'], createdAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t41:stu_t41a', sessionId:'ses_t41', studentId:'stu_t41a', status:'present', markType:'normal', markedAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t41:stu_t41c', sessionId:'ses_t41', studentId:'stu_t41c', status:'leave', leaveType:'事假', leaveReason:'家中有事', markedAt:Date.now() });
+      await DB.put('performance', { key:'ses_t41:stu_t41a', sessionId:'ses_t41', studentId:'stu_t41a', tags:['积极发言'], score:'96', comment:'很棒', updatedAt:Date.now() });
+      S.ui.activeClassId='cls_t41'; S.ui.ojClassNo='410'; await DB.saveUi();
+      window.__userStatFetches=0;
+      const br=window.__YS.OJ.bridge();
+      if (br && br.fetch) { const old=br.fetch.bind(br); window.__t41Br=br; window.__t41OldFetch=old; br.fetch=async o=>{ if (o && o.mode==='user_profile') { window.__userStatFetches++; return {ok:false, reason:'测试不应联网'}; } return old(o); }; }
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='detail'; window.__YS.V.sub=null; window.__YS.V.landscape=false; window.__YS.V.hwSel=''; window.__YS.V.detailCompact=false;
+      try { localStorage.setItem('signin_detail_compact','0'); } catch(_) {}
+      window.__YS.render();
+      return true;
+    })()`);
+    await sleep(220);
+    const d41a = await ev(`const t=document.querySelector('.detail-table'); const th=t.querySelector('thead th'); const btn=th.querySelector('.dt-head-btn'); const nameCol=t.querySelector('tbody td.mx-name'); const meta=t.querySelector('.dt-meta'); const cs=getComputedStyle(meta); return {cls:t.className, txt:th.textContent.trim(), btn:!!btn, act:btn&&btn.dataset.act, metaDisp:cs.display, metaTxt:meta.textContent.replace(/\\s+/g,' ').trim(), colW:Math.round(nameCol.getBoundingClientRect().width), hw:!!t.querySelector('.dt-hw'), rows:t.querySelectorAll('tbody tr').length};`);
+    assert(d41a.cls === 'matrix-table detail-table' && d41a.txt === '学生' && d41a.btn && d41a.act === 'detail-meta-toggle' && d41a.metaDisp !== 'none' && d41a.metaTxt.includes('作业 1/2') && d41a.metaTxt.includes('题 2/3') && d41a.hw && d41a.rows === 3,
+      '做题详情表头「学生」为可点击按钮，默认姓名下显示作业/题汇总 ' + JSON.stringify(d41a));
+    await ev(`document.querySelector('.detail-table .dt-head-btn').click(); return true;`);
+    await sleep(160);
+    const d41b = await ev(`const t=document.querySelector('.detail-table'); const th=t.querySelector('thead th'); const nameCol=t.querySelector('tbody td.mx-name'); const meta=t.querySelector('.dt-meta'); const cs=getComputedStyle(meta); return {compact:t.classList.contains('compact'), txt:th.textContent.trim(), pressed:t.querySelector('.dt-head-btn').getAttribute('aria-pressed'), metaDisp:cs.display, metaTxt:meta.textContent.replace(/\\s+/g,' ').trim(), colW:Math.round(nameCol.getBoundingClientRect().width), nameW:Math.round(t.querySelector('.dt-name').getBoundingClientRect().width), ls:localStorage.getItem('signin_detail_compact'), v:window.__YS.V.detailCompact, cells:t.querySelectorAll('.mx-cell').length};`);
+    assert(d41b.compact && d41b.pressed === 'true' && d41b.metaDisp === 'none' && d41b.ls === '1' && d41b.v === true && d41b.cells === 6 && d41b.txt === '学生',
+      '点表头「学生」切换：姓名下作业/题汇总隐藏，紧凑状态持久化，矩阵格子仍在 ' + JSON.stringify(d41b));
+    assert(d41b.colW < d41a.colW && d41b.nameW < d41a.colW, '紧凑模式学生列明显变窄（' + d41a.colW + 'px → ' + d41b.colW + 'px）');
+    if (process.env.SHOT) { await ev(`document.querySelector('.detail-table').scrollIntoView({block:'center'}); return true;`); await sleep(120); await takeShot('detail-compact'); }
+    await ev(`document.querySelector('.detail-table .dt-head-btn').click(); return true;`);
+    await sleep(160);
+    const d41c = await ev(`const t=document.querySelector('.detail-table'); const meta=t.querySelector('.dt-meta'); return {compact:t.classList.contains('compact'), metaDisp:getComputedStyle(meta).display, metaTxt:meta.textContent.replace(/\\s+/g,' ').trim(), ls:localStorage.getItem('signin_detail_compact'), colW:Math.round(t.querySelector('tbody td.mx-name').getBoundingClientRect().width)};`);
+    assert(!d41c.compact && d41c.metaDisp !== 'none' && d41c.metaTxt.includes('作业 1/2') && d41c.ls === '0' && d41c.colW === d41a.colW,
+      '再点表头恢复显示姓名下的作业/题汇总，列宽还原 ' + JSON.stringify(d41c));
+
+    await ev(`document.querySelector('.detail-table .dt-stu[data-id="stu_t41a"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .shw-list .shw-row')`, '打开学生各次作业明细弹窗', 30);
+    const m41 = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.shw-hd'); const sb=m.querySelector('[data-shot-stu-hw]'); const h3=m.querySelector('h3'); const hr=hd?hd.getBoundingClientRect():null, br=sb?sb.getBoundingClientRect():null; return {title:h3&&h3.textContent, sub:hd&&hd.querySelector('.modal-sub').textContent, rows:m.querySelectorAll('.shw-row').length, btn:!!sb, btnTxt:sb&&sb.textContent.trim(), topRight: !!(hr&&br) && br.right >= hr.right-2 && br.right <= hr.right+1 && br.top >= hr.top-1 && Math.abs((br.top+br.bottom)/2-(hr.top+hr.bottom)/2)<=3, firstHd: !!hd && hd === m.firstElementChild, inHd: !!(sb&&sb.closest('.shw-hd')), text:m.textContent.replace(/\\s+/g,' ').trim()};`);
+    assert(m41.title.includes('学生甲') && m41.sub.includes('OJ 账号 wc410a') && m41.rows === 2 && m41.btn && m41.btnTxt === '截图' && m41.inHd && m41.firstHd && m41.topRight && m41.text.includes('未通过：A 乘法'),
+      '学生各次作业完成情况弹窗右上角有「截图」按钮，明细内容保持不变 ' + JSON.stringify({title:m41.title, sub:m41.sub, rows:m41.rows, topRight:m41.topRight}));
+    await ev(`window.__dl=[]; document.querySelector('.modal [data-shot-stu-hw]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('作业完成情况'))`, '学生作业明细截图下载', 60);
+    const hwShot41 = await ev(`return (async()=>{ const r=await window.__YS.EX.studentHwShot('cls_t41','stu_t41a'); return {w:r.width,h:r.height,n:r.hwCount,fn:r.filename,prefix:r.dataUrl.slice(0,22),ft:window.__dl[window.__dl.length-1]}; })()`);
+    assert(hwShot41.prefix === 'data:image/png;base64,' && hwShot41.w === 750 && hwShot41.h > 400 && hwShot41.n === 2 && hwShot41.fn.includes('学生甲') && hwShot41.fn.endsWith('作业完成情况.png') && hwShot41.ft === hwShot41.fn,
+      '学生作业明细截图为 Canvas PNG（含 2 次作业），文件名含学生姓名并触发下载 ' + JSON.stringify(hwShot41));
+    if (process.env.SHOT) {
+      fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
+      const d2 = await ev(`return window.__YS.EX.studentHwShot('cls_t41','stu_t41a').then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'student-hw-shot.png'), Buffer.from(d2.split(',')[1], 'base64'));
+      await takeShot('detail-student-modal');
+    }
+    await ev(`window.__hwSaved=null; window.__hwShared=null; window.__dl=[]; window.Capacitor.Plugins=window.Capacitor.Plugins||{}; window.Capacitor.Plugins.SigninNative={ saveImage: async(o)=>{ window.__hwSaved=o; return {location:'相册'}; }, shareImage: async(o)=>{ window.__hwShared=o; return {ok:true, app:'wechat'}; } }; return true;`);
+    await ev(`document.querySelector('.modal [data-shot-stu-hw]').click(); return true;`);
+    await wait(`!!window.__hwShared`, '学生作业明细截图保存并唤起微信', 60);
+    const hwWx = await ev(`return {save:window.__hwSaved&&window.__hwSaved.name, target:window.__hwShared&&window.__hwShared.target, dl:window.__dl.length, toast:document.querySelector('#toast-root').textContent};`);
+    assert(hwWx.save && hwWx.save.endsWith('学生甲_作业完成情况.png') && hwWx.target === 'wechat' && hwWx.dl === 0 && hwWx.toast.includes('截图已保存到相册'),
+      'APK 内点学生明细截图先保存相册再以 target=wechat 唤起微信分享 ' + JSON.stringify(hwWx));
+    await ev(`delete window.Capacitor.Plugins.SigninNative; window.__YS.U.closeModal(); return true;`);
+    await sleep(120);
+
+    await ev(`document.querySelector('[data-act="stats-tab"][data-key="attendance"]').click(); return true;`);
+    await sleep(200);
+    const att41 = await ev(`const head=document.querySelector('.stats-sec-head'); const h3=head&&head.querySelector('.att-mx-title'); const sum=head&&head.querySelector('[data-act="att-profiles"]'); const tbl=document.querySelector('.att-matrix'); const nameBtn=tbl&&tbl.querySelector('.att-mx-name.att-mx-btn'); const hr=h3?h3.getBoundingClientRect():null, sr=sum?sum.getBoundingClientRect():null, hr2=head?head.getBoundingClientRect():null; return {sum:sum&&sum.textContent.trim(), inHead:!!sum, sameRow: !!(hr&&sr) && Math.abs((hr.top+hr.bottom)/2-(sr.top+sr.bottom)/2)<=4 && sr.left >= hr.right, rightAligned: !!(sr&&hr2) && sr.right >= hr2.right-2, names:tbl?tbl.querySelectorAll('.att-mx-name.att-mx-btn').length:0, firstAct:nameBtn&&nameBtn.dataset.act, firstTag:nameBtn&&nameBtn.tagName, tableRows:tbl?tbl.querySelectorAll('tbody tr').length:0, sumTxt: tbl&&tbl.querySelector('.att-mx-sum').textContent.trim(), titleInHead: !!h3 && h3.textContent.includes('出勤统计')};`);
+    assert(att41.sum === '汇总' && att41.inHead && att41.sameRow && att41.rightAligned && att41.tableRows === 3 && att41.titleInHead,
+      '「出勤统计」标题行右侧有「汇总」按钮（与标题同一行靠右） ' + JSON.stringify(att41));
+    assert(att41.names === 3 && att41.firstAct === 'att-stu-profile' && att41.firstTag === 'BUTTON' && att41.sumTxt === '1/1',
+      '出勤统计表每个学生姓名都是独立可点击按钮（姓名后到课次数保持不变） ' + JSON.stringify({names:att41.names, tag:att41.firstTag, sum:att41.sumTxt}));
+    if (process.env.SHOT) { await ev(`document.querySelector('.att-matrix').scrollIntoView({block:'center'}); return true;`); await sleep(120); await takeShot('attendance-table-names'); }
+
+    await ev(`document.querySelector('.att-matrix .att-mx-btn[data-id="stu_t41a"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-info')`, '点出勤表姓名打开档案弹窗', 30);
+    await sleep(130);
+    const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), note:pi.querySelector('[data-pa-note]').textContent, perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!m.querySelector('[data-prof-edit]')};`);
+    assert(p41.title === '学生甲' && p41.meta.includes('测试档案班') && p41.meta.includes('OJ:wc410a') && p41.txt.includes('男') && p41.txt.includes('13800138001'),
+      '点出勤表姓名显示该生档案（姓名 / 班级 / OJ 账号 / 性别 / 联系方式与签到页同值） ' + JSON.stringify({title:p41.title, meta:p41.meta}));
+    assert(p41.stats.map(x=>x.l).join(',') === '完成作业,完成题目,全站通过题数' && p41.stats[0].v === '1/2' && p41.stats[1].v === '2/3' && p41.stats[2].v === '123' && p41.note.includes('来自班级名单（全站 AC 列）'),
+      '档案统计值与签到页一致（完成作业 1/2、完成题目 2/3、全站通过 123，来自班级名单） ' + JSON.stringify(p41.stats));
+    assert(!p41.perfCard && !p41.hasPerf && p41.edit && p41.fetch === 0, '档案弹窗不显示上课表现/标签/分数/评语/保存表现，也不额外联网');
+    if (process.env.SHOT) await takeShot('attendance-student-profile');
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(110);
+    await ev(`document.querySelector('.att-matrix .att-mx-btn[data-id="stu_t41c"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-info')`, '无 OJ 账号学生档案弹窗', 30);
+    const p41c = await ev(`const pi=document.querySelector('.modal .perf-info'); return {txt:pi.textContent.replace(/\\s+/g,' '), stat:!!pi.querySelector('.pi-stat'), empty:!!pi.querySelector('.pi-empty')};`);
+    assert(p41c.empty && !p41c.stat && p41c.txt.includes('未关联 OJ 账号，暂无作业统计'), '无 OJ 账号学生只显示提示，不显示三项统计');
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(110);
+
+    await ev(`document.querySelector('[data-act="att-profiles"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.modal .pf-card').length === 3`, '汇总弹窗显示全部学生档案', 30);
+    const sum41 = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.shw-hd'); const sb=m.querySelector('[data-shot-profiles]'); const hr=hd?hd.getBoundingClientRect():null, br=sb?sb.getBoundingClientRect():null; const cards=[...m.querySelectorAll('.pf-card')]; return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), accs:cards.map(c=>c.querySelector('.pf-acc').textContent), bases:cards.map(c=>c.querySelector('.pf-card-base').textContent.replace(/\\s+/g,'')), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), btn:!!sb, btnTxt:sb&&sb.textContent.trim(), topRight: !!(hr&&br) && br.right >= hr.right-2 && br.right <= hr.right+1 && br.top >= hr.top-1 && Math.abs((br.top+br.bottom)/2-(hr.top+hr.bottom)/2)<=3, firstHd: !!hd && hd === m.firstElementChild, title:m.querySelector('h3').textContent, fetch:window.__userStatFetches};`);
+    assert(sum41.title === '学生档案汇总' && sum41.btn && sum41.btnTxt === '截图' && sum41.firstHd && sum41.topRight && sum41.fetch === 0,
+      '「汇总」弹窗右上角有「截图」按钮，打开不额外联网 ' + JSON.stringify({title:sum41.title, btn:sum41.btnTxt, topRight:sum41.topRight}));
+    assert(sum41.names.join(',') === '学生甲,学生乙,无账号生' && sum41.accs[0] === 'OJ:wc410a' && sum41.bases[0].includes('性别男') && sum41.bases[0].includes('13800138001'),
+      '汇总弹窗列出全班每名学生（姓名 / OJ 账号 / 性别 / 联系方式） ' + JSON.stringify({names:sum41.names, acc0:sum41.accs[0], base0:sum41.bases[0]}));
+    assert(sum41.stats[0].join(',') === '1/2|完成作业,2/3|完成题目,123|全站通过题数' && sum41.stats[1].join(',') === '1/2|完成作业,1/3|完成题目,45|全站通过题数' && sum41.stats[2].join(',') === '—|完成作业,—|完成题目,—|全站通过题数',
+      '汇总卡片统计项与单人档案一致（学生甲 1/2 · 2/3 · 123；学生乙 1/2 · 1/3 · 45；无账号生为 —） ' + JSON.stringify({a:sum41.stats[0], b:sum41.stats[1], c:sum41.stats[2]}));
+    if (process.env.SHOT) await takeShot('attendance-profiles-summary');
+    await ev(`window.__dl=[]; document.querySelector('.modal [data-shot-profiles]').click(); return true;`);
+    await wait(`window.__dl.some(n=>n.includes('学生档案汇总'))`, '档案汇总截图下载', 60);
+    const profShot = await ev(`return (async()=>{ const r=await window.__YS.EX.profilesShot('cls_t41'); return {w:r.width,h:r.height,n:r.studentCount,fn:r.filename,prefix:r.dataUrl.slice(0,22),ft:window.__dl[window.__dl.length-1]}; })()`);
+    assert(profShot.prefix === 'data:image/png;base64,' && profShot.w === 750 && profShot.h > 400 && profShot.n === 3 && profShot.fn.includes('学生档案汇总') && profShot.fn.endsWith('学生档案汇总.png') && profShot.ft === profShot.fn,
+      '汇总截图生成全部学生档案 PNG（含 3 人），文件名含老师署名并触发下载 ' + JSON.stringify(profShot));
+    if (process.env.SHOT) {
+      const d1 = await ev(`return window.__YS.EX.profilesShot('cls_t41').then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'profiles-shot.png'), Buffer.from(d1.split(',')[1], 'base64'));
+    }
+    await ev(`window.__pfSaved=null; window.__pfShared=null; window.__dl=[]; window.Capacitor.Plugins=window.Capacitor.Plugins||{}; window.Capacitor.Plugins.SigninNative={ saveImage: async(o)=>{ window.__pfSaved=o; return {location:'相册'}; }, shareImage: async(o)=>{ window.__pfShared=o; return {ok:true, app:'wechat'}; } }; return true;`);
+    await ev(`document.querySelector('.modal [data-shot-profiles]').click(); return true;`);
+    await wait(`!!window.__pfShared`, '档案汇总截图保存并唤起微信', 60);
+    const pfWx = await ev(`return {save:window.__pfSaved&&window.__pfSaved.name, target:window.__pfShared&&window.__pfShared.target, dl:window.__dl.length, toast:document.querySelector('#toast-root').textContent};`);
+    assert(pfWx.save && pfWx.save.endsWith('学生档案汇总.png') && pfWx.target === 'wechat' && pfWx.dl === 0 && pfWx.toast.includes('截图已保存到相册'),
+      'APK 内汇总截图先保存相册再以 target=wechat 唤起微信分享 ' + JSON.stringify(pfWx));
+    await ev(`delete window.Capacitor.Plugins.SigninNative; window.__YS.U.closeModal(); return true;`);
+    await sleep(120);
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      if (window.__t41Br && window.__t41OldFetch) window.__t41Br.fetch=window.__t41OldFetch;
+      for (const st of S.students.filter(x=>x.classId==='cls_t41')) await DB.del('students', st.id);
+      for (const se of S.sessions.filter(x=>x.classId==='cls_t41')) await DB.del('sessions', se.id);
+      for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t41'))) await DB.del('attendance', a.key);
+      for (const pf of S.performance.filter(x=>String(x.sessionId).startsWith('ses_t41'))) await DB.del('performance', pf.key);
+      for (const h of S.ojHomeworks.filter(x=>x.classNo==='410')) await DB.del('ojHomeworks', h.id);
+      for (const r of S.ojRanks.filter(x=>x.classNo==='410')) await DB.del('ojRanks', r.key);
+      for (const k of ['wc410a','wc410b']) if (S.ojUserStats.some(x=>x.key===k)) await DB.del('ojUserStats', k);
+      await DB.del('classes','cls_t41');
+      S.ui.activeClassId = (window.__prevActive41 && S.classes.some(c=>c.id===window.__prevActive41)) ? window.__prevActive41 : (S.classes[0]?S.classes[0].id:'');
+      const ac = S.classes.find(c=>c.id===S.ui.activeClassId);
+      S.ui.ojClassNo = ac ? String(ac.ojClassNo||'') : '';
+      await DB.saveUi();
+      try { localStorage.removeItem('signin_detail_compact'); } catch(_) {}
+      window.__YS.V.detailCompact=false; window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.statsTab='attendance';
+      window.__YS.render();
+      return true;
+    })()`);
+    await sleep(160);
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

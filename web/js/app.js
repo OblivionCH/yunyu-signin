@@ -4,6 +4,7 @@
     from: '', to: '', exCat: 'all', exSid: '', ojMsg: '', ojBusy: false, homeMsg: '',
     statsTab: 'attendance', hwSel: '', probSel: '', probClosed: {}, statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
     autoSyncing: false,
+    detailCompact: (() => { try { return localStorage.getItem('signin_detail_compact') === '1'; } catch (_) { return false; } })(),
     landscape: false, landscapeNative: false, reader: null, readerFont: 14 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
@@ -434,6 +435,20 @@
     U.toast('已下载截图（APK 内会保存相册并唤起微信发送）');
   }
 
+  /* 弹窗右上角「截图」按钮：生成截图并保存相册 / 唤起微信分享，期间禁用防止连点 */
+  function bindShotButton(btn, makeShot) {
+    if (!btn) return;
+    btn.onclick = async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const shot = await makeShot();
+        await saveShotAndWechat(shot);
+      } catch (e) { U.toast('截图失败：' + (e.message || e)); }
+      finally { btn.disabled = false; }
+    };
+  }
+
   /* ---------- 点名面板（进行中的课次直接嵌入首页，历史课次走 V.sub='session'） ---------- */
   function renderSession(sid) {
     const s = DB.sessionOf(sid);
@@ -583,6 +598,119 @@
       };
     });
   }
+  /* ---------- 学生档案公共块（签到页表现弹窗 / 出勤记录档案弹窗 / 档案汇总共用） ----------
+   * 值：性别、联系方式、完成作业、完成题目、全站通过题数。
+   * 全站通过题数 = 该 OJ 账号在全站累计通过的题目数：主来源班级名单「全站 AC」（同步名单时写入），
+   * 名单缺值时兜底读 OJ 个人主页（校验页面账号归属），不能由已拉取的作业快照推算 */
+  const paValue = us => (us && us.passed != null ? String(us.passed) : '—');
+  function stuPerfInfo(st, overall) {
+    const phoneRaw = String(st.phone || '').trim();
+    const phoneTxt = phoneRaw ? (S.settings.maskPhone ? U.maskPhone(phoneRaw) : phoneRaw) : '未填';
+    let hwStat = null, hwNote = '';
+    const cls = DB.activeClass();
+    if (!st.ojAccount) hwNote = '未关联 OJ 账号，暂无作业统计';
+    else if (!cls || !cls.ojClassNo) hwNote = '当前班级未关联 OJ 班号，暂无作业统计';
+    else {
+      try {
+        let o = overall;
+        if (o === undefined) {
+          const rep = OJ.homeworkReport(String(cls.ojClassNo), cls.id);
+          o = rep.overall.find(x => x.student.id === st.id);
+        }
+        if (o && o.bound) {
+          hwStat = {
+            hw: o.totalHw ? `${o.doneHw}/${o.totalHw}` : '—',
+            prob: o.totalProblems ? `${o.solved}/${o.totalProblems}` : '—'
+          };
+        } else hwNote = '名单未同步或未关联到 OJ 成员，暂无作业统计';
+      } catch (_) { hwNote = '读取作业统计失败'; }
+    }
+    const hasAcc = !!st.ojAccount;
+    return { phoneTxt, hwStat, hwNote, hasAcc, paSeed: hasAcc ? OJ.userStatsOf(st.ojAccount) : null };
+  }
+  function perfInfoHtml(st, info) {
+    const hasAcc = info.hasAcc;
+    return `<div class="perf-info">
+        <div class="perf-info-base">
+          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
+          <span><i>联系方式</i><b>${U.esc(info.phoneTxt)}</b></span>
+        </div>
+        ${hasAcc ? `<div class="perf-info-stats">
+            <div class="pi-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
+            <div class="pi-stat"><b>${info.hwStat ? info.hwStat.prob : '—'}</b><span>完成题目</span></div>
+            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自班级名单「全站 AC」，点击从 OJ 个人主页刷新"><b data-pa>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
+          </div>
+          <div class="perf-info-note"><span data-pa-note>…</span></div>
+          ${info.hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(info.hwNote || '暂无作业统计')}</div>`}`
+        : `<div class="pi-empty">${U.esc(info.hwNote || '暂无作业统计')}</div>`}
+      </div>`;
+  }
+  /* 全站通过题数交互：有 OJ 账号时按需读取 OJ 个人主页（内嵌「已通过 N 题」）；
+   * 名单有值（主来源）直接显示不联网；名单缺值时每人每天首次查看自动读一次（当日复用缓存，
+   * 自动读取计入请求总闸日预算并串行排队），点格子或「刷新」才强制重读（手动不受预算限制） */
+  function bindPerfInfo(m, st, info) {
+    const hasAcc = info.hasAcc;
+    const paNote = m.querySelector('[data-pa-note]');
+    const paCell = m.querySelector('.pi-stat-link');
+    let paLoading = false;
+    const paRefreshBtn = () => {
+      if (!paNote) return;
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'link-btn sm'; btn.dataset.paRefresh = '1';
+      btn.textContent = '刷新'; btn.onclick = () => loadPa(true);
+      paNote.appendChild(btn);
+    };
+    const setPaUi = (us, msg) => {
+      const b = m.querySelector('[data-pa]');
+      if (!b || !paNote) return;
+      b.textContent = paValue(us);
+      if (msg) { paNote.textContent = msg; return; }
+      if (us && us.passed != null) {
+        const t = us.passedAt || us.fetchedAt || 0;
+        const src = us.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）';
+        paNote.textContent = `全站通过题数${src}${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
+        paRefreshBtn();
+      } else {
+        paNote.textContent = '全站通过题数暂无缓存，可从 OJ 个人主页读取 · ';
+        paRefreshBtn();
+      }
+    };
+    const paErr = (reason, prefix) => {
+      const b = m.querySelector('[data-pa]');
+      if (!b || !paNote) return;
+      b.textContent = paValue(OJ.userStatsOf(st.ojAccount));
+      paNote.textContent = `${prefix || '全站数据读取失败'}：${reason} · `;
+      paRefreshBtn();
+    };
+    function loadPa(force) {
+      if (!hasAcc || paLoading) return;
+      if (!force) {
+        const us = OJ.userStatsOf(st.ojAccount);
+        /* 班级名单「全站 AC」是主来源：有值直接显示，不再为学生单独联网 */
+        if (us && us.passed != null && us.source === 'roster') { setPaUi(us); return; }
+        if (us && us.passed != null && us.fetchedAt && dayStrOf(us.fetchedAt) === dayStrOf(Date.now())) { setPaUi(us); return; }
+      }
+      paLoading = true;
+      const b = m.querySelector('[data-pa]');
+      if (paNote) paNote.textContent = force ? '正在从 OJ 个人主页读取全站通过题数…' : '正在从 OJ 个人主页读取全站通过题数（名单缺全站 AC 时每天首次读取）…';
+      if (b) b.textContent = '…';
+      OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
+        paLoading = false;
+        if (!m.isConnected) return;
+        if (r && r.ok) setPaUi(r);
+        else if (r && r.isLimit) paErr(U.esc((r && r.reason) || '自动读取已暂停'), '全站通过题数自动读取暂停');
+        else paErr(U.esc((r && r.reason) || '未知原因'));
+      }).catch(e => {
+        paLoading = false;
+        if (!m.isConnected) return;
+        const reason = e && e.code === 'NEED_LOGIN' ? '需先完成 OJ 登录验证，登录后再点刷新' : ((e && e.message) || '读取失败');
+        paErr(U.esc(reason));
+      });
+    }
+    if (paCell) paCell.onclick = () => loadPa(true);
+    if (hasAcc) loadPa(false);
+  }
+
   /* 点学生卡片：查看/记录该学生的上课表现；右上角「⋯」可修改本次点到状态 */
   function openStudentPerf(sid, stuid) {
     const st = S.students.find(x => x.id === stuid);
@@ -595,29 +723,7 @@
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
     const initial = (String(st.name || '').trim() || '学').slice(0, 1);
     /* 学生基本信息 + 作业完成比（来自统计页同一份 homeworkReport，口径一致） */
-    const phoneRaw = String(st.phone || '').trim();
-    const phoneTxt = phoneRaw ? (S.settings.maskPhone ? U.maskPhone(phoneRaw) : phoneRaw) : '未填';
-    let hwStat = null, hwNote = '';
-    const cls = DB.activeClass();
-    if (!st.ojAccount) hwNote = '未关联 OJ 账号，暂无作业统计';
-    else if (!cls || !cls.ojClassNo) hwNote = '当前班级未关联 OJ 班号，暂无作业统计';
-    else {
-      try {
-        const rep = OJ.homeworkReport(String(cls.ojClassNo), cls.id);
-        const o = rep.overall.find(x => x.student.id === stuid);
-        if (o && o.bound) {
-          hwStat = {
-            hw: o.totalHw ? `${o.doneHw}/${o.totalHw}` : '—',
-            prob: o.totalProblems ? `${o.solved}/${o.totalProblems}` : '—'
-          };
-        } else hwNote = '名单未同步或未关联到 OJ 成员，暂无作业统计';
-      } catch (_) { hwNote = '读取作业统计失败'; }
-    }
-    /* 全站通过题数 = 该 OJ 账号在全站累计通过的题目数：主来源班级名单「全站 AC」（同步名单时写入），
-     * 名单缺值时兜底读 OJ 个人主页（校验页面账号归属），不能由已拉取的作业快照推算 */
-    const hasAcc = !!st.ojAccount;
-    const paValue = us => (us && us.passed != null ? String(us.passed) : '—');
-    const paSeed = hasAcc ? OJ.userStatsOf(st.ojAccount) : null;
+    const info = stuPerfInfo(st);
     U.modal(`<div class="perf-head">
         <span class="perf-avatar">${U.esc(initial)}</span>
         <div class="perf-title">
@@ -626,20 +732,7 @@
         </div>
         <button type="button" class="perf-more" data-perf-status-btn title="修改签到标记" aria-label="修改签到标记">⋯</button>
       </div>
-      <div class="perf-info">
-        <div class="perf-info-base">
-          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
-          <span><i>联系方式</i><b>${U.esc(phoneTxt)}</b></span>
-        </div>
-        ${hasAcc ? `<div class="perf-info-stats">
-            <div class="pi-stat"><b>${hwStat ? hwStat.hw : '—'}</b><span>完成作业</span></div>
-            <div class="pi-stat"><b>${hwStat ? hwStat.prob : '—'}</b><span>完成题目</span></div>
-            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自班级名单「全站 AC」，点击从 OJ 个人主页刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过题数</span></div>
-          </div>
-          <div class="perf-info-note"><span data-pa-note>…</span></div>
-          ${hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(hwNote || '暂无作业统计')}</div>`}`
-        : `<div class="pi-empty">${U.esc(hwNote || '暂无作业统计')}</div>`}
-      </div>
+      ${perfInfoHtml(st, info)}
       <div class="perf-status-box hidden" data-status-box>
         <div class="psb-head"><span class="label">修改签到标记</span><span class="muted small">点选立即生效</span></div>
         <div class="opt-list perf-opt-grid">${statusOpts.map(([k, l]) => `<button type="button" class="opt st-opt st-${k} ${curStatus === k ? 'active' : ''}" data-perf-st="${k}"><i class="st-dot"></i><span>${l}</span></button>`).join('')}</div>
@@ -655,68 +748,7 @@
       <button type="button" class="perf-profile-link" data-act="perf-edit-profile">编辑学生档案</button>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`,     m => {
       const box = m.querySelector('[data-status-box]');
-      /* 全站通过题数：有 OJ 账号时向 OJ 个人主页读取（内嵌 user.ac_num / 「已通过 N 题」）；
-       * 每人每天首次查看自动读一次（当日复用缓存，自动读取计入请求总闸日预算并串行排队），
-       * 点格子或「刷新」才强制重读（手动不受预算限制） */
-      const paNote = m.querySelector('[data-pa-note]');
-      const paCell = m.querySelector('.pi-stat-link');
-      let paLoading = false;
-      const paRefreshBtn = () => {
-        if (!paNote) return;
-        const btn = document.createElement('button');
-        btn.type = 'button'; btn.className = 'link-btn sm'; btn.dataset.paRefresh = '1';
-        btn.textContent = '刷新'; btn.onclick = () => loadPa(true);
-        paNote.appendChild(btn);
-      };
-      const setPaUi = (us, msg) => {
-        const b = m.querySelector('[data-pa]');
-        if (!b || !paNote) return;
-        b.textContent = paValue(us);
-        if (msg) { paNote.textContent = msg; return; }
-        if (us && us.passed != null) {
-          const t = us.passedAt || us.fetchedAt || 0;
-          const src = us.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）';
-          paNote.textContent = `全站通过题数${src}${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
-          paRefreshBtn();
-        } else {
-          paNote.textContent = '全站通过题数暂无缓存，可从 OJ 个人主页读取 · ';
-          paRefreshBtn();
-        }
-      };
-      const paErr = (reason, prefix) => {
-        const b = m.querySelector('[data-pa]');
-        if (!b || !paNote) return;
-        b.textContent = paValue(OJ.userStatsOf(st.ojAccount));
-        paNote.textContent = `${prefix || '全站数据读取失败'}：${reason} · `;
-        paRefreshBtn();
-      };
-      function loadPa(force) {
-        if (!hasAcc || paLoading) return;
-        if (!force) {
-          const us = OJ.userStatsOf(st.ojAccount);
-          /* 班级名单「全站 AC」是主来源：有值直接显示，不再为学生单独联网 */
-          if (us && us.passed != null && us.source === 'roster') { setPaUi(us); return; }
-          if (us && us.passed != null && us.fetchedAt && dayStrOf(us.fetchedAt) === dayStrOf(Date.now())) { setPaUi(us); return; }
-        }
-        paLoading = true;
-        const b = m.querySelector('[data-pa]');
-        if (paNote) paNote.textContent = force ? '正在从 OJ 个人主页读取全站通过题数…' : '正在从 OJ 个人主页读取全站通过题数（名单缺全站 AC 时每天首次读取）…';
-        if (b) b.textContent = '…';
-        OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
-          paLoading = false;
-          if (!m.isConnected) return;
-          if (r && r.ok) setPaUi(r);
-          else if (r && r.isLimit) paErr(U.esc((r && r.reason) || '自动读取已暂停'), '全站通过题数自动读取暂停');
-          else paErr(U.esc((r && r.reason) || '未知原因'));
-        }).catch(e => {
-          paLoading = false;
-          if (!m.isConnected) return;
-          const reason = e && e.code === 'NEED_LOGIN' ? '需先完成 OJ 登录验证，登录后再点刷新' : ((e && e.message) || '读取失败');
-          paErr(U.esc(reason));
-        });
-      }
-      if (paCell) paCell.onclick = () => loadPa(true);
-      if (hasAcc) loadPa(false);
+      bindPerfInfo(m, st, info);
       m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
       m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
       m.querySelectorAll('[data-perf-st]').forEach(b => b.onclick = () => {
@@ -743,6 +775,75 @@
         }
         U.closeModal(); U.toast('课堂表现已保存'); render();
       };
+    });
+  }
+
+  /* 出勤记录表格点学生姓名：只显示该生档案信息（与签到页点姓名相同的值，不含上课表现等课堂信息） */
+  function openStudentProfile(stuid) {
+    const st = S.students.find(x => x.id === stuid);
+    if (!st) return;
+    const c = S.classes.find(x => x.id === st.classId) || DB.activeClass();
+    const info = stuPerfInfo(st);
+    const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
+    const sub = [c && c.name, acct].filter(Boolean).join(' · ');
+    U.modal(`<div class="perf-head">
+        <span class="perf-avatar">${U.esc(initial)}</span>
+        <div class="perf-title">
+          <h3>${U.stuNameHtml(st)}</h3>
+          <div class="perf-meta">${U.esc(sub || '学生档案')}</div>
+        </div>
+      </div>
+      ${perfInfoHtml(st, info)}
+      <button type="button" class="perf-profile-link" data-prof-edit>编辑学生档案</button>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button></div>`, m => {
+      bindPerfInfo(m, st, info);
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelector('[data-prof-edit]').onclick = () => { U.closeModal(); studentForm(st); };
+    });
+  }
+
+  /* 出勤统计「汇总」：全体学生档案弹窗（与点姓名显示相同档案项），右上角可截图保存并分享到微信 */
+  function openProfilesSummary() {
+    const c = DB.activeClass();
+    if (!c) return;
+    const stus = DB.classStudents(c.id);
+    let report = null;
+    if (c.ojClassNo) { try { report = OJ.homeworkReport(String(c.ojClassNo), c.id); } catch (_) { report = null; } }
+    const cards = stus.map(st => {
+      const o = report ? report.overall.find(x => x.student.id === st.id) : null;
+      const info = stuPerfInfo(st, report ? (o || null) : undefined);
+      const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+      return `<div class="pf-card" data-id="${U.esc(st.id)}">
+        <div class="pf-card-hd">
+          <span class="pf-av">${U.esc(initial)}</span>
+          <div class="pf-card-t">
+            <b class="pf-name">${U.stuNameHtml(st)}</b>
+            <span class="pf-acc">${st.ojAccount ? 'OJ:' + U.esc(st.ojAccount) : '未关联 OJ 账号'}</span>
+          </div>
+        </div>
+        <div class="pf-card-base">
+          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
+          <span><i>联系方式</i><b>${U.esc(info.phoneTxt)}</b></span>
+        </div>
+        <div class="pf-card-stats">
+          <div class="pf-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
+          <div class="pf-stat"><b>${info.hwStat ? info.hwStat.prob : '—'}</b><span>完成题目</span></div>
+          <div class="pf-stat"><b>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
+        </div>
+      </div>`;
+    }).join('');
+    U.modal(`<div class="modal-hd shw-hd">
+        <div class="grow">
+          <h3>学生档案汇总</h3>
+          <div class="modal-sub">${U.esc(c.name || '班级')} · ${stus.length} 人 · 与签到页点姓名显示相同档案项（不含上课表现）</div>
+        </div>
+        ${stus.length ? '<button type="button" class="modal-shot-btn" data-shot-profiles title="截图保存并唤起微信分享">截图</button>' : ''}
+      </div>
+      <div class="pf-sum-list">${cards || '<div class="empty">暂无学生</div>'}</div>
+      <div class="modal-foot"><button type="button" class="btn" data-close>关闭</button></div>`, m => {
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      bindShotButton(m.querySelector('[data-shot-profiles]'), () => EX.profilesShot(c.id));
     });
   }
 
@@ -970,7 +1071,7 @@
     return `<div class="scroll-x"><table class="matrix-table att-matrix">
       <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
       <tbody>${rows.length ? rows.map(x => `<tr>
-        <td class="mx-name"><div class="att-mx-stu" title="${U.esc(U.stuName(x.st))} · 总计 ${x.total} 次课，到课 ${x.attended} 次"><span class="att-mx-name">${U.stuNameHtml(x.st)}</span><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}">${x.attended}/${x.total}</span></div></td>
+        <td class="mx-name"><div class="att-mx-stu"><button type="button" class="att-mx-name att-mx-btn" data-act="att-stu-profile" data-id="${U.esc(x.st.id)}" title="点击查看 ${U.esc(U.stuName(x.st))} 的档案信息">${U.stuNameHtml(x.st)}</button><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}" title="总计 ${x.total} 次课，到课 ${x.attended} 次">${x.attended}/${x.total}</span></div></td>
         ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (ATT_LABEL[cell.k] || ''))}">${U.esc(ATT_LABEL[cell.k] || '—')}</span></td>`).join('')}
       </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
     </table></div>
@@ -1001,7 +1102,10 @@
       </div>`).join('')}</div>
     </div>` : ''}
     <div class="stats-section">
-      <h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3>
+      <div class="stats-sec-head">
+        <h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3>
+        ${stus.length ? '<button type="button" class="mini-btn sec-act-btn" data-act="att-profiles" title="弹窗查看全部学生档案，可截图保存并分享到微信">汇总</button>' : ''}
+      </div>
       ${sessions.length ? renderAttendanceTable(sessions, rows)
       : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤统计。</div>'}
     </div>`;
@@ -1147,8 +1251,9 @@
     const order = snapped.map(h => h.hwId);
     const activeHw = order.includes(V.hwSel) ? V.hwSel : '';
     const colCls = hid => hid === activeHw ? ' class="col-active"' : '';
-    return `<div class="scroll-x detail-scroll"><table class="matrix-table detail-table">
-      <thead><tr><th class="mx-name">学生</th>${snapped.map(h => `<th${colCls(h.hwId)}><button class="mx-hw${h.hwId === activeHw ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
+    const compact = !!V.detailCompact;
+    return `<div class="scroll-x detail-scroll"><table class="matrix-table detail-table${compact ? ' compact' : ''}">
+      <thead><tr><th class="mx-name"><button type="button" class="dt-head-btn" data-act="detail-meta-toggle" aria-pressed="${compact}" title="${compact ? '点击在姓名下显示作业/题汇总' : '点击隐藏姓名下的作业/题汇总，缩小学生列宽'}">学生<i class="dt-caret" aria-hidden="true"></i></button></th>${snapped.map(h => `<th${colCls(h.hwId)}><button class="mx-hw${h.hwId === activeHw ? ' active' : ''}" data-act="hw-jump" data-id="${h.hwId}" title="${U.esc(h.name)} · 展开该次作业详情">${U.esc(h.name || '')}</button></th>`).join('')}</tr></thead>
       <tbody>${report.overall.map(x => {
         const rate = x.rate;
         const cls = rate == null ? '' : (rate < 50 ? ' low' : (rate >= 80 ? ' good' : ' mid'));
@@ -1177,7 +1282,7 @@
         <div class="stat-pill"><b>${pct(report.totals.avgRate)}</b><span>平均完成率</span></div>
       </div>
       ${renderDetailTable(report)}
-      <p class="stats-note">格内为完成题数/总题数；「完成作业」按全部题目通过计，部分完成计入完成题数但不计入完成作业。姓名下「作业 n/N」为该生个人完成率，顶部「平均完成率」为全班均值。点姓名查看该生各次作业明细与未通过题目。</p>`;
+      <p class="stats-note">格内为完成题数/总题数；「完成作业」按全部题目通过计，部分完成计入完成题数但不计入完成作业。姓名下「作业 n/N」为该生个人完成率，顶部「平均完成率」为全班均值。点表头「学生」可切换隐藏/显示姓名下的作业/题汇总（缩小学生列宽），点姓名查看该生各次作业明细与未通过题目（弹窗右上角可截图）。</p>`;
   }
 
   /* 单个学生 × 每次作业 的完成明细弹窗 */
@@ -1203,8 +1308,13 @@
           <div class="hw-meta${y.missed.length ? ' shw-missed' : ' shw-ok'}">${U.esc(missed)}</div>
         </div>${badge(y)}</div>`;
     }).join('');
-    U.modal(`<h3>${U.stuNameHtml(x.student)} · 各次作业完成情况</h3>
-      <p class="muted small">OJ 账号 ${U.esc(x.account || '未关联')} · 已缓存作业 ${report.snapCount}/${report.totalHw} 项</p>
+    U.modal(`<div class="modal-hd shw-hd">
+        <div class="grow">
+          <h3>${U.stuNameHtml(x.student)} · 各次作业完成情况</h3>
+          <div class="modal-sub">OJ 账号 ${U.esc(x.account || '未关联')} · 已缓存作业 ${report.snapCount}/${report.totalHw} 项</div>
+        </div>
+        <button type="button" class="modal-shot-btn" data-shot-stu-hw title="截图保存并唤起微信分享">截图</button>
+      </div>
       ${x.bound ? `<div class="stats-line">
         <div class="stat-pill s-ok"><b>${x.doneHw}/${x.totalHw}</b><span>完成作业</span></div>
         <div class="stat-pill s-leave"><b>${x.solved}/${x.totalProblems}</b><span>完成题目</span></div>
@@ -1212,7 +1322,10 @@
         <div class="stat-pill"><b>${x.problemRate == null ? '-' : x.problemRate + '%'}</b><span>题目完成率</span></div>
       </div>` : '<p class="muted" style="margin:8px 0">该学生未关联 OJ 账号，无法统计作业完成情况。</p>'}
       <div class="shw-list">${rowsHtml || '<div class="empty">暂无作业</div>'}</div>
-      <div class="modal-foot"><button class="btn" data-close>关闭</button></div>`, m => { m.querySelector('[data-close]').onclick = U.closeModal; });
+      <div class="modal-foot"><button class="btn" data-close>关闭</button></div>`, m => {
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      bindShotButton(m.querySelector('[data-shot-stu-hw]'), () => EX.studentHwShot(c.id, studentId));
+    });
   }
 
   /* ---------- 全屏阅读页：题面重排 / 最新提交代码高亮（缓存存在 OJ.readerCache*） ---------- */
@@ -2293,6 +2406,13 @@
         if (item) item.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
       else if (a === 'stu-hw') { openStudentHwDetail(id); }
+      else if (a === 'att-stu-profile') { openStudentProfile(id); }
+      else if (a === 'att-profiles') { openProfilesSummary(); }
+      else if (a === 'detail-meta-toggle') {
+        V.detailCompact = !V.detailCompact;
+        try { localStorage.setItem('signin_detail_compact', V.detailCompact ? '1' : '0'); } catch (_) {}
+        render();
+      }
       else if (a === 'hw-sync' || a === 'hw-sync-one') {
         const c = DB.activeClass();
         const no = c && c.ojClassNo ? String(c.ojClassNo) : '';

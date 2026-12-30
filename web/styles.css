@@ -848,3 +848,45 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .appsub #upd-last-check{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .appsub .link-btn.sm{flex:none;padding:2px 4px;font-size:11px;font-weight:650;color:var(--primary)}
 .appsub .link-btn.sm.disabled{opacity:.5}
+
+/* ---------- 做题详情：表头「学生」切换姓名下作业/题汇总（收起后缩小学生列宽） ---------- */
+.detail-table th.mx-name{padding:0}
+.dt-head-btn{display:flex;align-items:center;gap:4px;width:100%;padding:9px 8px;border:0;background:none;font:inherit;font-weight:700;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.dt-head-btn:active{opacity:.6}
+.dt-caret{display:inline-block;width:0;height:0;border-left:3.5px solid transparent;border-right:3.5px solid transparent;border-top:5px solid currentColor;opacity:.65;transition:transform .15s}
+.detail-table.compact .dt-caret{transform:rotate(-90deg)}
+.detail-table.compact td.mx-name{min-width:62px;padding:7px 4px 7px 8px}
+.detail-table.compact .dt-name{max-width:52px}
+.detail-table.compact .dt-meta{display:none}
+
+/* ---------- 出勤统计：姓名可点看档案 / 标题行「汇总」按钮 ---------- */
+.stats-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 7px}
+.stats-sec-head .stats-sec-title{margin:0}
+.sec-act-btn{flex:none;height:27px;padding:0 11px;font-size:11px;border-radius:8px;color:var(--primary);border-color:#c7d8f5;background:var(--primary-soft);box-shadow:none;font-weight:650}
+button.att-mx-name.att-mx-btn{border:0;background:none;padding:0;font-family:inherit;line-height:inherit;text-align:left;color:var(--primary);cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.att-mx-name.att-mx-btn:active{opacity:.65}
+
+/* ---------- 弹窗右上角截图按钮（学生档案汇总 / 学生各次作业完成情况） ---------- */
+.modal-shot-btn{flex:none;height:32px;padding:0 12px;border-radius:10px;border:1px solid #c7d8f5;background:var(--primary-soft);color:var(--primary);font-size:12px;font-weight:650;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.modal-shot-btn:active{opacity:.7}
+.modal-shot-btn:disabled{opacity:.5}
+
+/* ---------- 学生档案汇总弹窗（出勤统计 → 汇总） ---------- */
+.pf-sum-list{display:flex;flex-direction:column;gap:9px;margin-top:2px}
+.pf-card{padding:11px 12px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(180deg,#f9fbfe 0%,#f4f8fd 100%)}
+.pf-card-hd{display:flex;align-items:center;gap:9px}
+.pf-av{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#fff;background:linear-gradient(135deg,#38bdf8 0%,#2563eb 100%)}
+.pf-card-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pf-name{font-size:14px;font-weight:700;color:var(--text);line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-acc{font-size:11px;color:var(--sub);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-card-base{display:flex;flex-wrap:wrap;gap:3px 16px;margin-top:8px;padding:7px 0 0;border-top:1px dashed var(--line-soft);font-size:12px;line-height:1.45}
+.pf-card-base span{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.pf-card-base i{font-style:normal;font-size:11px;color:var(--sub);flex:none}
+.pf-card-base b{font-weight:650;color:var(--text);word-break:break-all}
+.pf-card-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.pf-stat{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 3px;border-radius:9px;background:#eef4ff}
+.pf-stat b{font-size:13.5px;font-weight:700;color:var(--text);line-height:1.3;font-variant-numeric:tabular-nums}
+.pf-stat:last-child b{color:var(--primary)}
+.pf-stat span{font-size:10px;color:var(--sub);line-height:1.3;white-space:nowrap}
+.shw-hd .grow{min-width:0;display:flex;flex-direction:column}
+.shw-hd .modal-sub{display:block;white-space:normal;line-height:1.45}
