@@ -745,3 +745,4 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .mini.brand{color:#fff;background:linear-gradient(145deg,#4b86a9,#31607f)}
 .mini.brand:active{filter:brightness(.94)}
 .upd-adv{margin-top:2px}
+.mini.busy{opacity:.62;pointer-events:auto}

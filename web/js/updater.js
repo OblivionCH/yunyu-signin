@@ -281,8 +281,9 @@
       message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}（${hhmm} 已联网核对）`
     };
     render();
-    if (newer && (silent ? autoEnabled() : true)) {
-      render();
+    /* 自动下载只发生在启动静默检查且用户开了自动更新时；
+     * 手动点「检查更新」后按钮变为「下载并安装」，由用户确认后再下载。 */
+    if (newer && silent && autoEnabled()) {
       setTimeout(() => { if (status.state === 'available') download(silent); }, 400);
     }
     if (!silent && global.U) global.U.toast(status.message);
@@ -347,6 +348,11 @@
       pctEl.textContent = status.percent + '%';
       barEl.style.width = status.percent + '%';
       if (msgEl) msgEl.textContent = (status.message || '') + (status.mirror ? ' · ' + status.mirror : '');
+      /* 主按钮与状态文字同步显示下载百分比 */
+      const mainBtn = document.getElementById('upd-check');
+      if (mainBtn && status.state === 'downloading') mainBtn.textContent = `下载中 ${status.percent}%`;
+      const st = document.getElementById('upd-status-text');
+      if (st && status.state === 'downloading') st.textContent = `下载中 ${status.percent}%`;
       return;
     }
     render();
@@ -469,11 +475,44 @@
     }
   }
 
-  /* 关于与更新卡：approw 常驻（版本号 + 检查更新按钮），updater-body 只在有内容时出现
-   * （新版本说明 / 下载进度 / 错误信息），平时不占屏；镜像与更新源收进「高级设置」折叠。 */
+  /* 主按钮单一入口（关于与更新卡右侧）：
+   * 初始「检查更新」→ 检查中发现新版本变「下载并安装」→ 下载中显示百分比 → 待安装变「继续安装」→ 完成后回到「检查更新」。 */
+  function syncMainBtn() {
+    const el = document.getElementById('upd-check');
+    if (!el) return;
+    const newer = isNewer(current);
+    let label, act, title;
+    if (status.state === 'checking') {
+      label = '检查中…'; title = '正在检查更新';
+      act = () => global.U && global.U.toast('正在检查更新…');
+    } else if (status.state === 'downloading') {
+      label = `下载中 ${status.percent}%`; title = status.message || '正在下载';
+      act = () => global.U && global.U.toast(status.message || '正在下载更新…');
+    } else if (status.state === 'ready-install') {
+      label = '继续安装'; title = '安装已下载并校验通过的更新包';
+      act = () => installCached();
+    } else if (status.state === 'done') {
+      label = '检查更新'; title = '点击检查更新';
+      act = () => check(false);
+    } else if (newer) {
+      label = '下载并安装'; title = `下载并安装 v${(current && current.version) || ''}`;
+      act = () => download(false);
+    } else {
+      label = '检查更新'; title = '点击检查更新';
+      act = () => check(false);
+    }
+    el.textContent = label;
+    el.title = title;
+    el.classList.toggle('busy', status.state === 'checking' || status.state === 'downloading');
+    el.onclick = act;
+  }
+
+  /* 关于与更新卡：approw 常驻（版本号 + 单一主按钮），updater-body 只在有内容时出现
+   * （新版本说明 / 下载进度条 / 错误信息），平时不占屏；镜像与更新源收进「高级设置」折叠。 */
   function render() {
     renderBadge();
     renderBanner();
+    syncMainBtn();
     const body = document.getElementById('updater-body');
     if (!body) return;
     const local = localVersion.replace(/^v/, '');
@@ -502,10 +541,6 @@
     } else if (status.state === 'error' || status.state === 'ready-install') {
       html += `<p class="muted small">${esc(status.message)}</p>`;
     }
-    const primary = status.state === 'downloading' ? '' :
-      status.state === 'ready-install' ? '<button class="btn" id="upd-install">继续安装</button>' :
-      newer ? '<button class="btn" id="upd-download">下载并安装</button>' : '';
-    if (primary) html += `<div class="btn-grid" style="margin-top:8px">${primary}</div>`;
 
     const mirrors = getMirrors();
     html += `<details class="set-fold upd-adv" id="upd-adv">
@@ -523,9 +558,6 @@
     body.innerHTML = html;
 
     const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
-    bind('upd-check', () => check(false));
-    bind('upd-download', () => download(false));
-    bind('upd-install', () => installCached());
     const auto = document.getElementById('upd-auto');
     if (auto) auto.onchange = () => store.set(LS_AUTO, auto.checked ? '1' : '0');
     bind('upd-mirror-add', () => {

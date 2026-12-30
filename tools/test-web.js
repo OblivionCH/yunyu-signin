@@ -1684,11 +1684,17 @@ const server = http.createServer((req, res) => {
     }
     await ev(`window.__manifestReqs=[]; window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); document.querySelector('#set-hero-ver').click(); return true;`);
     await wait(`window.__manifestReqs.length > 0 && window.__YS.Updater.getStatus().state !== 'checking'`, '设置页版本按钮触发检查', 60);
-    const s35b = await ev(`return {reqs:window.__manifestReqs, st:window.__YS.Updater.getStatus()};`);
+    const s35b = await ev(`return {reqs:window.__manifestReqs, st:window.__YS.Updater.getStatus(),
+      label:document.querySelector('#upd-check')?.textContent, sep:!!document.querySelector('#upd-download')};`);
     assert(s35b.reqs.length > 0 && s35b.reqs.every(u => /[?&]_t=\d+&_r=/.test(u))
-      && (s35b.st.message.includes('发现新版本') || s35b.st.state === 'downloading'),
-      '设置页版本按钮同样绕过缓存检查更新 ' + JSON.stringify({reqs:s35b.reqs.length, state:s35b.st.state, msg:s35b.st.message}));
-    await ev(`window.__YS.Updater.download=window.__origUpdDownload; return true;`);
+      && s35b.st.message.includes('发现新版本') && s35b.st.state === 'available',
+      '设置页版本按钮同样绕过缓存检查更新，手动检查不再自动下载 ' + JSON.stringify({reqs:s35b.reqs.length, state:s35b.st.state, msg:s35b.st.message}));
+    assert(s35b.label === '下载并安装' && !s35b.sep, '发现新版本后主按钮变为「下载并安装」，不再有独立下载按钮 ' + JSON.stringify({label:s35b.label, sep:s35b.sep}));
+    await ev(`window.__YS.Updater.download=window.__origUpdDownload; document.querySelector('#upd-check').click(); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state === 'downloading'`, '合并主按钮点击触发下载', 40);
+    assert(await ev(`return (document.querySelector('#upd-check')?.textContent || '').includes('下载中')`), '下载中主按钮实时显示百分比');
+    await ev(`window.__YS.Updater._debugSet({state:'done',mirror:'',percent:100,message:'下载校验通过，已调起系统安装'}); return true;`);
+    assert(await ev(`return document.querySelector('#upd-check')?.textContent === '检查更新'`), '下载/安装完成后主按钮恢复「检查更新」');
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
