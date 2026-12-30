@@ -613,12 +613,9 @@
         } else hwNote = '名单未同步或未关联到 OJ 成员，暂无作业统计';
       } catch (_) { hwNote = '读取作业统计失败'; }
     }
-    /* 通过 / 尝试 = 该 OJ 账号在全站的历史做题数据，只能向 OJ 读取（个人主页），不能由已拉取的作业快照推算 */
+    /* 全站通过题数 = 该 OJ 账号在全站累计通过的题目数，只能向 OJ 读取（个人主页），不能由已拉取的作业快照推算 */
     const hasAcc = !!st.ojAccount;
-    const paValue = us => {
-      if (!us || (us.passed == null && us.attempted == null)) return '—';
-      return `${us.passed != null ? us.passed : '—'}/${us.attempted != null ? us.attempted : '—'}`;
-    };
+    const paValue = us => (us && us.passed != null ? String(us.passed) : '—');
     const paSeed = hasAcc ? OJ.userStatsOf(st.ojAccount) : null;
     U.modal(`<div class="perf-head">
         <span class="perf-avatar">${U.esc(initial)}</span>
@@ -636,7 +633,7 @@
         ${hasAcc ? `<div class="perf-info-stats">
             <div class="pi-stat"><b>${hwStat ? hwStat.hw : '—'}</b><span>完成作业</span></div>
             <div class="pi-stat"><b>${hwStat ? hwStat.prob : '—'}</b><span>完成题目</span></div>
-            <div class="pi-stat pi-stat-link" data-pa-cell title="全站数据来自 OJ 个人主页，点击刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过 / 尝试</span></div>
+            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自 OJ 个人主页，点击刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过题数</span></div>
           </div>
           <div class="perf-info-note"><span data-pa-note>…</span></div>
           ${hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(hwNote || '暂无作业统计')}</div>`}`
@@ -657,8 +654,9 @@
       <button type="button" class="perf-profile-link" data-act="perf-edit-profile">编辑学生档案</button>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`,     m => {
       const box = m.querySelector('[data-status-box]');
-      /* 全站通过/尝试：有 OJ 账号时向 OJ 个人主页读取；每人每天首次查看自动读一次（当日复用缓存，
-       * 自动读取计入请求总闸日预算并串行排队），点格子或「刷新」才强制重读（手动不受预算限制） */
+      /* 全站通过题数：有 OJ 账号时向 OJ 个人主页读取（内嵌 user.ac_num / 「已通过 N 题」）；
+       * 每人每天首次查看自动读一次（当日复用缓存，自动读取计入请求总闸日预算并串行排队），
+       * 点格子或「刷新」才强制重读（手动不受预算限制） */
       const paNote = m.querySelector('[data-pa-note]');
       const paCell = m.querySelector('.pi-stat-link');
       let paLoading = false;
@@ -674,12 +672,12 @@
         if (!b || !paNote) return;
         b.textContent = paValue(us);
         if (msg) { paNote.textContent = msg; return; }
-        if (us && (us.passed != null || us.attempted != null)) {
+        if (us && us.passed != null) {
           const t = us.fetchedAt || us.passedAt || 0;
-          paNote.textContent = `全站数据来自 OJ 个人主页${t ? ' · 更新于 ' + shortTime(t) : ''}${us.attempted == null ? ' · 尝试数未获取' : ''} · `;
+          paNote.textContent = `全站通过题数来自 OJ 个人主页${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
           paRefreshBtn();
         } else {
-          paNote.textContent = '全站通过/尝试需从 OJ 个人主页读取 · ';
+          paNote.textContent = '全站通过题数需从 OJ 个人主页读取 · ';
           paRefreshBtn();
         }
       };
@@ -698,13 +696,13 @@
         }
         paLoading = true;
         const b = m.querySelector('[data-pa]');
-        if (paNote) paNote.textContent = force ? '正在从 OJ 读取全站数据…' : '正在从 OJ 读取全站数据（每天首次查看自动读一次）…';
+        if (paNote) paNote.textContent = force ? '正在从 OJ 读取全站通过题数…' : '正在从 OJ 读取全站通过题数（每天首次查看自动读一次）…';
         if (b) b.textContent = '…';
         OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
           paLoading = false;
           if (!m.isConnected) return;
           if (r && r.ok) setPaUi(r);
-          else if (r && r.isLimit) paErr(U.esc((r && r.reason) || '自动读取已暂停'), '全站数据自动读取暂停');
+          else if (r && r.isLimit) paErr(U.esc((r && r.reason) || '自动读取已暂停'), '全站通过题数自动读取暂停');
           else paErr(U.esc((r && r.reason) || '未知原因'));
         }).catch(e => {
           paLoading = false;
@@ -1684,7 +1682,7 @@
       <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
       <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
       <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
-      <label class="label">个人主页模板（{user_id}，读取全站通过/尝试用）</label><input class="input" id="se-oj-user" value="${U.esc(s.ojUserTemplate || DB.DEFAULT_SETTINGS.ojUserTemplate)}" placeholder="/user/{user_id}">`;
+      <label class="label">个人主页模板（{user_id}，读取全站通过题数用）</label><input class="input" id="se-oj-user" value="${U.esc(s.ojUserTemplate || DB.DEFAULT_SETTINGS.ojUserTemplate)}" placeholder="/user/{user_id}">`;
     return `<div class="settings-wrap">
     <div class="set-hero">
       <div class="set-hero-t">设置</div>

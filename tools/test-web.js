@@ -1495,21 +1495,25 @@ const server = http.createServer((req, res) => {
       const subs=await run('submission_list','<!doctype html><title>提交记录</title><body><table><thead><tr><th>提交者</th><th>题目</th><th>状态</th><th>提交时间</th></tr></thead><tbody><tr><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td><a href="/homework/9001/problem/2">B.减法</a></td><td>Accepted</td><td>2026-12-14 10:00</td><td><a href="/submission/101">查看代码</a></td></tr></tbody></table></body>');
       const rk=await run('ranklist','<!doctype html><title>排名 - 12.13 作业 - Liuser\\'s OJ</title><body><table><thead><tr><th>#</th><th>用户名</th><th>总分</th><th><a class="hw-prob-link" href="/homework/9001/problem/2">B.减法</a></th></tr></thead><tbody><tr><td>1</td><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td>100</td><td><a href="/submission/101"><span class="score score_10">100</span></a></td></tr></tbody></table></body>');
       const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><button>复制</button><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
-      const upStat=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui statistics"><div class="ui statistic"><div class="value">68</div><div class="label">全站通过</div></div><div class="ui statistic"><div class="value">120</div><div class="label">尝试</div></div></div></body>');
+      const upObj=await run('user_profile','<!doctype html><title>novice - 用户 - Liuser\\'s OJ</title><body><script>user = {"id":863,"username":"novice","ac_num":1781,"submit_num":3870};</script><div class="ui card"><span>已通过 <b>1781</b> 题</span></div><div class="ui bottom attached segment"><div id="pie_chart"></div></div></body>');
+      const upObjOnly=await run('user_profile','<!doctype html><title>张三丰 - 用户 - Liuser\\'s OJ</title><body><script>var a=1; user = {"id":3868,"username":"wc201","submit_num":12,"ac_num":358};</script><div>最近提交</div></body>');
+      const upCard=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui card"><span style="color:#999">已通过 <b>358</b> 题</span></div></body>');
+      const upStat=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui statistics"><div class="ui statistic"><div class="value">68</div><div class="label">全站通过</div></div></div></body>');
       const upPair=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui main container"><div class="profile-stats">全站通过 / 尝试：68 / 120</div><div>最近提交</div></div></body>');
-      const upText=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><p>通过题目数：58</p><p>总尝试题数：97</p></body>');
-      const upNone=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><p>最近提交 12 条</p></body>');
-      return {prob, subs, rk, code, upStat, upPair, upText, upNone};
+      const upNone=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><p>最近提交 12 条</p><div id="pie_chart_legend">Accepted Wrong Answer</div></body>');
+      return {prob, subs, rk, code, upObj, upObjOnly, upCard, upStat, upPair, upNone};
     })()`);
     assert(ojParsed.prob.ok && ojParsed.prob.title === '礼盒排序' && ojParsed.prob.sections.map(x=>x.title).join('|') === '题目描述|输入格式|输出格式|样例输入|样例输出|数据范围与提示'
       && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和。' && ojParsed.prob.sections[3].blocks[0].text === '1 2'
       && ojParsed.prob.sections[4].blocks[0].text === '3' && !JSON.stringify(ojParsed.prob).includes('不应出现')
       && !JSON.stringify(ojParsed.prob).includes('时间限制'), '题面只提取标题与六类正文节，过滤限制/样例解释/附件与「复制」按钮');
     assert(ojParsed.rk.ok && ojParsed.rk.rows[0].codeLinks['2'].endsWith('/submission/101'), '排行榜解析器从分数单元格提取代码记录链接');
-    assert(ojParsed.upStat.ok && ojParsed.upStat.passed === 68 && ojParsed.upStat.attempted === 120, '个人主页解析：统计卡片标签+数值（全站通过 68 / 尝试 120）');
-    assert(ojParsed.upPair.ok && ojParsed.upPair.passed === 68 && ojParsed.upPair.attempted === 120, '个人主页解析：成对文案「全站通过 / 尝试：68 / 120」');
-    assert(ojParsed.upText.ok && ojParsed.upText.passed === 58 && ojParsed.upText.attempted === 97, '个人主页解析：分行的「通过题目数 / 总尝试题数」');
-    assert(ojParsed.upNone.ok === false && /未从 OJ 个人主页解析/.test(ojParsed.upNone.reason||''), '个人主页没有全站通过/尝试字段时返回失败原因，不拿提交条数冒充');
+    assert(ojParsed.upObj.ok && ojParsed.upObj.passed === 1781 && ojParsed.upObj.raw.includes('ac_num'), '个人主页解析：读取内嵌 user 对象的 ac_num（1781）');
+    assert(ojParsed.upObjOnly.ok && ojParsed.upObjOnly.passed === 358, '个人主页解析：页面上只有 user.ac_num 没有「已通过」文案时也能取到');
+    assert(ojParsed.upCard.ok && ojParsed.upCard.passed === 358, '个人主页解析：卡片文案「已通过 358 题」');
+    assert(ojParsed.upStat.ok && ojParsed.upStat.passed === 68, '个人主页解析：统计块标签+数值（全站通过 68）');
+    assert(ojParsed.upPair.ok && ojParsed.upPair.passed === 68, '个人主页解析：成对文案「全站通过 / 尝试：68 / 120」取通过数');
+    assert(ojParsed.upNone.ok === false && /未从 OJ 个人主页解析出全站通过题数/.test(ojParsed.upNone.reason||''), '个人主页没有通过题数字段时返回失败原因，不拿提交条数或饼图图例冒充');
     assert(ojParsed.subs.ok && ojParsed.subs.rows.length === 1 && ojParsed.subs.rows[0].account === 'wc201' && ojParsed.subs.rows[0].probId === '2' && ojParsed.subs.rows[0].codeUrl.endsWith('/submission/101'), '新增 submission_list 解析器能定位账号、题号与代码详情链接');
     assert(ojParsed.code.ok && ojParsed.code.lang === 'cpp' && ojParsed.code.code.includes('int main'), '新增 submission_code 解析器能提取源码与语言');
 
@@ -1766,7 +1770,7 @@ const server = http.createServer((req, res) => {
     const gone = await ev(`return {c:!window.__YS.DB.state.classes.some(x=>x.id==='cls_t36'), s:!window.__YS.DB.state.students.some(x=>x.id==='stu_t36'), se:!window.__YS.DB.state.sessions.some(x=>x.id==='ses_t36'), a:!window.__YS.DB.state.attendance.some(x=>x.key==='ses_t36:stu_t36'), p:!window.__YS.DB.state.performance.some(x=>x.key==='ses_t36:stu_t36'), oj:!window.__YS.DB.state.ojClasses.some(x=>x.id==='999'), hw:!window.__YS.DB.state.ojHomeworks.some(x=>x.id==='hw_t36'), r:!window.__YS.DB.state.ojRanks.some(x=>x.key==='hw_t36:t'), m:!window.__YS.DB.state.ojMembers.some(x=>x.key==='999:t'), back:window.__YS.DB.state.ui.activeClassId !== 'cls_t36' && !!window.__YS.DB.state.ui.activeClassId};`);
     assert(gone.c && gone.s && gone.se && gone.a && gone.p && gone.oj && gone.hw && gone.r && gone.m && gone.back, '删除班级级联清理全部关联数据并切回剩余班级 ' + JSON.stringify(gone));
 
-    console.log('37. 学生表现弹窗：基本信息与作业完成比 / 通过-尝试');
+    console.log('37. 学生表现弹窗：基本信息与作业完成比 / 全站通过题数');
     await ev(`return (async()=>{
       const DB=window.__YS.DB, S=DB.state;
       const c=S.classes.find(x=>x.ojClassNo==='306');
@@ -1782,7 +1786,7 @@ const server = http.createServer((req, res) => {
       window.__userStatFetches=0; window.__userStatUrls=[];
       const br=window.__YS.OJ.bridge();
       if(br && br.fetch){ const oldFetch=br.fetch.bind(br);
-        br.fetch=async o=>{ if(o.mode==='user_profile'){ window.__userStatFetches++; window.__userStatUrls.push(o.url); return { ok:true, mode:'user_profile', passed:68, attempted:120, raw:'pair:68/120' }; } return oldFetch(o); }; }
+        br.fetch=async o=>{ if(o.mode==='user_profile'){ window.__userStatFetches++; window.__userStatUrls.push(o.url); return { ok:true, mode:'user_profile', passed:1781, raw:'ac_num:1781' }; } return oldFetch(o); }; }
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid='ses_t37'; window.__YS.V.filter='all'; window.__YS.V.q=''; window.__YS.render();
       return true;
     })()`);
@@ -1790,20 +1794,20 @@ const server = http.createServer((req, res) => {
     const sid37 = await ev(`return window.__YS.DB.state.students.find(s=>s.classId===window.__YS.DB.activeClass().id && s.ojAccount && s.gender==='男' && s.phone==='13800138000')?.id || ''`);
     await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
     await wait(`document.querySelector('.modal .perf-info')`, '点学生卡片打开表现弹窗', 40);
-    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '68/120'`, '表现弹窗从 OJ 个人主页读取全站通过/尝试', 60);
+    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '1781'`, '表现弹窗从 OJ 个人主页读取全站通过题数', 60);
     const p37 = await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi.textContent; return {txt:t, note:pi.querySelector('[data-pa-note]')?.textContent||'', stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent}))};`);
     assert(p37.txt.includes('性别') && p37.txt.includes('男') && p37.txt.includes('13800138000') && !p37.txt.includes('暂无作业统计'), '表现弹窗显示性别与联系方式，并读取到本班作业统计 ' + JSON.stringify(p37));
-    assert(p37.stats.length === 3 && /^(\d+\/\d+|—)$/.test(p37.stats[0].v) && /^(\d+\/\d+|—)$/.test(p37.stats[1].v) && p37.stats[2].v === '68/120'
-      && p37.stats.map(x => x.l).join(',') === '完成作业,完成题目,全站通过 / 尝试', '三项比值：作业完成 / 完成题目来自已同步作业，全站通过/尝试读自 OJ（68/120） ' + JSON.stringify(p37.stats));
-    assert(p37.note.includes('全站数据来自 OJ 个人主页') && p37.note.includes('刷新'), '全站数据标注来源为 OJ 个人主页并可刷新 ' + JSON.stringify(p37.note));
-    assert(await ev(`const u=window.__userStatUrls[0]||''; const s=window.__YS.DB.state.students.find(x=>x.id==='${sid37}'); return window.__userStatFetches===1 && /\\/user\\/\\d+$/.test(u) && u.endsWith('/user/' + s.ojUserId) && window.__YS.OJ.userStatsOf(s.ojAccount).attempted===120`), '全站数据通过用户编号访问 OJ 个人主页并写入本机统计缓存');
+    assert(p37.stats.length === 3 && /^(\d+\/\d+|—)$/.test(p37.stats[0].v) && /^(\d+\/\d+|—)$/.test(p37.stats[1].v) && p37.stats[2].v === '1781'
+      && p37.stats.map(x => x.l).join(',') === '完成作业,完成题目,全站通过题数', '三项统计：作业完成 / 完成题目来自已同步作业，全站通过题数读自 OJ（1781） ' + JSON.stringify(p37.stats));
+    assert(p37.note.includes('全站通过题数来自 OJ 个人主页') && p37.note.includes('刷新'), '全站通过题数标注来源为 OJ 个人主页并可刷新 ' + JSON.stringify(p37.note));
+    assert(await ev(`const u=window.__userStatUrls[0]||''; const s=window.__YS.DB.state.students.find(x=>x.id==='${sid37}'); return window.__userStatFetches===1 && /\\/user\\/\\d+$/.test(u) && u.endsWith('/user/' + s.ojUserId) && window.__YS.OJ.userStatsOf(s.ojAccount).passed===1781`), '全站通过题数通过用户编号访问 OJ 个人主页并写入本机统计缓存');
     await takeShot('student-perf-info');
     await ev(`U.closeModal(); return true;`);
     await sleep(120);
     await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '68/120'`, '再次打开表现弹窗', 40);
+    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '1781'`, '再次打开表现弹窗', 40);
     await sleep(180);
-    assert(await ev(`return window.__userStatFetches===1 && document.querySelector('.modal [data-pa-note]').textContent.includes('全站数据来自 OJ 个人主页')`), '当天再次打开直接用本机缓存，不重复打开 OJ 个人主页（每人每天首次查看自动读一次）');
+    assert(await ev(`return window.__userStatFetches===1 && document.querySelector('.modal [data-pa-note]').textContent.includes('全站通过题数来自 OJ 个人主页')`), '当天再次打开直接用本机缓存，不重复打开 OJ 个人主页（每人每天首次查看自动读一次）');
     await ev(`document.querySelector('.modal [data-pa-cell]').click(); return true;`);
     await wait(`window.__userStatFetches===2`, '点击全站统计格强制刷新 OJ 数据', 60);
     await ev(`U.closeModal(); return true;`);

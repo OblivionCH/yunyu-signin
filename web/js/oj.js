@@ -359,7 +359,7 @@ window.OJ = (() => {
       });
       if (!old) memberAdded++; else updated++;
       await DB.put('ojMembers', rec);
-      /* 网站班级名单里的「全站 AC」列 = 该账号全站累计通过题数，顺手缓存；尝试题数仍需个人主页读取 */
+      /* 网站班级名单里的「全站 AC」列 = 该账号全站累计通过题数，顺手缓存，个人主页读取前先用它兜底 */
       const acTxt = String(row.ac == null ? '' : row.ac).trim();
       if (/^\d+$/.test(acTxt)) await seedUserStatsPassed(acc, row.userId || rec.userId, Number(acTxt));
     }
@@ -1061,12 +1061,14 @@ window.OJ = (() => {
       targets: targets.length, synced, refreshed, unchanged, failed, note, skipped: gateReason ? 'gate' : '' };
   }
 
-  /* ---------- 全站通过 / 尝试（账号级 OJ 数据，联网读取个人主页） ----------
-   * 通过/尝试是该 OJ 账号在整个站点上的累计做题数据，不能由本机已拉取的作业快照推算。
+  /* ---------- 全站通过题数（账号级 OJ 数据，联网读取个人主页） ----------
+   * 通过题数是该 OJ 账号在整个站点累计 AC 的题目数，不能由本机已拉取的作业快照推算。
    * 来源：
-   *   1. 班级页「全站 AC」列 → 只得到 全站通过数（seedUserStatsPassed，随名单同步更新）；
-   *   2. OJ 个人主页 /user/{userId} → 通过 + 尝试（fetchUserStats：每个学生每天首次查看自动读一次，当日复用；
-   *      手动点刷新才强制重读；自动读取计入请求总闸的日预算，走同一串行队列，间隔 ≥3 秒）。
+   *   1. 班级页「全站 AC」列 → 全站通过题数（seedUserStatsPassed，随名单同步更新，先兜底）；
+   *   2. OJ 个人主页 /user/{userId} → 内嵌 user.ac_num 或「已通过 N 题」（fetchUserStats：
+   *      每个学生每天首次查看自动读一次，当日复用；手动点刷新才强制重读；
+   *      自动读取计入请求总闸的日预算，走同一串行队列，间隔 ≥3 秒）；
+   *   3. 站点排名 /ranklist「通过数量」列与个人主页同口径，必要时可作人工核对。
    */
   const userStatsKey = acc => String(acc || '').trim().toLowerCase();
   const userStatsOf = account => {
@@ -1082,8 +1084,7 @@ window.OJ = (() => {
     if (old.passed === Number(passed) && (!userId || old.userId === String(userId))) return old;
     const rec = Object.assign({}, old, {
       key, account: acc, userId: String(userId || old.userId || ''),
-      passed: Number(passed), passedAt: Date.now(), attempted: old.attempted != null ? old.attempted : null,
-      attemptedAt: old.attemptedAt || 0, fetchedAt: old.fetchedAt || 0, ok: true, reason: ''
+      passed: Number(passed), passedAt: Date.now(), fetchedAt: old.fetchedAt || 0, ok: true, reason: ''
     });
     await DB.put('ojUserStats', rec);
     return rec;
@@ -1112,11 +1113,9 @@ window.OJ = (() => {
     }
     if (!r || !r.ok) return { ok: false, isLimit: !!(r && r.isLimit), reason: (r && r.reason) || '读取 OJ 个人主页失败' };
     const now = Date.now();
-    const rec = { key, account: acc, userId: String(uid), fetchedAt: now, raw: r.raw || '', ok: true, reason: '' };
-    if (r.passed != null) { rec.passed = Number(r.passed); rec.passedAt = now; }
+    const rec = { key, account: acc, userId: String(uid), fetchedAt: now, passedAt: now, raw: r.raw || '', ok: true, reason: '' };
+    if (r.passed != null) rec.passed = Number(r.passed);
     else if (old.passed != null) { rec.passed = old.passed; rec.passedAt = old.passedAt || 0; }
-    if (r.attempted != null) { rec.attempted = Number(r.attempted); rec.attemptedAt = now; }
-    else if (old.attempted != null) { rec.attempted = old.attempted; rec.attemptedAt = old.attemptedAt || 0; }
     await DB.put('ojUserStats', rec);
     return Object.assign({ ok: true }, rec);
   }
