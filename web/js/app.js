@@ -613,7 +613,8 @@
         } else hwNote = '名单未同步或未关联到 OJ 成员，暂无作业统计';
       } catch (_) { hwNote = '读取作业统计失败'; }
     }
-    /* 全站通过题数 = 该 OJ 账号在全站累计通过的题目数，只能向 OJ 读取（个人主页），不能由已拉取的作业快照推算 */
+    /* 全站通过题数 = 该 OJ 账号在全站累计通过的题目数：主来源班级名单「全站 AC」（同步名单时写入），
+     * 名单缺值时兜底读 OJ 个人主页（校验页面账号归属），不能由已拉取的作业快照推算 */
     const hasAcc = !!st.ojAccount;
     const paValue = us => (us && us.passed != null ? String(us.passed) : '—');
     const paSeed = hasAcc ? OJ.userStatsOf(st.ojAccount) : null;
@@ -633,7 +634,7 @@
         ${hasAcc ? `<div class="perf-info-stats">
             <div class="pi-stat"><b>${hwStat ? hwStat.hw : '—'}</b><span>完成作业</span></div>
             <div class="pi-stat"><b>${hwStat ? hwStat.prob : '—'}</b><span>完成题目</span></div>
-            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自 OJ 个人主页，点击刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过题数</span></div>
+            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自班级名单「全站 AC」，点击从 OJ 个人主页刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过题数</span></div>
           </div>
           <div class="perf-info-note"><span data-pa-note>…</span></div>
           ${hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(hwNote || '暂无作业统计')}</div>`}`
@@ -673,11 +674,12 @@
         b.textContent = paValue(us);
         if (msg) { paNote.textContent = msg; return; }
         if (us && us.passed != null) {
-          const t = us.fetchedAt || us.passedAt || 0;
-          paNote.textContent = `全站通过题数来自 OJ 个人主页${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
+          const t = us.passedAt || us.fetchedAt || 0;
+          const src = us.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）';
+          paNote.textContent = `全站通过题数${src}${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
           paRefreshBtn();
         } else {
-          paNote.textContent = '全站通过题数需从 OJ 个人主页读取 · ';
+          paNote.textContent = '全站通过题数暂无缓存，可从 OJ 个人主页读取 · ';
           paRefreshBtn();
         }
       };
@@ -692,11 +694,13 @@
         if (!hasAcc || paLoading) return;
         if (!force) {
           const us = OJ.userStatsOf(st.ojAccount);
-          if (us && us.fetchedAt && dayStrOf(us.fetchedAt) === dayStrOf(Date.now())) { setPaUi(us); return; }
+          /* 班级名单「全站 AC」是主来源：有值直接显示，不再为学生单独联网 */
+          if (us && us.passed != null && us.source === 'roster') { setPaUi(us); return; }
+          if (us && us.passed != null && us.fetchedAt && dayStrOf(us.fetchedAt) === dayStrOf(Date.now())) { setPaUi(us); return; }
         }
         paLoading = true;
         const b = m.querySelector('[data-pa]');
-        if (paNote) paNote.textContent = force ? '正在从 OJ 读取全站通过题数…' : '正在从 OJ 读取全站通过题数（每天首次查看自动读一次）…';
+        if (paNote) paNote.textContent = force ? '正在从 OJ 个人主页读取全站通过题数…' : '正在从 OJ 个人主页读取全站通过题数（名单缺全站 AC 时每天首次读取）…';
         if (b) b.textContent = '…';
         OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
           paLoading = false;
@@ -1682,7 +1686,7 @@
       <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
       <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
       <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
-      <label class="label">个人主页模板（{user_id}，读取全站通过题数用）</label><input class="input" id="se-oj-user" value="${U.esc(s.ojUserTemplate || DB.DEFAULT_SETTINGS.ojUserTemplate)}" placeholder="/user/{user_id}">`;
+      <label class="label">个人主页模板（{user_id}，名单缺全站 AC 时兜底读取用）</label><input class="input" id="se-oj-user" value="${U.esc(s.ojUserTemplate || DB.DEFAULT_SETTINGS.ojUserTemplate)}" placeholder="/user/{user_id}">`;
     return `<div class="settings-wrap">
     <div class="set-hero">
       <div class="set-hero-t">设置</div>
@@ -1755,6 +1759,7 @@
         <div class="appinfo">
           <div class="appname">云屿签到</div>
           <div class="appver">v${ver} · <span id="upd-status-text">未检查</span></div>
+          <div class="appsub"><span id="upd-last-check"></span><button type="button" class="link-btn sm" id="upd-recheck" title="强制联网重新检查是否有更新版本">重新检查</button></div>
         </div>
         <button class="mini brand" type="button" id="upd-check">检查更新</button>
       </div>
@@ -2353,7 +2358,7 @@
         inp.onchange = () => {
           const f = inp.files[0]; if (!f) return;
           U.confirm('从备份恢复', '恢复将覆盖本机当前全部数据，确定继续？', async () => {
-            try { await EX.importBackup(f); U.toast('恢复成功'); render(); } catch (e) { U.toast('恢复失败：' + e.message); }
+            try { await EX.importBackup(f); try { if (OJ && OJ.migrateUserStats) await OJ.migrateUserStats(); } catch (_) {} U.toast('恢复成功'); render(); } catch (e) { U.toast('恢复失败：' + e.message); }
           }, '确认恢复');
         };
         inp.click();
@@ -2589,6 +2594,7 @@
   DB.load().then(async () => {
     await applySafeArea();
     try { if (window.OJ && OJ.readerCacheMigrate) await OJ.readerCacheMigrate(); } catch (_) {}
+    try { if (window.OJ && OJ.migrateUserStats) await OJ.migrateUserStats(); } catch (_) {}
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
     try { if (window.OJ && OJ.restoreCurrentAccount) await OJ.restoreCurrentAccount(false); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();

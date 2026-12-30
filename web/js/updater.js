@@ -12,6 +12,7 @@
   const LS_AUTO = 'signin_auto_update';
   const LS_DISMISS = 'signin_update_dismiss';
   const LS_CACHE = 'signin_manifest_cache';
+  const LS_LAST = 'signin_update_last_check';
   const TIMEOUT = 8000;
   const MANIFEST_TIMEOUT = 6000;
   const PROBE_TIMEOUT = 6000;
@@ -24,6 +25,8 @@
   ];
 
   let current = null;
+  let pendingReady = '';   // 已下载待安装的版本号（重新检查命中同一版本时保留「继续安装」）
+  let lastCheckAt = 0;     // 上次成功联网检查清单的时间
   let localVersion = CFG.appVersion || '2.0.0';
   let localCode = 0;
   let nativeVersionLoaded = false;
@@ -274,12 +277,23 @@
     }
     manifest._source = used;
     current = manifest;
+    lastCheckAt = Date.now();
+    store.set(LS_LAST, String(lastCheckAt));
     const newer = isNewer(manifest);
     const hhmm = new Date().toTimeString().slice(0, 5);
-    status = {
-      state: newer ? 'available' : 'latest', mirror: '', percent: 0,
-      message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}（${hhmm} 已联网核对）`
-    };
+    if (newer && pendingReady && String(manifest.version) === String(pendingReady)) {
+      /* 已下载待安装的就是这个版本：保留「继续安装」，不退回「下载并安装」 */
+      status = {
+        state: 'ready-install', mirror: '', percent: 100,
+        message: '安装包已下载并校验通过，可继续安装（如系统未允许安装未知应用，请先开启授权）'
+      };
+    } else {
+      if (!newer) pendingReady = '';
+      status = {
+        state: newer ? 'available' : 'latest', mirror: '', percent: 0,
+        message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}（${hhmm} 已联网核对）`
+      };
+    }
     render();
     /* 自动下载只发生在启动静默检查且用户开了自动更新时；
      * 手动点「检查更新」后按钮变为「下载并安装」，由用户确认后再下载。 */
@@ -324,9 +338,11 @@
     render();
     try {
       await np.installCached();
+      pendingReady = '';
       status = { state: 'done', mirror: '', percent: 100, message: '已调起系统安装' };
     } catch (e) {
       const msg = String((e && e.message) || e);
+      if (msg.includes('INSTALL_BLOCKED::')) pendingReady = String((current && current.version) || '');
       status = msg.includes('INSTALL_BLOCKED::')
         ? { state: 'ready-install', mirror: '', percent: 100, message: '仍未授权：请在系统设置中开启「允许安装未知应用」后，再点「继续安装」' }
         : { state: 'error', mirror: '', percent: 0, message: '安装失败：' + msg };
@@ -348,11 +364,10 @@
       pctEl.textContent = status.percent + '%';
       barEl.style.width = status.percent + '%';
       if (msgEl) msgEl.textContent = (status.message || '') + (status.mirror ? ' · ' + status.mirror : '');
-      /* 主按钮与状态文字同步显示下载百分比 */
-      const mainBtn = document.getElementById('upd-check');
-      if (mainBtn && status.state === 'downloading') mainBtn.textContent = `下载中 ${status.percent}%`;
-      const st = document.getElementById('upd-status-text');
-      if (st && status.state === 'downloading') st.textContent = `下载中 ${status.percent}%`;
+      /* 顶栏角标 / 横幅按钮 / 主按钮同步显示百分比与底色填充 */
+      renderBadge();
+      syncMainBtn();
+      syncBannerProgress();
       return;
     }
     render();
@@ -377,6 +392,7 @@
   async function download(auto) {
     if (status.state === 'downloading') return;
     if (!current) return global.U && global.U.toast('请先检查更新');
+    pendingReady = '';
     /* 立即进入下载态并提示测速，点击后不再有「没反应」的空窗 */
     status = { state: 'downloading', mirror: '', percent: 0, message: '正在测速并选择下载线路…' };
     render();
@@ -396,10 +412,12 @@
           urls: mirrors.map(m => m.url), sha256: current.apk.sha256,
           size: Number(current.apk.size) || 0, fileName: current.apk.name, version: current.version
         });
+        pendingReady = '';
         status = { state: 'done', mirror: '', percent: 100, message: '下载校验通过，已调起系统安装' };
         render();
       } catch (e) {
         const msg = String((e && e.message) || e);
+        if (msg.includes('INSTALL_BLOCKED::')) pendingReady = String((current && current.version) || '');
         status = msg.includes('INSTALL_BLOCKED::')
           ? { state: 'ready-install', mirror: '', percent: 100,
               message: '安装包已下载并校验通过，但系统未允许本应用安装应用。请在弹出的设置页开启「允许安装未知应用」后返回，点击「继续安装」' }
@@ -433,6 +451,7 @@
         if (current.apk.size && received !== current.apk.size) throw new Error('文件大小不符');
         markSuccess(m.url);
         saveBlob(new Blob([buf], { type: 'application/vnd.android.package-archive' }), current.apk.name);
+        pendingReady = '';
         status = { state: 'done', mirror: m.name, percent: 100, message: `下载校验通过（${m.name}），已保存 ${current.apk.name}` };
         render();
         if (global.U) global.U.toast('下载完成：' + current.apk.name);
@@ -446,47 +465,85 @@
     render();
   }
 
+  function syncBannerProgress() {
+    const go = document.querySelector('#update-banner [data-upd="go"]');
+    if (!go) return;
+    const dl = status.state === 'downloading';
+    const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
+    go.classList.toggle('progressing', dl);
+    if (dl) {
+      go.textContent = `下载中 ${pct}%`;
+      go.style.setProperty('--upd-p', pct + '%');
+    } else {
+      go.textContent = status.state === 'ready-install' ? '继续安装' : '立即更新';
+      go.style.removeProperty('--upd-p');
+    }
+    go.onclick = () => {
+      if (status.state === 'downloading') return;
+      if (status.state === 'ready-install') installCached(); else download(false);
+    };
+  }
   function renderBanner() {
     const el = document.getElementById('update-banner');
     if (!el) return;
     if (!isNewer(current) || isDismissed()) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="upd-banner"><span>发现新版本 <b>v${esc(current.version)}</b></span>
       <span class="upd-banner-actions"><button data-upd="go">立即更新</button><button data-upd="close" title="忽略此版本">✕</button></span></div>`;
-    el.querySelector('[data-upd="go"]').onclick = () => {
-      if (status.state === 'ready-install') installCached(); else download(false);
-    };
-    el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); };
+    syncBannerProgress();
+    el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); renderBadge(); };
   }
 
   function renderBadge() {
     const el = document.getElementById('ver-badge');
-    if (!el) return;
     const local = localVersion.replace(/^v/, '');
     const checking = status.state === 'checking';
+    const dl = status.state === 'downloading';
+    const waiting = status.state === 'done' || status.state === 'ready-install';
+    const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
     const hasUpdate = isNewer(current) && !isDismissed();
-    el.textContent = checking ? '检查中…' : 'v' + local;
-    el.classList.toggle('checking', checking);
-    el.classList.toggle('has-update', hasUpdate);
-    el.title = hasUpdate ? `发现新版本 v${current.version}，点击检查并更新` : `当前 v${local}，点击检查更新`;
+    if (el) {
+      if (dl) {
+        el.textContent = `下载 ${pct}%`;
+        el.style.setProperty('--upd-p', pct + '%');
+      } else {
+        el.textContent = checking ? '检查中…' : waiting ? '待安装' : 'v' + local;
+        el.style.removeProperty('--upd-p');
+      }
+      el.classList.toggle('checking', checking);
+      el.classList.toggle('updating', dl);
+      el.classList.toggle('done', waiting);
+      el.classList.toggle('has-update', hasUpdate && !dl && !waiting);
+      el.title = dl ? `正在下载 v${(current && current.version) || ''}（${pct}%），点击查看进度`
+        : checking ? '正在检查更新'
+        : waiting ? '安装包已就绪，点击查看安装'
+        : hasUpdate ? `发现新版本 v${current.version}，点击检查并更新` : `当前 v${local}，点击检查更新`;
+    }
     const hero = document.getElementById('set-hero-ver');
     if (hero) {
-      hero.classList.toggle('has-update', hasUpdate);
-      hero.textContent = hasUpdate ? `发现新版本 v${current.version} · 点击更新` : `v${local} · 点击检查更新`;
+      hero.classList.toggle('has-update', hasUpdate && !waiting);
+      hero.classList.toggle('updating', dl);
+      hero.textContent = dl ? `正在下载 v${(current && current.version) || ''} · ${pct}%`
+        : waiting ? `v${local} · 安装包待安装`
+        : hasUpdate ? `发现新版本 v${current.version} · 点击更新` : `v${local} · 点击检查更新`;
+      if (dl) hero.style.setProperty('--upd-p', pct + '%'); else hero.style.removeProperty('--upd-p');
     }
   }
 
   /* 主按钮单一入口（关于与更新卡右侧）：
-   * 初始「检查更新」→ 检查中发现新版本变「下载并安装」→ 下载中显示百分比 → 待安装变「继续安装」→ 完成后回到「检查更新」。 */
+   * 初始「检查更新」→ 检查中发现新版本变「下载并安装」→ 下载中显示百分比与底色填充 → 待安装变「继续安装」→ 完成后回到「检查更新」。
+   * 发现新版本/待安装时主按钮不再是「检查更新」，「重新检查」由下方常驻次按钮提供（见 syncRecheck）。 */
   function syncMainBtn() {
     const el = document.getElementById('upd-check');
     if (!el) return;
     const newer = isNewer(current);
+    const dl = status.state === 'downloading';
+    const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
     let label, act, title;
     if (status.state === 'checking') {
       label = '检查中…'; title = '正在检查更新';
       act = () => global.U && global.U.toast('正在检查更新…');
-    } else if (status.state === 'downloading') {
-      label = `下载中 ${status.percent}%`; title = status.message || '正在下载';
+    } else if (dl) {
+      label = `下载中 ${pct}%`; title = status.message || '正在下载';
       act = () => global.U && global.U.toast(status.message || '正在下载更新…');
     } else if (status.state === 'ready-install') {
       label = '继续安装'; title = '安装已下载并校验通过的更新包';
@@ -503,8 +560,33 @@
     }
     el.textContent = label;
     el.title = title;
-    el.classList.toggle('busy', status.state === 'checking' || status.state === 'downloading');
+    el.classList.toggle('busy', status.state === 'checking' || dl);
+    el.classList.toggle('progressing', dl);
+    if (dl) el.style.setProperty('--upd-p', pct + '%'); else el.style.removeProperty('--upd-p');
     el.onclick = act;
+  }
+
+  /* 常驻「重新检查」次按钮：无论主按钮当前是「下载并安装 / 继续安装 / 检查更新」，都能强制联网重查；
+   * 只由用户点击触发，不做后台静默复查。 */
+  function syncRecheck() {
+    const btn = document.getElementById('upd-recheck');
+    const last = document.getElementById('upd-last-check');
+    if (last) {
+      if (lastCheckAt) {
+        const d = new Date(lastCheckAt);
+        last.textContent = `上次检查 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      } else last.textContent = '尚未检查';
+    }
+    if (!btn) return;
+    const blocked = status.state === 'checking' || status.state === 'downloading';
+    btn.disabled = blocked;
+    btn.classList.toggle('disabled', blocked);
+    btn.textContent = status.state === 'checking' ? '检查中…' : '重新检查';
+    btn.title = status.state === 'downloading' ? '正在下载更新，下载完成后可重新检查' : '强制联网重新检查是否有更新版本';
+    btn.onclick = () => {
+      if (status.state === 'checking' || status.state === 'downloading') return;
+      check(false);
+    };
   }
 
   /* 关于与更新卡：approw 常驻（版本号 + 单一主按钮），updater-body 只在有内容时出现
@@ -513,6 +595,7 @@
     renderBadge();
     renderBanner();
     syncMainBtn();
+    syncRecheck();
     const body = document.getElementById('updater-body');
     if (!body) return;
     const local = localVersion.replace(/^v/, '');
@@ -587,6 +670,7 @@
     async init() {
       /* 迁移旧版「忽略」标记（'1' 不区分版本），避免它继续屏蔽后续新版本提示 */
       if (store.get(LS_DISMISS, '') === '1') store.set(LS_DISMISS, '');
+      lastCheckAt = Number(store.get(LS_LAST, '0')) || 0;
       /* 内置镜像列表升级：老设备若保存的仍是旧默认三镜像（未手动改过），改用新默认列表 */
       const savedMirrors = store.getJSON(LS_MIRRORS, null);
       if (Array.isArray(savedMirrors) && savedMirrors.length === OLD_DEFAULT_MIRROR_URLS.length &&
@@ -635,6 +719,12 @@
     hasUpdate() { return isNewer(current); },
     latestVersion() { return current && current.version ? current.version : ''; },
     getStatus() { return status; },
-    _debugSet(st, manifest) { status = st; if (manifest && manifest.version) current = manifest; render(); }
+    _debugSet(st, manifest) {
+      status = st;
+      if (manifest && manifest.version) current = manifest;
+      if (st && st.state === 'ready-install' && current) pendingReady = String(current.version);
+      else if (st && (st.state === 'available' || st.state === 'latest' || st.state === 'idle' || st.state === 'error')) pendingReady = '';
+      render();
+    }
   };
 })(window);

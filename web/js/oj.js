@@ -1061,14 +1061,15 @@ window.OJ = (() => {
       targets: targets.length, synced, refreshed, unchanged, failed, note, skipped: gateReason ? 'gate' : '' };
   }
 
-  /* ---------- 全站通过题数（账号级 OJ 数据，联网读取个人主页） ----------
+  /* ---------- 全站通过题数（账号级 OJ 数据） ----------
    * 通过题数是该 OJ 账号在整个站点累计 AC 的题目数，不能由本机已拉取的作业快照推算。
-   * 来源：
-   *   1. 班级页「全站 AC」列 → 全站通过题数（seedUserStatsPassed，随名单同步更新，先兜底）；
-   *   2. OJ 个人主页 /user/{userId} → 内嵌 user.ac_num 或「已通过 N 题」（fetchUserStats：
-   *      每个学生每天首次查看自动读一次，当日复用；手动点刷新才强制重读；
-   *      自动读取计入请求总闸的日预算，走同一串行队列，间隔 ≥3 秒）；
-   *   3. 站点排名 /ranklist「通过数量」列与个人主页同口径，必要时可作人工核对。
+   * 来源与优先级：
+   *   1. 班级名单「全站 AC」列（主来源）：一次班级同步就得到全班每个人的正确值，随名单同步写入
+   *      （seedUserStatsPassed，source:'roster'）；有名单值时学生表现弹窗直接显示，不再单独联网。
+   *   2. OJ 个人主页 /user/{userId}（兜底/手动刷新）：解析属于被查看人的「已通过 N 题」
+   *      （绝不读页内全局 user 对象——那是登录者账号），并用页面用户名与目标学生账号核对归属，
+   *      不一致不写缓存；每人每天首次查看缺值时自动读一次（计入请求总闸预算），手动刷新不受预算限制。
+   *   3. 站点排名 /ranklist「通过数量」列与个人主页同口径，可用于人工核对。
    */
   const userStatsKey = acc => String(acc || '').trim().toLowerCase();
   const userStatsOf = account => {
@@ -1076,15 +1077,18 @@ window.OJ = (() => {
     if (!k) return null;
     return (S().ojUserStats || []).find(x => x.key === k) || null;
   };
+  const STATS_VER = 2;
   async function seedUserStatsPassed(account, userId, passed) {
     const acc = String(account || '').trim();
     if (!acc || passed == null || !/^\d+$/.test(String(passed))) return null;
     const key = userStatsKey(acc);
     const old = userStatsOf(acc) || {};
-    if (old.passed === Number(passed) && (!userId || old.userId === String(userId))) return old;
+    if (old.passed === Number(passed) && old.source === 'roster' && old.ver === STATS_VER
+      && (!userId || old.userId === String(userId))) return old;
     const rec = Object.assign({}, old, {
       key, account: acc, userId: String(userId || old.userId || ''),
-      passed: Number(passed), passedAt: Date.now(), fetchedAt: old.fetchedAt || 0, ok: true, reason: ''
+      passed: Number(passed), passedAt: Date.now(), source: 'roster', ver: STATS_VER,
+      fetchedAt: old.fetchedAt || 0, ok: true, reason: ''
     });
     await DB.put('ojUserStats', rec);
     return rec;
@@ -1112,12 +1116,43 @@ window.OJ = (() => {
       return { ok: false, isLimit: !!e.isLimit, reason: e.message || '读取 OJ 个人主页失败' };
     }
     if (!r || !r.ok) return { ok: false, isLimit: !!(r && r.isLimit), reason: (r && r.reason) || '读取 OJ 个人主页失败' };
+    /* 归属校验：页面显示的账号必须是这名学生本人，否则可能是跳到了登录者/其他用户页面，拒收不写缓存 */
+    const up = String((r && r.username) || '').trim();
+    if (!up) return { ok: false, reason: '未识别个人主页所属账号，未采用该页数据' };
+    if (up.toLowerCase() !== key) return { ok: false, reason: `个人主页账号不一致（页面为 ${up}），未采用该页数据` };
+    if (r.passed == null || !/^\d+$/.test(String(r.passed))) return { ok: false, reason: '未从 OJ 个人主页解析出全站通过题数' };
     const now = Date.now();
-    const rec = { key, account: acc, userId: String(uid), fetchedAt: now, passedAt: now, raw: r.raw || '', ok: true, reason: '' };
-    if (r.passed != null) rec.passed = Number(r.passed);
-    else if (old.passed != null) { rec.passed = old.passed; rec.passedAt = old.passedAt || 0; }
+    const rec = { key, account: acc, userId: String(uid), passed: Number(r.passed), passedAt: now, fetchedAt: now,
+      source: 'profile', ver: STATS_VER, raw: r.raw || '', ok: true, reason: '' };
     await DB.put('ojUserStats', rec);
     return Object.assign({ ok: true }, rec);
+  }
+
+  /* 旧缓存纠偏：v2.15.3 及以前把「登录账号 user.ac_num」当成被查看学生数据（查看任何学生都得到登录者的通过数）。
+   * 升级后清掉未带 ver:2 的旧记录，并用班级名单里各人的「全站 AC」重新种入正确值；名单里没有的删除。 */
+  async function migrateUserStats() {
+    const list = (S().ojUserStats || []).slice();
+    let fixed = 0, dropped = 0;
+    for (const rec of list) {
+      if (!rec) continue;
+      if (rec.ver === STATS_VER && (rec.source === 'roster' || rec.source === 'profile')) continue;
+      const acc = String(rec.account || rec.key || '').trim();
+      const member = acc ? (S().ojMembers || []).find(m =>
+        String(m.ojUsername || '').trim().toLowerCase() === acc.toLowerCase() &&
+        /^\d+$/.test(String(m.ac == null ? '' : m.ac).trim())) : null;
+      if (member) {
+        await DB.put('ojUserStats', {
+          key: userStatsKey(acc), account: acc, userId: String(member.userId || rec.userId || ''),
+          passed: Number(member.ac), passedAt: member.syncedAt || Date.now(), fetchedAt: 0,
+          source: 'roster', ver: STATS_VER, ok: true, reason: ''
+        });
+        fixed++;
+      } else {
+        await DB.del('ojUserStats', rec.key);
+        dropped++;
+      }
+    }
+    return { fixed, dropped };
   }
 
   /* ---------- 作业完成报告（统计页：全部作业 / 单次作业 / 学生汇总） ---------- */
@@ -1285,7 +1320,7 @@ window.OJ = (() => {
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, fetchCodeByUrl, openPage,
            readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
-           autoSyncClass, userStatsOf, fetchUserStats, seedUserStatsPassed, reqGate, autoBlockReason: autoBlockReason, reqStats: () => { const s = reqState(); return { day: s.ojReqDay, auto: s.ojReqAuto || 0, fail: s.ojReqFail || 0, blocked: s.ojReqBlockDay === s.ojReqDay ? (s.ojReqBlockReason || '') : '' }; },
+           autoSyncClass, userStatsOf, fetchUserStats, seedUserStatsPassed, migrateUserStats, reqGate, autoBlockReason: autoBlockReason, reqStats: () => { const s = reqState(); return { day: s.ojReqDay, auto: s.ojReqAuto || 0, fail: s.ojReqFail || 0, blocked: s.ojReqBlockDay === s.ojReqDay ? (s.ojReqBlockReason || '') : '' }; },
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
 })();

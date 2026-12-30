@@ -465,16 +465,20 @@
       status: statusM ? statusM[1] : '', score: scoreM ? scoreM[1] : '' }, b);
   }
 
-  /* ---------- OJ 个人主页：全站通过题数 ----------
-   * 该数据是账号在整个 OJ 站点累计通过的题目数，只能向 OJ 读取，不能由本机已拉取的作业快照推算。
-   * 真实页面（Liuser's OJ /user/{id}）有两处给出：内嵌脚本对象 user = {...,"ac_num":1781,...}（最稳）
-   * 与卡片文案「已通过 1781 题」；页面上的「统计」饼图是提交评测结果分布（AC/WA/RE…），与通过题数无关，不取。
-   * 解析优先级：脚本对象 ac_num > 成对文案 > 标签+数值块 > 整页文本兜底，均未识别返回失败不猜。 */
+  /* ---------- OJ 个人主页：被查看账号的全站通过题数 ----------
+   * 注意：页内脚本对象 user = {..., "ac_num":1781, ...} 是「当前登录账号」，查看任何学生主页时它仍是登录者
+   * （novice），不能拿来填被查看学生（v2.15.5 修复）。这里只取属于被查看主页的数据：
+   *   1) 个人主页卡片 #user_card 内「已通过 N 题」；
+   *   2) 整页「已通过 N 题」文案；
+   *   3) 统计块（标签「全站通过」+ 数值）；
+   *   4) 旧版成对文案（通过 / 尝试），只取通过数。
+   * 同时返回页面所属用户名 username（标题「xxx - 用户 - …」或卡片 .user-admin），供调用方与学生 OJ 账号核对归属，
+   * 核对不上就拒收，宁可不显示也不写错人。 */
   function parseUserProfile() {
     const b = baseInfo();
     if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
-    const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '').replace(/\u00a0/g, ' ');
-    const compact = bodyText.replace(/\s+/g, ' ').trim();
+    const clean = s => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    const bodyText = clean(document.body ? (document.body.innerText || document.body.textContent || '') : '');
     let passed = null;
     const raw = [];
     const take = (n, src) => {
@@ -482,27 +486,28 @@
       if (passed == null) passed = Number(n);
       if (raw.length < 4) raw.push((src || '') + ':' + n);
     };
-    /* 1) 内嵌脚本对象：user = {"id":863,...,"ac_num":1781,"submit_num":3870,...} */
-    try {
-      const scripts = Array.from(document.scripts || []).map(x => x.textContent || '').join('\n');
-      const whole = scripts || (document.documentElement ? (document.documentElement.innerHTML || '') : '');
-      const ui = whole.search(/\buser\s*=\s*\{/);
-      if (ui >= 0) {
-        const chunk = whole.slice(ui, ui + 6000);
-        const am = chunk.match(/"ac_num"\s*:\s*(\d+)/) || chunk.match(/\bac_num\s*[:=]\s*(\d+)/);
-        if (am) take(am[1], 'ac_num');
-      }
-    } catch (_) {}
-    /* 2) 成对文案（旧版 / 其他页面版式）：「全站通过 / 尝试：68 / 120」「通过 58 / 尝试 120」 */
-    if (passed == null) {
-      const pairRes = [
-        /(?:全站|累计)?\s*(?:通过(?:题目数?|题数)?|AC(?:题目数?|题数)?)\s*[:：]?\s*(\d+)\s*(?:题)?\s*(?:[/／|｜]|·)\s*(?:总?尝试(?:题目数?|题数)?|已尝试|尝试)\s*[:：]?\s*(\d+)/,
-        /(?:全站)?\s*通过\s*[/／]\s*(?:总?尝试|尝试)\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)/,
-        /(\d+)\s*[/／]\s*(\d+)\s*(?:题)?\s*(?:通过|AC)\s*[/／·|]\s*(?:总?尝试|尝试)/
-      ];
-      for (const re of pairRes) { const m = compact.match(re); if (m) { take(m[1], 'pair'); break; } }
+    /* 所属用户名：标题「novice - 用户 - Liuser's OJ」或卡片里的 .user-admin */
+    let username = '';
+    const title = clean(document.title || '');
+    const tm = title.match(/^(.+?)\s*-\s*(?:用户|个人主页|主页)\s*-/);
+    if (tm && !/\s/.test(tm[1])) username = tm[1];
+    const card = document.getElementById('user_card') || document.querySelector('#user-card, .user-card');
+    if (!username && card) {
+      const ua = card.querySelector('.user-admin');
+      const t = clean(ua ? ua.textContent : '');
+      if (t && !/\s/.test(t)) username = t;
     }
-    /* 3) 标签 + 数值块（Semantic UI .statistic 等）：「全站通过」在数值旁边，且同一块里没有「尝试 / 提交」 */
+    /* 1) 个人主页卡片内「已通过 N 题」 */
+    if (card) {
+      const m = clean(card.textContent).match(/已通过\s*(?:了)?\s*(\d+)\s*题/);
+      if (m) take(m[1], 'card');
+    }
+    /* 2) 整页正文里的「已通过 N 题」（只读渲染后的正文，不读 <script> 里的登录账号对象） */
+    if (passed == null) {
+      const m = bodyText.match(/已通过\s*(?:了)?\s*(\d+)\s*题/);
+      if (m) take(m[1], 'text');
+    }
+    /* 3) 统计块（Semantic UI .statistic 等）：标签「全站通过」旁边的数值 */
     if (passed == null && document.body) {
       const labelKind = t => {
         const s = String(t || '').replace(/\s+/g, '');
@@ -520,20 +525,18 @@
         if (vals.length === 1) { take(vals[0], 'block'); break; }
       }
     }
-    /* 4) 整页文本兜底：只在带明确统计口径的文案后取数，避免误抓提交记录里的普通数字 */
+    /* 4) 旧版成对文案（通过 / 尝试）：只取通过数 */
     if (passed == null) {
-      const reP = [
-        /已通过\s*(?:了)?\s*(\d+)\s*题/,
-        /(?:全站|累计)\s*(?:通过|AC)(?:题目数?|题数|数)?\s*[:：]?\s*(\d+)/,
-        /已?通过(?:题目数?|题数|题目)\s*[:：]?\s*(\d+)/,
-        /通过数量\s*[:：]?\s*(\d+)/,
-        /(?:^|[\s　])通过\s*[:：]\s*(\d+)/,
-        /Passed\s*[:：]?\s*(\d+)/i
+      const pairRes = [
+        /(?:全站|累计)?\s*(?:通过(?:题目数?|题数)?|AC(?:题目数?|题数)?)\s*[:：]?\s*(\d+)\s*(?:题)?\s*(?:[/／|｜]|·)\s*(?:总?尝试(?:题目数?|题数)?|已尝试|尝试)\s*[:：]?\s*(\d+)/,
+        /(?:全站)?\s*通过\s*[/／]\s*(?:总?尝试|尝试)\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)/,
+        /(\d+)\s*[/／]\s*(\d+)\s*(?:题)?\s*(?:通过|AC)\s*[/／·|]\s*(?:总?尝试|尝试)/
       ];
-      for (const re of reP) { const m = compact.match(re); if (m) { take(m[1], 'text'); break; } }
+      for (const re of pairRes) { const m = bodyText.match(re); if (m) { take(m[1], 'pair'); break; } }
     }
+    if (!username) return fail('未识别个人主页所属账号，未采用该页数据');
     if (passed == null) return fail('未从 OJ 个人主页解析出全站通过题数');
-    return Object.assign({}, b, { ok: true, mode: 'user_profile', passed, raw: raw.join(' | ') });
+    return Object.assign({}, b, { ok: true, mode: 'user_profile', username, passed, raw: raw.join(' | ') });
   }
 
   const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem,
