@@ -847,9 +847,8 @@ button.cd-kpi-btn:disabled{opacity:.65;cursor:default;transform:none}
 .pi-stat-link:active{background:#f3f7fe}
 .pi-empty-line{border-top:1px solid var(--line-soft);padding-top:7px;padding-bottom:8px}
 
-/* ---------- 更新进度：仅由更新条幅按钮与设置页主按钮承担，版本角标保持稳定 ---------- */
-.mini.brand.progressing{background-color:#31607f;background-image:linear-gradient(90deg,#3b82f6,#0d9488);background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
-.upd-banner button.progressing{background-color:rgba(37,99,235,.28);background-image:linear-gradient(90deg,#3b82f6,#0d9488);background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;min-width:86px;text-align:center;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
+/* ---------- 更新按钮：所有入口共用 .upd-action，进度底色填充与百分比完全一致 ---------- */
+.upd-action.progressing{background-color:rgba(37,99,235,.28);background-image:linear-gradient(90deg,#3b82f6,#0d9488);background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;text-align:center;min-width:86px;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
 .appsub{display:flex;align-items:center;gap:8px;margin-top:1px;min-height:20px;font-size:11px;color:var(--sub);line-height:1.4}
 .appsub #upd-last-check{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .appsub .link-btn.sm{flex:none;padding:2px 4px;font-size:11px;font-weight:650;color:var(--primary)}

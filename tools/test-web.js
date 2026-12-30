@@ -1744,14 +1744,14 @@ const server = http.createServer((req, res) => {
     assert(s35b.reqs.length > 0 && s35b.reqs.every(u => /[?&]_t=\d+&_r=/.test(u))
       && s35b.st.message.includes('发现新版本') && s35b.st.state === 'available',
       '设置页版本按钮同样绕过缓存检查更新，手动检查不再自动下载 ' + JSON.stringify({reqs:s35b.reqs.length, state:s35b.st.state, msg:s35b.st.message}));
-    assert(s35b.label === '下载并安装' && !s35b.sep, '发现新版本后主按钮变为「下载并安装」，不再有独立下载按钮 ' + JSON.stringify({label:s35b.label, sep:s35b.sep}));
+    assert(s35b.label === '立即更新' && !s35b.sep, '发现新版本后主按钮与顶部条幅统一为「立即更新」，不再有独立下载按钮 ' + JSON.stringify({label:s35b.label, sep:s35b.sep}));
     const rc35 = await ev(`const b=document.querySelector('#upd-recheck'); return {exists:!!b, text:(b?.textContent||'').trim(), disabled:!!b?.disabled, fn:typeof b?.onclick, last:document.querySelector('#upd-last-check')?.textContent||''};`);
     assert(rc35.exists && rc35.text === '重新检查' && !rc35.disabled && rc35.fn === 'function' && /^上次检查 [0-9][0-9]:[0-9][0-9]$/.test(rc35.last),
       '关于与更新卡常驻「重新检查」次按钮并显示上次检查时间（主按钮为下载并安装时仍可重查） ' + JSON.stringify(rc35));
     await ev(`window.__manifestReqs=[]; document.querySelector('#upd-recheck').click(); return true;`);
     await wait(`window.__manifestReqs.length > 0 && window.__YS.Updater.getStatus().state !== 'checking'`, '点重新检查完成联网核对', 60);
-    assert(await ev(`return window.__YS.Updater.getStatus().state === 'available' && document.querySelector('#upd-check').textContent === '下载并安装' && window.__manifestReqs.every(u => /[?&]_t=\\d+&_r=/.test(u))`),
-      '点「重新检查」强制刷新清单（带防缓存参数），有更新时保持「下载并安装」');
+    assert(await ev(`return window.__YS.Updater.getStatus().state === 'available' && document.querySelector('#upd-check').textContent === '立即更新' && window.__manifestReqs.every(u => /[?&]_t=\\d+&_r=/.test(u))`),
+      '点「重新检查」强制刷新清单（带防缓存参数），有更新时保持「立即更新」');
     const pr35 = await ev(`const u=window.__YS.Updater; u._debugSet({state:'downloading',mirror:'测试镜像',percent:42,message:'正在下载更新…'});
       const badge=document.querySelector('#ver-badge'), btn=document.querySelector('#upd-check'), go=document.querySelector('#update-banner [data-upd="go"]'), hero=document.querySelector('#set-hero-ver');
       return {badge:badge.textContent, bcls:badge.className, bp:badge.style.getPropertyValue('--upd-p'),
@@ -1760,10 +1760,10 @@ const server = http.createServer((req, res) => {
         hero:hero?hero.textContent:'', hcls:hero?hero.className:''};`);
     assert(/^v\d+\.\d+\.\d+$/.test(pr35.badge) && !/updating/.test(pr35.bcls) && !pr35.bp && !/更新|待安装/.test(pr35.hero||''),
       '下载中顶栏版本角标与设置页版本标识保持版本号不变，不再变成重复进度条 ' + JSON.stringify({badge:pr35.badge, cls:pr35.bcls, p:pr35.bp, hero:pr35.hero}));
-    assert(pr35.btn === '下载中 42%' && /progressing/.test(pr35.btncls) && pr35.bp2 === '42%',
-      '设置页主按钮同步底色填充与百分比 ' + JSON.stringify({btn:pr35.btn, cls:pr35.btncls, p:pr35.bp2}));
-    assert(pr35.go === '下载中 42%' && /progressing/.test(pr35.gcls) && pr35.gp === '42%',
-      '顶部更新横幅「立即更新」按钮同步底色填充与百分比 ' + JSON.stringify({go:pr35.go, cls:pr35.gcls, p:pr35.gp}));
+    assert(pr35.btn === '下载中 42%' && /upd-action/.test(pr35.btncls) && /progressing/.test(pr35.btncls) && pr35.bp2 === '42%',
+      '设置页主按钮共用 .upd-action，同步底色填充与百分比 ' + JSON.stringify({btn:pr35.btn, cls:pr35.btncls, p:pr35.bp2}));
+    assert(pr35.go === '下载中 42%' && /upd-action/.test(pr35.gcls) && /progressing/.test(pr35.gcls) && pr35.gp === '42%',
+      '顶部更新横幅按钮共用 .upd-action，同步底色填充与百分比 ' + JSON.stringify({go:pr35.go, cls:pr35.gcls, p:pr35.gp}));
     const ri35 = await ev(`return (async()=>{ const u=window.__YS.Updater;
       u._debugSet({state:'ready-install',mirror:'',percent:100,message:'安装包已下载并校验通过'});
       const label=document.querySelector('#upd-check').textContent;
@@ -2905,6 +2905,59 @@ const server = http.createServer((req, res) => {
         btn:btn?btn.textContent:'', bp2:btn?btn.style.getPropertyValue('--upd-p'):'', local:window.__YS.Updater.localVersion()};`);
     assert(dl45.badge === 'v' + dl45.local && !/updating/.test(dl45.bcls) && !dl45.bp && dl45.go === '下载中 42%' && dl45.gp === '42%' && dl45.btn === '下载中 42%' && dl45.bp2 === '42%',
       '下载中版本角标不再变成进度条，进度与百分比只在更新条幅按钮和设置页主按钮显示 ' + JSON.stringify(dl45));
+
+    console.log('46. 更新按钮统一组件：两处入口文案 / 进度 / 点击语义一致');
+    await ev(`window.__updPair = () => {
+      const snap = el => el ? {t:el.textContent, title:el.title, cls:el.className, busy:el.getAttribute('aria-busy'),
+        p:el.style.getPropertyValue('--upd-p'), fn:typeof el.onclick,
+        bg:getComputedStyle(el).backgroundImage, bs:getComputedStyle(el).backgroundSize,
+        color:getComputedStyle(el).color, op:getComputedStyle(el).opacity} : null;
+      return {n:document.querySelectorAll('.upd-action').length,
+        go:snap(document.querySelector('#update-banner [data-upd="go"]')),
+        btn:snap(document.querySelector('#upd-check'))};
+    }; localStorage.removeItem('signin_update_dismiss'); window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:'发现新版本 v9.9.9'}); return true;`);
+    const u46a = await ev(`return window.__updPair();`);
+    assert(u46a.n === 2 && u46a.go.t === '立即更新' && u46a.btn.t === '立即更新'
+      && u46a.go.title === u46a.btn.title && u46a.go.fn === 'function' && u46a.btn.fn === 'function'
+      && !/progressing/.test(u46a.go.cls) && !/progressing/.test(u46a.btn.cls),
+      '发现新版本时条幅与设置页主按钮同属 .upd-action，文案 / 提示 / 可点击状态完全一致 ' + JSON.stringify(u46a));
+    const u46b = await ev(`const u=window.__YS.Updater, out={};
+      u._debugSet({state:'checking',mirror:'',percent:0,message:'正在检查版本…'}); out.checking=window.__updPair();
+      u._debugSet({state:'downloading',mirror:'测试镜像',percent:42,message:'正在下载更新…'}); out.dl42=window.__updPair();
+      u._debugSet({state:'downloading',mirror:'测试镜像',percent:68,message:'正在下载更新…'}); out.dl68=window.__updPair();
+      u._debugSet({state:'ready-install',mirror:'',percent:100,message:'安装包已下载并校验通过'}); out.ready=window.__updPair();
+      u._debugSet({state:'done',mirror:'',percent:100,message:'已调起系统安装'}); out.done=window.__updPair();
+      return out;`);
+    assert(u46b.checking.go.t === '检查中…' && u46b.checking.go.t === u46b.checking.btn.t
+      && u46b.checking.go.busy === 'true' && u46b.checking.go.busy === u46b.checking.btn.busy,
+      '检查中两处按钮文案与忙碌态一致 ' + JSON.stringify({go:u46b.checking.go.t, busy:u46b.checking.go.busy}));
+    assert(u46b.dl42.go.t === '下载中 42%' && u46b.dl42.go.t === u46b.dl42.btn.t
+      && u46b.dl42.go.p === '42%' && u46b.dl42.go.p === u46b.dl42.btn.p
+      && u46b.dl42.go.title === u46b.dl42.btn.title
+      && u46b.dl42.go.bg === u46b.dl42.btn.bg && u46b.dl42.go.bs === u46b.dl42.btn.bs
+      && u46b.dl42.go.color === u46b.dl42.btn.color && u46b.dl42.go.op === u46b.dl42.btn.op
+      && u46b.dl68.go.t === '下载中 68%' && u46b.dl68.go.t === u46b.dl68.btn.t
+      && u46b.dl68.go.p === '68%' && u46b.dl68.go.p === u46b.dl68.btn.p,
+      '下载中两处按钮进度文案、百分比、底色填充与提示完全一致并同步递增 ' + JSON.stringify({t42:u46b.dl42.go.t, bs:u46b.dl42.go.bs, op:u46b.dl42.go.op, t68:u46b.dl68.go.t}));
+    assert(u46b.ready.go.t === '继续安装' && u46b.ready.go.t === u46b.ready.btn.t
+      && u46b.done.go.t === '检查更新' && u46b.done.go.t === u46b.done.btn.t,
+      '待安装与完成后两处按钮文案仍完全一致 ' + JSON.stringify({ready:u46b.ready.go.t, done:u46b.done.go.t}));
+    const click46 = await ev(`return (async()=>{
+      const toasts=[]; const orig=window.__YS.U.toast; window.__YS.U.toast=m=>toasts.push(m);
+      window.__YS.Updater._debugSet({state:'downloading',mirror:'测试镜像',percent:42,message:'正在下载更新…'});
+      document.querySelector('#update-banner [data-upd="go"]').click();
+      document.querySelector('#upd-check').click();
+      window.__YS.U.toast=orig;
+      return toasts;
+    })()`);
+    assert(click46.length === 2 && click46.every(m => m === '正在下载更新，请稍候'),
+      '下载中点击两处更新按钮反馈一致（均提示「正在下载更新，请稍候」） ' + JSON.stringify(click46));
+    if (process.env.SHOT) {
+      await ev(`window.__YS.Updater._debugSet({state:'downloading',mirror:'测试镜像',percent:68,message:'正在下载更新…'}); window.scrollTo(0,0); return true;`);
+      await takeShot('update-progress-banner');
+      await ev(`document.querySelector('#upd-check').scrollIntoView({block:'center'}); return true;`);
+      await takeShot('update-progress-settings');
+    }
     await ev(`localStorage.setItem('signin_update_dismiss','9.9.9'); window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); return true;`);
 
     /* 清理测试数据 + 恢复状态 */

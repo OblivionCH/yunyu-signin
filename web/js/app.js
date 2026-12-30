@@ -2335,7 +2335,7 @@
           <div class="appver">v${ver} · <span id="upd-status-text">未检查</span></div>
           <div class="appsub"><span id="upd-last-check"></span><button type="button" class="link-btn sm" id="upd-recheck" title="强制联网重新检查是否有更新版本">重新检查</button></div>
         </div>
-        <button class="mini brand" type="button" id="upd-check">检查更新</button>
+        <button class="mini brand upd-action" type="button" id="upd-check">检查更新</button>
       </div>
       <div id="updater-body"></div>
       <details class="set-fold" id="about-fold">

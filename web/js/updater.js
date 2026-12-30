@@ -364,10 +364,8 @@
       pctEl.textContent = status.percent + '%';
       barEl.style.width = status.percent + '%';
       if (msgEl) msgEl.textContent = (status.message || '') + (status.mirror ? ' · ' + status.mirror : '');
-      /* 顶栏角标 / 横幅按钮 / 主按钮同步显示百分比与底色填充 */
-      renderBadge();
-      syncMainBtn();
-      syncBannerProgress();
+      /* 所有更新按钮同步百分比与底色填充（顶栏角标保持稳定版本号） */
+      syncUpdateButtons();
       return;
     }
     render();
@@ -465,31 +463,52 @@
     render();
   }
 
-  function syncBannerProgress() {
-    const go = document.querySelector('#update-banner [data-upd="go"]');
-    if (!go) return;
+  /* 更新按钮单一语义：所有入口（顶部更新条幅 / 设置页主按钮）共用同一份
+   * 「状态 → 文案 / 进度 / 点击行为」映射，位置只决定样式尺寸（.upd-action）。 */
+  function updateAction() {
     const dl = status.state === 'downloading';
     const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
-    go.classList.toggle('progressing', dl);
-    if (dl) {
-      go.textContent = `下载中 ${pct}%`;
-      go.style.setProperty('--upd-p', pct + '%');
-    } else {
-      go.textContent = status.state === 'ready-install' ? '继续安装' : '立即更新';
-      go.style.removeProperty('--upd-p');
+    if (status.state === 'checking') {
+      return { label: '检查中…', title: '正在检查更新', busy: true,
+        onClick: () => global.U && global.U.toast('正在检查更新…') };
     }
-    go.onclick = () => {
-      if (status.state === 'downloading') return;
-      if (status.state === 'ready-install') installCached(); else download(false);
-    };
+    if (dl) {
+      return { label: `下载中 ${pct}%`, title: status.message || '正在下载', busy: true, pct,
+        onClick: () => global.U && global.U.toast('正在下载更新，请稍候') };
+    }
+    if (status.state === 'ready-install') {
+      return { label: '继续安装', title: '安装已下载并校验通过的更新包', busy: false,
+        onClick: () => installCached() };
+    }
+    if (status.state === 'done') {
+      return { label: '检查更新', title: '点击检查更新', busy: false,
+        onClick: () => check(false) };
+    }
+    if (isNewer(current)) {
+      return { label: '立即更新', title: `下载并安装 v${(current && current.version) || ''}`, busy: false,
+        onClick: () => download(false) };
+    }
+    return { label: '检查更新', title: '点击检查更新', busy: false,
+      onClick: () => check(false) };
+  }
+  function syncUpdateButtons() {
+    const a = updateAction();
+    document.querySelectorAll('.upd-action').forEach(el => {
+      el.textContent = a.label;
+      el.title = a.title;
+      el.setAttribute('aria-busy', a.busy ? 'true' : 'false');
+      el.classList.toggle('progressing', a.pct != null);
+      if (a.pct != null) el.style.setProperty('--upd-p', a.pct + '%');
+      else el.style.removeProperty('--upd-p');
+      el.onclick = a.onClick;
+    });
   }
   function renderBanner() {
     const el = document.getElementById('update-banner');
     if (!el) return;
     if (!isNewer(current) || isDismissed()) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="upd-banner"><span>发现新版本 <b>v${esc(current.version)}</b></span>
-      <span class="upd-banner-actions"><button data-upd="go">立即更新</button><button data-upd="close" title="忽略此版本">✕</button></span></div>`;
-    syncBannerProgress();
+      <span class="upd-banner-actions"><button class="upd-action" data-upd="go">立即更新</button><button data-upd="close" title="忽略此版本">✕</button></span></div>`;
     el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); renderBadge(); };
   }
 
@@ -515,44 +534,7 @@
     }
   }
 
-  /* 主按钮单一入口（关于与更新卡右侧）：
-   * 初始「检查更新」→ 检查中发现新版本变「下载并安装」→ 下载中显示百分比与底色填充 → 待安装变「继续安装」→ 完成后回到「检查更新」。
-   * 发现新版本/待安装时主按钮不再是「检查更新」，「重新检查」由下方常驻次按钮提供（见 syncRecheck）。 */
-  function syncMainBtn() {
-    const el = document.getElementById('upd-check');
-    if (!el) return;
-    const newer = isNewer(current);
-    const dl = status.state === 'downloading';
-    const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
-    let label, act, title;
-    if (status.state === 'checking') {
-      label = '检查中…'; title = '正在检查更新';
-      act = () => global.U && global.U.toast('正在检查更新…');
-    } else if (dl) {
-      label = `下载中 ${pct}%`; title = status.message || '正在下载';
-      act = () => global.U && global.U.toast(status.message || '正在下载更新…');
-    } else if (status.state === 'ready-install') {
-      label = '继续安装'; title = '安装已下载并校验通过的更新包';
-      act = () => installCached();
-    } else if (status.state === 'done') {
-      label = '检查更新'; title = '点击检查更新';
-      act = () => check(false);
-    } else if (newer) {
-      label = '下载并安装'; title = `下载并安装 v${(current && current.version) || ''}`;
-      act = () => download(false);
-    } else {
-      label = '检查更新'; title = '点击检查更新';
-      act = () => check(false);
-    }
-    el.textContent = label;
-    el.title = title;
-    el.classList.toggle('busy', status.state === 'checking' || dl);
-    el.classList.toggle('progressing', dl);
-    if (dl) el.style.setProperty('--upd-p', pct + '%'); else el.style.removeProperty('--upd-p');
-    el.onclick = act;
-  }
-
-  /* 常驻「重新检查」次按钮：无论主按钮当前是「下载并安装 / 继续安装 / 检查更新」，都能强制联网重查；
+  /* 常驻「重新检查」次按钮：无论更新按钮当前是「立即更新 / 继续安装 / 检查更新」，都能强制联网重查；
    * 只由用户点击触发，不做后台静默复查。 */
   function syncRecheck() {
     const btn = document.getElementById('upd-recheck');
@@ -580,7 +562,7 @@
   function render() {
     renderBadge();
     renderBanner();
-    syncMainBtn();
+    syncUpdateButtons();
     syncRecheck();
     const body = document.getElementById('updater-body');
     if (!body) return;
