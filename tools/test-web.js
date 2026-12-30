@@ -86,7 +86,8 @@ const server = http.createServer((req, res) => {
     const send = (method, params = {}) => new Promise(res => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
     await send('Runtime.enable');
     const ev = async expr => {
-      const r = await send('Runtime.evaluate', { expression: `(()=>{${expr}})()`, returnByValue: true, awaitPromise: true });
+      /* 包装为 async IIFE：表达式内的 await / 异步 IIFE 才会被真正等待，否则是发射后不管 */
+      const r = await send('Runtime.evaluate', { expression: `(async()=>{${expr}})()`, returnByValue: true, awaitPromise: true });
       if (r.result.exceptionDetails) throw new Error('JS 异常: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text) + ' | 表达式: ' + String(expr).slice(0, 160));
       return r.result.result.value;
     };
@@ -313,7 +314,7 @@ const server = http.createServer((req, res) => {
     console.log('9. 备份与恢复');
     const snap = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
     assert(JSON.parse(snap).format === 'yunyu-signin-backup' && JSON.parse(snap).students.length === 4, '全量备份包含全部数据');
-    await ev(`(async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap)})); window.__YS.render(); })()`);
+    await ev(`return (async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap)})); window.__YS.render(); })()`);
     await sleep(200);
     assert(await ev(`return window.__YS.DB.state.students.length===4 && window.__YS.DB.state.attendance.length===4`), '备份恢复完整');
 
@@ -412,7 +413,7 @@ const server = http.createServer((req, res) => {
     const snap2 = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
     const s2 = JSON.parse(snap2);
     assert(s2.ojClasses.length === 1 && s2.ojMembers.length === 3 && s2.ojRanks.length === 3, '全量备份包含班级号/成员/排行榜快照');
-    await ev(`(async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap2)})); window.__YS.render(); })()`);
+    await ev(`return (async()=>{ await window.__YS.DB.clearAll(); await window.__YS.DB.importSnapshot(JSON.parse(${JSON.stringify(snap2)})); window.__YS.render(); })()`);
     await sleep(200);
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojHomeworks.length===10`), '恢复后 OJ 数据完整');
 
@@ -1637,7 +1638,7 @@ const server = http.createServer((req, res) => {
     assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 3, '旧版题面缓存（pv<3）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
 
     console.log('35. 顶栏版本号角标 / 主动检查绕过缓存 / 设置页分组布局');
-    await ev(`(async()=>{
+    await ev(`return (async()=>{
       /* 第 26 组改过原生版本与清单地址：复原到当前包版本，再验证主动检查 */
       window.UPDATER_CONFIG.manifestDeadline = 10000;
       window.UPDATER_CONFIG.checkOnStart = false;
@@ -1710,6 +1711,43 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return (document.querySelector('#upd-check')?.textContent || '').includes('下载中')`), '下载中主按钮实时显示百分比');
     await ev(`window.__YS.Updater._debugSet({state:'done',mirror:'',percent:100,message:'下载校验通过，已调起系统安装'}); return true;`);
     assert(await ev(`return document.querySelector('#upd-check')?.textContent === '检查更新'`), '下载/安装完成后主按钮恢复「检查更新」');
+
+    console.log('36. 点当前班级 chip 弹详情 / 编辑与删除班级（级联删除）');
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    assert(await ev(`return !!document.querySelector('#class-bar .chip.active')`), '班级栏存在当前班级 chip');
+    await ev(`document.querySelector('#class-bar .chip.active').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="del-class"]')`, '点当前班级 chip 弹班级详情');
+    const cd36 = await ev(`const m=document.querySelector('.modal'); return {title:m.querySelector('h3').textContent, edit:!!m.querySelector('[data-act="edit-class"]'), del:!!m.querySelector('[data-act="del-class"]'), logs:(m.textContent||'').includes('最近同步记录')};`);
+    assert(cd36.title.includes('班级详情') && cd36.edit && cd36.del, '班级详情弹窗含编辑与删除班级入口 ' + JSON.stringify(cd36));
+    await ev(`document.querySelector('.modal [data-act="edit-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal #c-oj')`, '编辑班级弹窗');
+    assert(await ev(`return (document.querySelector('.modal #c-oj').value || '').length > 0 && document.querySelector('.modal h3').textContent.includes('编辑班级')`), '编辑班级复用建班表单且班号已预填');
+    await ev(`window.__YS.U.closeModal(); return true;`);
+
+    /* 造临时班级与全链数据 → 走 UI 删除 → 验证级联 */
+    const mk36 = await ev(`return (async()=>{ const D=window.__YS.DB; const t=Date.now();
+      await D.put('classes',{id:'cls_t36',name:'测试删除班',ojClassNo:'999',createdAt:t});
+      await D.put('students',{id:'stu_t36',classId:'cls_t36',name:'测试生',status:'在读',createdAt:t});
+      await D.put('sessions',{id:'ses_t36',classId:'cls_t36',date:'2026-12-30',course:'测试课',status:'finished',rosterSnapshot:['stu_t36'],createdAt:t});
+      await D.put('attendance',{key:'ses_t36:stu_t36',sessionId:'ses_t36',studentId:'stu_t36',status:'present',markType:'normal',createdAt:t});
+      await D.put('performance',{key:'ses_t36:stu_t36',sessionId:'ses_t36',studentId:'stu_t36',tags:[],score:'',createdAt:t});
+      await D.put('ojClasses',{id:'999',localClassId:'cls_t36',createdAt:t});
+      await D.put('ojHomeworks',{id:'hw_t36',classNo:'999',hwName:'测试作业',createdAt:t});
+      await D.put('ojRanks',{key:'hw_t36:t',hwId:'hw_t36',classNo:'999',name:'x',account:'t',score:100,createdAt:t});
+      await D.put('ojMembers',{key:'999:t',classNo:'999',ojUsername:'t',name:'x',createdAt:t});
+      for (let i=0;i<20;i++){ if (D.state.classes.some(c=>c.id==='cls_t36') && D.state.students.some(x=>x.id==='stu_t36') && D.state.ojHomeworks.some(h=>h.id==='hw_t36')) break; await new Promise(r=>setTimeout(r,100)); }
+      return {cls:D.state.classes.some(c=>c.id==='cls_t36'), stu:D.state.students.some(x=>x.id==='stu_t36'), ses:D.state.sessions.some(x=>x.id==='ses_t36'), att:D.state.attendance.some(x=>x.key==='ses_t36:stu_t36'), hw:D.state.ojHomeworks.some(h=>h.id==='hw_t36'), rank:D.state.ojRanks.some(x=>x.key==='hw_t36:t'), mem:D.state.ojMembers.some(x=>x.key==='999:t'), ojb:D.state.ojClasses.some(x=>x.id==='999')}; })()`);
+    assert(mk36.cls && mk36.stu && mk36.ses && mk36.att && mk36.hw && mk36.rank && mk36.mem && mk36.ojb, '临时班级与全链数据就绪 ' + JSON.stringify(mk36));
+    await ev(`return (async()=>{ const D=window.__YS.DB; D.state.ui.activeClassId='cls_t36'; D.state.ui.ojClassNo='999'; await D.saveUi(); window.__YS.render(); document.querySelector('#class-bar .chip.active').click(); return true; })()`);
+    await wait(`document.querySelector('.modal [data-act="del-class"]')`, '临时班级详情弹窗');
+    await ev(`document.querySelector('.modal [data-act="del-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '删除班级确认弹窗');
+    const delTxt = await ev(`return {txt:document.querySelector('.modal').textContent, stu:window.__YS.DB.state.students.filter(x=>x.classId==='cls_t36').length, ses:window.__YS.DB.state.sessions.filter(x=>x.classId==='cls_t36').length, hws:window.__YS.DB.state.ojHomeworks.filter(x=>String(x.classNo)==='999').length};`);
+    assert(delTxt.txt.includes('学生 1 人') && delTxt.txt.includes('课次 1 次') && delTxt.txt.includes('快照 1 项'), '删除确认弹窗列明影响面（学生 / 课次 / 快照数量）' + JSON.stringify({txt:String(delTxt.txt).slice(0,200), stu:delTxt.stu, ses:delTxt.ses, hws:delTxt.hws}));
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await sleep(250);
+    const gone = await ev(`return {c:!window.__YS.DB.state.classes.some(x=>x.id==='cls_t36'), s:!window.__YS.DB.state.students.some(x=>x.id==='stu_t36'), se:!window.__YS.DB.state.sessions.some(x=>x.id==='ses_t36'), a:!window.__YS.DB.state.attendance.some(x=>x.key==='ses_t36:stu_t36'), p:!window.__YS.DB.state.performance.some(x=>x.key==='ses_t36:stu_t36'), oj:!window.__YS.DB.state.ojClasses.some(x=>x.id==='999'), hw:!window.__YS.DB.state.ojHomeworks.some(x=>x.id==='hw_t36'), r:!window.__YS.DB.state.ojRanks.some(x=>x.key==='hw_t36:t'), m:!window.__YS.DB.state.ojMembers.some(x=>x.key==='999:t'), back:window.__YS.DB.state.ui.activeClassId !== 'cls_t36' && !!window.__YS.DB.state.ui.activeClassId};`);
+    assert(gone.c && gone.s && gone.se && gone.a && gone.p && gone.oj && gone.hw && gone.r && gone.m && gone.back, '删除班级级联清理全部关联数据并切回剩余班级 ' + JSON.stringify(gone));
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

@@ -1357,7 +1357,11 @@
           <span>${new Date(l.at).toLocaleString('zh-CN')} · 班号 ${U.esc(l.classNo)} · ${U.esc(l.mode)}</span>
           <span class="badge ${l.ok ? 'present' : 'absent'}">${l.ok ? '成功' : U.esc(l.reason || '失败').slice(0, 18)}</span></div>`).join('')}
       </details>` : ''}
-      ${no ? `<div class="actrow"><button class="btn danger sm" data-act="oj-del-bind" data-id="${U.esc(no)}">解绑班号</button></div>` : ''}`,
+      ${no ? `<div class="actrow"><button class="btn danger sm" data-act="oj-del-bind" data-id="${U.esc(no)}">解绑班号</button></div>` : ''}
+      <div class="actrow" style="border-top:1px dashed var(--line-soft);padding-top:10px;margin-top:2px">
+        <button class="btn secondary sm" data-act="edit-class" data-id="${U.esc(c.id)}">编辑班级</button>
+        <button class="btn danger sm" data-act="del-class" data-id="${U.esc(c.id)}">删除班级</button>
+      </div>`,
     m => { m.querySelectorAll('[data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); if (VIEW_ACT) VIEW_ACT(el); }); });
   }
   /* 拉取等异步操作完成后若班级详情弹窗开着，就地刷新数据 */
@@ -1864,7 +1868,11 @@
         await DB.saveSettings(); await DB.log('初始化', `老师署名：${name}`);
         V.tab = 'home'; V.sub = null; render();
       }
-      else if (a === 'pick-class') { S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render(); }
+      else if (a === 'pick-class') {
+        /* 再点当前班级 chip：打开班级详情（信息 / 同步记录 / 编辑 / 删除）；点其他 chip 仍是快速切换 */
+        if (id && S.ui.activeClassId === id && S.classes.some(x => x.id === id)) { openClassDetail(); return; }
+        S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render();
+      }
       else if (a === 'new-class') classForm(null);
       else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
       else if (a === 'pull-class') {
@@ -2185,6 +2193,43 @@
           }, '解绑');
       }
       else if (a === 'oj-diffs') openOjDiffs(id);
+      else if (a === 'edit-class') {
+        const c = S.classes.find(x => x.id === id); if (!c) return;
+        U.closeModal(); classForm(c);
+      }
+      else if (a === 'del-class') {
+        const c = S.classes.find(x => x.id === id); if (!c) return;
+        const stus = S.students.filter(x => x.classId === id);
+        const sess = S.sessions.filter(x => x.classId === id);
+        const no = String(c.ojClassNo || '');
+        const hws = no ? S.ojHomeworks.filter(h => String(h.classNo) === no) : [];
+        U.confirm('删除班级', `确定删除「${c.name}」？将连带删除：学生 ${stus.length} 人、签到课次 ${sess.length} 次（含签到与表现记录）${no ? `、OJ 绑定与作业快照 ${hws.length} 项` : ''}。该操作不可恢复，重要数据请先在设置页导出备份。`,
+          async () => {
+            const sids = new Set(sess.map(x => x.id));
+            for (const x of sess) await DB.del('sessions', x.id);
+            for (const x of S.attendance.filter(x => sids.has(x.sessionId))) await DB.del('attendance', x.key);
+            for (const x of S.performance.filter(x => sids.has(x.sessionId))) await DB.del('performance', x.key);
+            for (const x of stus) await DB.del('students', x.id);
+            if (no) {
+              for (const x of S.ojClasses.filter(x => x.localClassId === id || x.id === no)) await DB.del('ojClasses', x.id);
+              const hwIds = new Set(hws.map(h => String(h.hwId)));
+              for (const x of hws) await DB.del('ojHomeworks', x.id);
+              for (const x of S.ojRanks.filter(x => String(x.classNo) === no || hwIds.has(String(x.hwId)))) await DB.del('ojRanks', x.key);
+              for (const x of S.ojRankHistory.filter(x => hwIds.has(String(x.hwId)))) await DB.del('ojRankHistory', x.id);
+              for (const x of S.ojMembers.filter(x => String(x.classNo) === no)) await DB.del('ojMembers', x.key);
+            }
+            await DB.del('classes', id);
+            if (S.ui.activeClassId === id) {
+              const next = S.classes[0];
+              S.ui.activeClassId = next ? next.id : '';
+              S.ui.ojClassNo = next ? String(next.ojClassNo || '') : '';
+              await DB.saveUi();
+            }
+            V.homeMsg = ''; V.ojMsg = ''; V.statsMsg = ''; V.hwSel = ''; V.sub = null; V.sid = null;
+            await DB.log('删除班级', `${c.name}（学生 ${stus.length} 人、课次 ${sess.length} 次）`);
+            U.closeModal(); U.toast('班级已删除'); render();
+          }, '确认删除');
+      }
       else if (a === 'open-export') openExportPanel();
       else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; openExportPanel(); }
       else if (a === 'ex-download') {
@@ -2279,5 +2324,5 @@
     render(); if (window.Updater) window.Updater.init();
   })
     .catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });
-  window.__YS = { DB, V, render, OJ, EX, Updater: window.Updater };
+  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater };
 })();
