@@ -222,15 +222,15 @@ textarea.input{min-height:70px;resize:vertical}
 .filter-on b{font-weight:700}
 .filter-on .link-btn{flex:none;background:#fff;padding:4px 10px;font-size:11.5px;border-radius:8px}
 .sign-hint{font-size:11.5px;color:var(--sub);margin:2px 0 6px}
-/* 底栏三按钮一行：删除 / 截图 / 完成签到（主按钮占满剩余） */
-.sign-foot{margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
-.sign-foot .foot-btn{display:inline-flex;align-items:center;justify-content:center;height:42px;border-radius:12px;white-space:nowrap;line-height:1;transition:transform .08s,filter .12s,box-shadow .15s}
+/* 底栏按钮一行等宽等高：草稿「截图 / 完成签到」，已完成「删除 / 截图 / 改签说明」 */
+.sign-foot{margin-top:14px;display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap}
+.sign-foot .foot-btn{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:42px;padding:0 8px;border-radius:12px;white-space:nowrap;line-height:1;font-size:13.5px;font-weight:650;letter-spacing:0;transition:transform .08s,filter .12s,box-shadow .15s}
 .sign-foot .foot-btn:active{transform:scale(.975);filter:brightness(.97)}
 .sign-foot .foot-btn:disabled{opacity:.45;pointer-events:none;box-shadow:none}
-.sign-foot .del-btn{flex:0 0 auto;padding:0 13px;font-size:12.5px;font-weight:650;color:var(--red);background:var(--red-soft)}
-.sign-foot .shot-btn{flex:0 0 auto;padding:0 15px;font-size:12.5px;font-weight:650;color:var(--primary);background:var(--primary-soft)}
-.sign-foot .finish-btn{flex:1 1 auto;min-width:0;padding:0 16px;font-size:14.5px;font-weight:650;letter-spacing:.5px;color:#fff;background:linear-gradient(135deg,#3b82f6,#2563eb);box-shadow:0 6px 16px rgba(37,99,235,.28)}
-.sign-foot .finish-btn.is-done{background:#fff;color:var(--primary);border:1px solid #cfe0fb;box-shadow:none;font-size:13.5px;letter-spacing:0}
+.sign-foot .del-btn{color:var(--red);background:var(--red-soft)}
+.sign-foot .shot-btn{color:var(--primary);background:var(--primary-soft)}
+.sign-foot .finish-btn{color:#fff;background:linear-gradient(135deg,#3b82f6,#2563eb);box-shadow:0 6px 16px rgba(37,99,235,.28)}
+.sign-foot .finish-btn.is-done{background:#fff;color:var(--primary);border:1px solid #cfe0fb;box-shadow:none}
 .sign-empty{text-align:center;padding:22px 8px 10px}
 .sign-empty-title{font-weight:650;font-size:15px;margin:0 0 4px;color:var(--text)}
 .sign-empty .btn-grid{max-width:300px;margin:12px auto 0}
@@ -683,7 +683,6 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
   background:var(--primary-soft);border:1px solid #d3e3ff;color:var(--primary);font-size:10px;font-weight:700;line-height:1;
   letter-spacing:.1px;white-space:nowrap;transition:background .12s,transform .08s}
 .ver-badge:active{transform:scale(.94)}
-.ver-badge.checking{color:var(--sub);background:var(--gray-soft);border-color:var(--line)}
 .ver-badge.has-update{background:var(--red-soft);color:var(--red);border-color:#f5cccc}
 .ver-badge.has-update::after{content:"";position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff}
 
@@ -848,13 +847,9 @@ button.cd-kpi-btn:disabled{opacity:.65;cursor:default;transform:none}
 .pi-stat-link:active{background:#f3f7fe}
 .pi-empty-line{border-top:1px solid var(--line-soft);padding-top:7px;padding-bottom:8px}
 
-/* ---------- 更新进度：按钮底色填充 + 百分比（顶栏角标 / 横幅按钮 / 设置页主按钮） ---------- */
-.ver-badge.updating{background-color:var(--primary-soft);background-image:linear-gradient(90deg,rgba(37,99,235,.42),rgba(13,148,136,.42));background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;border-color:#a9c9ff;color:#1546b0;min-width:62px;justify-content:center;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
-.ver-badge.done{background:var(--green-soft);color:var(--green);border-color:#bfe8cf}
-.ver-badge.done::after{display:none}
+/* ---------- 更新进度：仅由更新条幅按钮与设置页主按钮承担，版本角标保持稳定 ---------- */
 .mini.brand.progressing{background-color:#31607f;background-image:linear-gradient(90deg,#3b82f6,#0d9488);background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
 .upd-banner button.progressing{background-color:rgba(37,99,235,.28);background-image:linear-gradient(90deg,#3b82f6,#0d9488);background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;min-width:86px;text-align:center;font-variant-numeric:tabular-nums;transition:background-size .18s linear}
-.set-hero-ver.updating{background-color:rgba(255,255,255,.18);background-image:linear-gradient(90deg,rgba(255,255,255,.62),rgba(255,255,255,.42));background-repeat:no-repeat;background-size:var(--upd-p,0%) 100%;color:#fff;font-variant-numeric:tabular-nums}
 .appsub{display:flex;align-items:center;gap:8px;margin-top:1px;min-height:20px;font-size:11px;color:var(--sub);line-height:1.4}
 .appsub #upd-last-check{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .appsub .link-btn.sm{flex:none;padding:2px 4px;font-size:11px;font-weight:650;color:var(--primary)}

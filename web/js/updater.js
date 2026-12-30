@@ -493,39 +493,25 @@
     el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); renderBadge(); };
   }
 
+  /* 版本角标只做稳定的版本号标识：有更新时高亮并可点开条幅；
+   * 下载进度统一由更新条幅按钮与设置页主按钮承担，角标不再变成进度条。 */
   function renderBadge() {
     const el = document.getElementById('ver-badge');
     const local = localVersion.replace(/^v/, '');
-    const checking = status.state === 'checking';
-    const dl = status.state === 'downloading';
-    const waiting = status.state === 'done' || status.state === 'ready-install';
-    const pct = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
     const hasUpdate = isNewer(current) && !isDismissed();
     if (el) {
-      if (dl) {
-        el.textContent = `下载 ${pct}%`;
-        el.style.setProperty('--upd-p', pct + '%');
-      } else {
-        el.textContent = checking ? '检查中…' : waiting ? '待安装' : 'v' + local;
-        el.style.removeProperty('--upd-p');
-      }
-      el.classList.toggle('checking', checking);
-      el.classList.toggle('updating', dl);
-      el.classList.toggle('done', waiting);
-      el.classList.toggle('has-update', hasUpdate && !dl && !waiting);
-      el.title = dl ? `正在下载 v${(current && current.version) || ''}（${pct}%），点击查看进度`
-        : checking ? '正在检查更新'
-        : waiting ? '安装包已就绪，点击查看安装'
-        : hasUpdate ? `发现新版本 v${current.version}，点击检查并更新` : `当前 v${local}，点击检查更新`;
+      el.textContent = 'v' + local;
+      el.style.removeProperty('--upd-p');
+      el.classList.remove('checking', 'updating', 'done');
+      el.classList.toggle('has-update', hasUpdate);
+      el.title = hasUpdate ? `发现新版本 v${current.version}，点击查看更新` : `当前 v${local}，点击检查更新`;
     }
     const hero = document.getElementById('set-hero-ver');
     if (hero) {
-      hero.classList.toggle('has-update', hasUpdate && !waiting);
-      hero.classList.toggle('updating', dl);
-      hero.textContent = dl ? `正在下载 v${(current && current.version) || ''} · ${pct}%`
-        : waiting ? `v${local} · 安装包待安装`
-        : hasUpdate ? `发现新版本 v${current.version} · 点击更新` : `v${local} · 点击检查更新`;
-      if (dl) hero.style.setProperty('--upd-p', pct + '%'); else hero.style.removeProperty('--upd-p');
+      hero.classList.toggle('has-update', hasUpdate);
+      hero.classList.remove('updating');
+      hero.style.removeProperty('--upd-p');
+      hero.textContent = hasUpdate ? `v${local} · 发现新版本 v${current.version}` : `v${local} · 点击检查更新`;
     }
   }
 

@@ -13,6 +13,48 @@
   let hwJumpTimer = 0;
   let VIEW_ACT = null;
 
+  /* 子页跳转现场栈：进入子页时记下当时的页签 / 子页 / 筛选状态与滚动位置，
+   * 返回时原样恢复，避免从设置页「打开」共享盘后返回却落到设置页顶部。 */
+  const NAV_STACK = [];
+  function navSnapshot() {
+    return { tab: V.tab, sub: V.sub, sid: V.sid, sharedFile: V.sharedFile,
+      filter: V.filter, q: V.q, stuQ: V.stuQ, statsTab: V.statsTab, hwSel: V.hwSel,
+      y: window.scrollY || window.pageYOffset || 0 };
+  }
+  function pushNav() {
+    NAV_STACK.push(navSnapshot());
+    if (NAV_STACK.length > 24) NAV_STACK.shift();
+  }
+  function clearNav() { NAV_STACK.length = 0; }
+  function restoreNav(snap) {
+    if (!snap) return false;
+    Object.assign(V, { tab: snap.tab, sub: snap.sub, sid: snap.sid, sharedFile: snap.sharedFile,
+      filter: snap.filter, q: snap.q, stuQ: snap.stuQ, statsTab: snap.statsTab, hwSel: snap.hwSel });
+    render();
+    const y = Math.max(0, Number(snap.y) || 0);
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => { if (Math.abs((window.scrollY || 0) - y) > 2) window.scrollTo(0, y); });
+    return true;
+  }
+  function backFromSub(targetSub) {
+    const snap = NAV_STACK.length ? NAV_STACK.pop() : null;
+    if (snap && snap.tab === V.tab && (!targetSub || snap.sub === targetSub)) return restoreNav(snap);
+    if (snap) NAV_STACK.push(snap);
+    V.sub = targetSub || null; V.sid = null; render(); window.scrollTo(0, 0);
+    return true;
+  }
+  /* 点版本角标检查更新：发现新版本时把更新条幅滚到可视区，不用手动往上滑 */
+  function revealUpdateBanner() {
+    const b = document.getElementById('update-banner');
+    const card = b && b.querySelector('.upd-banner');
+    if (!card) return;
+    const topbar = document.getElementById('topbar');
+    const sticky = topbar ? topbar.getBoundingClientRect().height : 0;
+    const r = card.getBoundingClientRect();
+    if (r.top >= sticky - 1 && r.bottom <= window.innerHeight) return;
+    window.scrollTo(0, Math.max(0, window.scrollY + r.top - sticky - 8));
+  }
+
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const pad2 = n => String(n).padStart(2, '0');
   const dayStrOf = ts => { const d = new Date(ts); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
@@ -1341,6 +1383,7 @@
   async function openSharedFile(file) {
     if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
     if (V.sharedBusy) return;
+    if (V.sub === 'shared-list') pushNav();
     V.sharedBusy = true; U.toast('正在读取共享班级…');
     try {
       const r = await SHARE.open(file);
@@ -2615,8 +2658,8 @@
         const c = DB.activeClass(); if (!c) return;
         U.confirm('重新拉取学生名单', `将按 OJ 班级 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
       }
-      else if (a === 'open-students') { V.sub = 'students'; V.stuQ = ''; render(); }
-      else if (a === 'open-session') { V.sub = 'session'; V.sid = id; V.filter = 'all'; V.q = ''; render(); }
+      else if (a === 'open-students') { pushNav(); V.sub = 'students'; V.stuQ = ''; render(); }
+      else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
         const sid = V.sid || await ensureDraftSession();
         if (!sid) return;
@@ -2828,13 +2871,14 @@
       else if (a === 'att-profiles') { openProfilesSummary(); }
       else if (a === 'open-shared') {
         if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+        pushNav();
         V.sub = 'shared-list'; V.sharedMsg = ''; V.sharedMsgOk = true; V.sharedBusy = false;
         render();
         await refreshSharedList(false);
       }
       else if (a === 'shared-list-refresh') { await refreshSharedList(true); }
       else if (a === 'shared-open') { await openSharedFile(el.dataset.file || ''); }
-      else if (a === 'shared-back') { V.sub = 'shared-list'; V.sharedMsg = ''; V.sharedBusy = false; render(); }
+      else if (a === 'shared-back') { V.sharedMsg = ''; V.sharedBusy = false; backFromSub('shared-list'); }
       else if (a === 'shared-refresh') { await refreshSharedView(); }
       else if (a === 'shared-shot') {
         const rec = S.sharedClasses.find(x => x.file === V.sharedFile);
@@ -2994,7 +3038,7 @@
       if (V.reader) { closeReader(); return 'handled'; }
       if (S.settings.teacherName) {
         if (V.landscape) { setLandscape(false); render(); return 'handled'; }
-        if (V.sub) { V.sub = null; V.sid = null; render(); return 'handled'; }
+        if (V.sub) { backFromSub(); return 'handled'; }
         if (V.tab === 'stats' && V.statsTab === 'homework' && V.hwSel) { V.hwSel = ''; V.statsMsg = ''; render(); return 'handled'; }
         if (V.tab !== 'home') { V.tab = 'home'; V.q = ''; render(); return 'handled'; }
       }
@@ -3012,6 +3056,7 @@
   let tabSlideTimer = 0;
   function switchTab(tab, dir) {
     if (!TAB_ORDER.includes(tab)) return;
+    clearNav();
     V.tab = tab; V.sub = null; V.q = ''; V.stuQ = '';
     render();
     const view = $('#view');
@@ -3079,11 +3124,14 @@
   document.addEventListener('click', e => {
     const nav = e.target.closest('.nav-item'); if (nav) { switchTab(nav.dataset.tab); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
-    if (badge) { if (window.Updater) window.Updater.check(false); return; }
+    if (badge) {
+      if (window.Updater) Promise.resolve(window.Updater.check(false)).then(revealUpdateBanner);
+      return;
+    }
     /* 设置页开关（脱敏联系方式等）：只翻转自身状态，点「保存设置」时统一读取 */
     const sw = e.target.closest('.sw[data-sw]');
     if (sw) { const on = !sw.classList.contains('on'); sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on ? 'true' : 'false'); return; }
-    const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
+    const back = e.target.closest('#btn-back'); if (back) backFromSub();
   });
 
   /* 系统栏安全区：Android 15+ 强制边到边，网页会顶到状态栏/手势条下方。
@@ -3118,5 +3166,5 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && S.settings.teacherName) scheduleAutoSync(800);
   });
-  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync };
+  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, navDepth: () => NAV_STACK.length, clearNav };
 })();

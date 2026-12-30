@@ -1106,7 +1106,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return !!document.querySelector('.sign-foot [data-act="shot-session"]:not([disabled])') && !!document.querySelector('.sign-foot [data-act="del-session"]') && document.querySelector('.sign-foot [data-act="finish-panel"]').textContent.includes('完成签到') && !document.querySelector('.filter-row') && !document.querySelector('.act-row')`), '开始点名后底栏出现可用的截图与删除，「完成签到」在同一行；筛选行/按钮行已不在');
     const foot24 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), dis:!!b.disabled};});`);
     assert(foot24.map(b => b.t).join(',') === '删除,截图,完成签到', '底栏三按钮顺序为 删除 / 截图 / 完成签到，文案已精简');
-    assert(foot24.every(b => b.top === foot24[0].top && b.h === 42 && !b.dis) && foot24[2].w > foot24[1].w && foot24[2].w > foot24[0].w, '三按钮同一行且高度一致（42px）：完成签到为主按钮更宽，删除/截图为小按钮');
+    assert(foot24.every(b => b.top === foot24[0].top && b.h === 42 && !b.dis) && Math.max(...foot24.map(b=>b.w)) - Math.min(...foot24.map(b=>b.w)) <= 1, '三按钮同一行、等高（42px）且等宽 ' + JSON.stringify(foot24.map(b=>b.w)));
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await sleep(180);
     assert(await ev(`return document.querySelectorAll('.stu-card.present').length === 0 && document.querySelector('.stat-pill[data-key="present"] b').textContent === '0'`), '再点已到课卡片取消选中（回到未标记）');
@@ -1758,8 +1758,8 @@ const server = http.createServer((req, res) => {
         btn:btn.textContent, btncls:btn.className, bp2:btn.style.getPropertyValue('--upd-p'),
         go:go?go.textContent:'', gcls:go?go.className:'', gp:go?go.style.getPropertyValue('--upd-p'):'',
         hero:hero?hero.textContent:'', hcls:hero?hero.className:''};`);
-    assert(pr35.badge === '下载 42%' && /updating/.test(pr35.bcls) && pr35.bp === '42%',
-      '顶栏版本角标下载中显示「下载 42%」，并用 CSS 变量 --upd-p 做底色填充 ' + JSON.stringify({badge:pr35.badge, cls:pr35.bcls, p:pr35.bp}));
+    assert(/^v\d+\.\d+\.\d+$/.test(pr35.badge) && !/updating/.test(pr35.bcls) && !pr35.bp && !/更新|待安装/.test(pr35.hero||''),
+      '下载中顶栏版本角标与设置页版本标识保持版本号不变，不再变成重复进度条 ' + JSON.stringify({badge:pr35.badge, cls:pr35.bcls, p:pr35.bp, hero:pr35.hero}));
     assert(pr35.btn === '下载中 42%' && /progressing/.test(pr35.btncls) && pr35.bp2 === '42%',
       '设置页主按钮同步底色填充与百分比 ' + JSON.stringify({btn:pr35.btn, cls:pr35.btncls, p:pr35.bp2}));
     assert(pr35.go === '下载中 42%' && /progressing/.test(pr35.gcls) && pr35.gp === '42%',
@@ -2834,6 +2834,78 @@ const server = http.createServer((req, res) => {
     const nc44b = await ev(`const m=document.querySelector('.modal'); return {share:!!m.querySelector('.cd-share-card'), detail:!!m.querySelector('.cd-hd'), hw:!!m.querySelector('.cd-fold')};`);
     assert(nc44b.detail && nc44b.hw && !nc44b.share, '未配置凭证时班级详情不显示共享盘卡，其余内容正常 ' + JSON.stringify(nc44b));
     await ev(`window.__YS.U.closeModal(); window.SHARE_CONFIG = Object.assign({}, window.__cfg44Restore || window.__shareCfg43); return true;`);
+
+    console.log('45. 返回恢复跳转现场 / 签到底栏等宽 / 版本角标与更新条幅');
+    /* 45a：设置页滚到共享盘卡 → 打开共享盘 → 进入只读视图 → 逐级返回回到跳转时画面与滚动位置 */
+    await ev(`window.__YS.clearNav(); window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('#share-card').scrollIntoView({block:'center'}); return true;`);
+    await sleep(120);
+    const y45set = await ev(`return window.scrollY;`);
+    await ev(`document.querySelector('#share-card [data-act="open-shared"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='shared-list' && document.querySelectorAll('.shl-row').length >= 1`, '从设置页进入共享班级列表', 50);
+    await ev(`document.querySelector('.shl-card').scrollIntoView({block:'start'}); return true;`);
+    await sleep(80);
+    const y45list = await ev(`return window.scrollY;`);
+    await ev(`document.querySelector('.shl-row[data-file="高二2班_李老师.dat"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='shared-view' && !!document.querySelector('.shv-page-head')`, '进入共享班级只读视图', 50);
+    await ev(`document.querySelector('[data-act="shared-back"]').click(); return true;`);
+    await sleep(120);
+    const b45list = await ev(`return {sub:window.__YS.V.sub, y:window.scrollY, depth:window.__YS.navDepth()};`);
+    assert(b45list.sub === 'shared-list' && Math.abs(b45list.y - y45list) <= 4 && b45list.depth === 1,
+      '只读视图点「返回」回到共享列表并恢复列表滚动位置 ' + JSON.stringify({y0:y45list, y:b45list.y, depth:b45list.depth}));
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await sleep(120);
+    const b45set = await ev(`const r=document.querySelector('#share-card').getBoundingClientRect(); return {tab:window.__YS.V.tab, sub:window.__YS.V.sub, y:window.scrollY, depth:window.__YS.navDepth(), visible:r.top>=0&&r.bottom<=window.innerHeight};`);
+    assert(b45set.tab === 'settings' && !b45set.sub && Math.abs(b45set.y - y45set) <= 4 && b45set.visible && b45set.depth === 0,
+      '共享列表返回设置页：回到跳转时的共享盘卡位置（不再落到设置页顶部） ' + JSON.stringify({y0:y45set, y:b45set.y, visible:b45set.visible, depth:b45set.depth}));
+    /* 系统返回键同样恢复现场：设置页滚到 OJ 账号卡 → 学生档案子页 → 返回 */
+    await ev(`window.__YS.clearNav(); document.querySelector('#oj-acc-card').scrollIntoView({block:'center'}); return true;`);
+    await sleep(100);
+    const y45oj = await ev(`return window.scrollY;`);
+    await ev(`document.querySelector('#view [data-act="open-students"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='students'`, '进入学生档案子页', 40);
+    await ev(`window.scrollTo(0, 200); return true;`);
+    assert(await ev(`return window.__ysHandleBack()==='handled' && window.__YS.V.tab==='settings' && !window.__YS.V.sub && Math.abs(window.scrollY-${y45oj})<=4 && window.__YS.navDepth()===0`),
+      '系统返回键从学生档案子页回到设置页时恢复滚动位置 ' + JSON.stringify({y0:y45oj}));
+
+    /* 45b：草稿签到页姓名卡下方两按钮等宽等高 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state, Y=window.__YS;
+      await DB.put('classes', {id:'cls_t45', name:'等宽测试班', createdAt:Date.now()});
+      await DB.put('students', {id:'stu_t45', classId:'cls_t45', name:'等宽同学', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      S.ui.activeClassId='cls_t45'; await DB.saveUi();
+      Y.V.tab='home'; Y.V.sub=null; Y.render(); return true; })()`);
+    await sleep(120);
+    const foot45 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), fs:getComputedStyle(b).fontSize};});`);
+    assert(foot45.length === 2 && foot45.map(b=>b.t).join(',') === '截图,完成签到' && foot45.every(b=>b.top===foot45[0].top && b.h===42 && b.fs===foot45[0].fs) && Math.abs(foot45[0].w-foot45[1].w) <= 1,
+      '草稿签到页姓名卡下方「截图 / 完成签到」等宽等高同字号 ' + JSON.stringify(foot45));
+    if (process.env.SHOT) await takeShot('home-foot-equal');
+    await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state;
+      await DB.del('students','stu_t45'); await DB.del('classes','cls_t45');
+      S.ui.activeClassId = (window.__prevActive43 && S.classes.some(c=>c.id===window.__prevActive43)) ? window.__prevActive43 : (S.classes[0]?S.classes[0].id:'');
+      const ac=S.classes.find(c=>c.id===S.ui.activeClassId); S.ui.ojClassNo=ac?String(ac.ojClassNo||''):'';
+      await DB.saveUi(); window.__YS.render(); return true; })()`);
+    await sleep(100);
+
+    /* 45c：滚动到页面下方点版本角标，有新版本时更新条幅自动出现在可视区 */
+    await ev(`localStorage.removeItem('signin_update_dismiss'); window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); window.__YS.V.tab='settings'; window.__YS.render(); window.scrollTo(0, document.body.scrollHeight); return true;`);
+    await sleep(120);
+    const y45before = await ev(`return window.scrollY;`);
+    await ev(`document.querySelector('#ver-badge').click(); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state==='available' && !!document.querySelector('#update-banner .upd-banner')`, '点版本角标检查出 9.9.9 新版本', 80);
+    await sleep(100);
+    const ub45 = await ev(`const b=document.querySelector('#update-banner .upd-banner').getBoundingClientRect(); const t=document.getElementById('topbar').getBoundingClientRect(); return {y:window.scrollY, top:Math.round(b.top), bottom:Math.round(b.bottom), sticky:Math.round(t.height), vh:window.innerHeight};`);
+    assert(y45before > 200 && ub45.y < y45before && ub45.top >= ub45.sticky - 2 && ub45.bottom <= ub45.vh,
+      '点顶栏版本角标发现新版本时自动滚到更新条幅（无需手动下滑屏幕） ' + JSON.stringify({y0:y45before, ...ub45}));
+    if (process.env.SHOT) await takeShot('update-banner-revealed');
+
+    /* 45d：下载更新期间角标稳定显示版本号，进度只留在条幅按钮与设置页主按钮 */
+    const dl45 = await ev(`window.__YS.Updater._debugSet({state:'downloading',mirror:'测试镜像',percent:42,message:'正在下载更新…'});
+      const badge=document.querySelector('#ver-badge'), go=document.querySelector('#update-banner [data-upd="go"]'), btn=document.querySelector('#upd-check');
+      return {badge:badge.textContent, bcls:badge.className, bp:badge.style.getPropertyValue('--upd-p'),
+        go:go?go.textContent:'', gp:go?go.style.getPropertyValue('--upd-p'):'',
+        btn:btn?btn.textContent:'', bp2:btn?btn.style.getPropertyValue('--upd-p'):'', local:window.__YS.Updater.localVersion()};`);
+    assert(dl45.badge === 'v' + dl45.local && !/updating/.test(dl45.bcls) && !dl45.bp && dl45.go === '下载中 42%' && dl45.gp === '42%' && dl45.btn === '下载中 42%' && dl45.bp2 === '42%',
+      '下载中版本角标不再变成进度条，进度与百分比只在更新条幅按钮和设置页主按钮显示 ' + JSON.stringify(dl45));
+    await ev(`localStorage.setItem('signin_update_dismiss','9.9.9'); window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); return true;`);
 
     /* 清理测试数据 + 恢复状态 */
     await ev(`return (async()=>{
