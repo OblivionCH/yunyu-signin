@@ -469,6 +469,8 @@
     }
   }
 
+  /* 关于与更新卡：approw 常驻（版本号 + 检查更新按钮），updater-body 只在有内容时出现
+   * （新版本说明 / 下载进度 / 错误信息），平时不占屏；镜像与更新源收进「高级设置」折叠。 */
   function render() {
     renderBadge();
     renderBanner();
@@ -477,7 +479,18 @@
     const local = localVersion.replace(/^v/, '');
     const newer = isNewer(current);
     const source = current ? (current._source || '').replace(/^https?:\/\//, '').split(/[/?]/)[0] : '';
-    let html = `<div class="upd-row"><span>当前版本</span><b>v${esc(local)}</b></div>`;
+    const statusEl = document.getElementById('upd-status-text');
+    if (statusEl) {
+      const txt = status.state === 'checking' ? '检查中…'
+        : status.state === 'downloading' ? `下载中 ${status.percent}%`
+        : status.state === 'done' ? '已下载'
+        : status.state === 'ready-install' ? '待安装'
+        : status.state === 'error' ? (newer ? '下载失败' : '检查失败')
+        : newer ? `新版本 v${current && current.version}` : (status.message || '未检查');
+      statusEl.textContent = txt;
+      statusEl.classList.toggle('has-update', newer && !isDismissed());
+    }
+    let html = '';
     if (current && newer) {
       html += `<div class="upd-card"><div class="upd-card-head"><b>发现新版本 v${esc(current.version)}</b>
         ${source ? `<small>${esc(source)}</small>` : ''}</div>
@@ -486,18 +499,19 @@
     if (status.state === 'downloading') {
       html += `<div class="upd-row"><span id="upd-msg">${esc(status.message)}${status.mirror ? ' · ' + esc(status.mirror) : ''}</span><b id="upd-pct">${status.percent}%</b></div>
         <div class="upd-progress"><div id="upd-bar" style="width:${status.percent}%"></div></div>`;
-    } else if (status.message) {
+    } else if (status.state === 'error' || status.state === 'ready-install') {
       html += `<p class="muted small">${esc(status.message)}</p>`;
     }
     const primary = status.state === 'downloading' ? '' :
       status.state === 'ready-install' ? '<button class="btn" id="upd-install">继续安装</button>' :
       newer ? '<button class="btn" id="upd-download">下载并安装</button>' : '';
-    html += `<div class="btn-grid" style="margin-top:8px"><button class="btn secondary" id="upd-check">检查更新</button>${primary}</div>
-      <label class="check-line"><input type="checkbox" id="upd-auto" ${autoEnabled() ? 'checked' : ''}><span>自动检查并下载新版本</span></label>`;
+    if (primary) html += `<div class="btn-grid" style="margin-top:8px">${primary}</div>`;
 
     const mirrors = getMirrors();
-    html += `<details class="upd-adv"><summary>高级设置（GitHub 镜像与更新源）</summary>
+    html += `<details class="set-fold upd-adv" id="upd-adv">
+      <summary><span>高级设置</span><small>下载镜像 · 更新源</small><i class="chev"></i></summary>
       <p class="muted small">APK 只走 GitHub 镜像下载，不走 github.com 直链；镜像自动测速切换并校验 SHA-256。</p>
+      <label class="check-line"><input type="checkbox" id="upd-auto" ${autoEnabled() ? 'checked' : ''}><span>自动检查并下载新版本</span></label>
       <div class="mirror-list">${mirrors.map((m, i) =>
         `<div class="mirror-item"><i class="${isMirrorAvailable(m) ? '' : 'bad'}"></i><span title="${esc(m.url)}">${esc(m.name || '镜像')} · ${esc(m.url)}</span><button data-del="${i}" title="移除">✕</button></div>`
       ).join('')}</div>

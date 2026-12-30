@@ -1107,6 +1107,16 @@ const server = http.createServer((req, res) => {
     assert(ap.c.present === 3 && ap.c.leave === 1 && ap.c.unmarked === 0 && ap.toast.includes('已全选：2 人记为到课'), '「全选」只把未标记的 2 人（丙、丁）记为到课，已请假的乙同学保持不变');
     assert(ap.cells.join(',') === 'present:3,unmarked:0,leave:1,absent:0', '全选后统计格实时更新为 已到 3 / 请假 1');
 
+    /* 全选后按钮切换为「取消」：一键把已选「到课」恢复为未标记，异常状态不变 */
+    const cb = await ev(`return {t:document.querySelector('.sign-tools [data-act="all-cancel"]')?.textContent.trim(), gone:!document.querySelector('.sign-tools [data-act="all-present"]')};`);
+    assert(cb.t === '取消' && cb.gone, '全员标记后「全选」按钮切换为「取消」');
+    await ev(`document.querySelector('.sign-tools [data-act="all-cancel"]').click(); return true;`);
+    await wait(`document.querySelector('.stat-pill[data-key="unmarked"] b').textContent === '3'`, '取消全选恢复未标记', 60);
+    const ac = await ev(`const DB=window.__YS.DB; const sid=DB.state.sessions.find(s=>s.classId==='cls_ui_rev').id; const st=DB.classStudents('cls_ui_rev'); const c={present:0,leave:0,unmarked:0}; st.forEach(s=>{const a=DB.attOf(sid,s.id); const k=a?.status||'unmarked'; c[k]=(c[k]||0)+1;}); return {c, toast:document.querySelector('#toast-root').textContent, btn:document.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim()};`);
+    assert(ac.c.present === 0 && ac.c.leave === 1 && ac.c.unmarked === 3 && ac.toast.includes('已取消：3 人恢复未标记') && ac.btn === '全选', '「取消」把 3 个到课恢复为未标记，请假保持不变，按钮切回「全选」');
+    await ev(`document.querySelector('.sign-tools [data-act="all-present"]').click(); return true;`);
+    await wait(`document.querySelector('.stat-pill[data-key="unmarked"] b').textContent === '0'`, '重新全选后继续完成签到', 60);
+
     /* 完成签到：按钮在学生卡片下方，与截图同一行 */
     await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-ok]') && document.querySelector('.modal').textContent.includes('全部学生已标记')`, '完成签到确认弹窗');
@@ -1522,12 +1532,12 @@ const server = http.createServer((req, res) => {
 
     await ev(`window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
     await sleep(120);
-    const st0 = await ev(`return {txt:document.querySelector('#oj-cache-stat')?.textContent.replace(/\\s+/g,' '), stat:window.__YS.OJ.readerCacheStats()}`);
+    const st0 = await ev(`return {txt:document.querySelector('#oj-cache-card .srow-s')?.textContent.replace(/\\s+/g,' '), stat:window.__YS.OJ.readerCacheStats()}`);
     assert(st0.stat.problem === 1 && st0.stat.code === 2 && st0.txt.includes('共 3 条'), '设置页显示题面与代码缓存条数与体积 ' + JSON.stringify(st0));
     if (process.env.SHOT) { await ev(`document.querySelector('#oj-cache-card').scrollIntoView({block:'center'}); return true;`); await takeShot('settings-cache'); }
     await ev(`document.querySelector('[data-act="cache-clear"][data-kind="problem"]').click(); return true;`);
     await wait(`window.__YS.OJ.readerCacheStats().problem===0`, '清除题面缓存', 30);
-    assert(await ev(`return window.__YS.OJ.readerCacheStats().code===2 && document.querySelector('#oj-cache-stat').textContent.includes('共 2 条')`), '清除题面缓存不影响代码缓存');
+    assert(await ev(`return window.__YS.OJ.readerCacheStats().code===2 && document.querySelector('#oj-cache-card .srow-s').textContent.includes('共 2 条')`), '清除题面缓存不影响代码缓存');
     await ev(`document.querySelector('[data-act="cache-clear"][data-kind="code"]').click(); return true;`);
     await wait(`window.__YS.OJ.readerCacheStats().total===0`, '清除代码缓存', 30);
     await ev(`window.__YS.V.tab='stats'; window.__YS.V.statsTab='homework'; window.__YS.V.hwSel='9001'; window.__YS.V.probSel=''; window.__YS.render(); return true;`);
@@ -1648,8 +1658,26 @@ const server = http.createServer((req, res) => {
       cards:document.querySelectorAll('.set-card').length, updater:!!document.querySelector('#updater-body'),
       ojAcc:!!document.querySelector('#oj-acc-card'), cache:!!document.querySelector('#oj-cache-card'),
       hasUpdate:document.querySelector('#set-hero-ver')?.classList.contains('has-update')};`);
-    assert(s35.hero && s35.groups === 3 && s35.cards === 7 && s35.icons === 7 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
-      '设置页重排为分组 + 图标徽章卡片布局，保留原有功能入口 ' + JSON.stringify(s35));
+    assert(s35.hero && s35.groups === 3 && s35.cards === 6 && s35.icons === 6 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
+      '设置页重排为分组 + 图标徽章卡片布局（检查更新并入「关于与更新」），保留原有功能入口 ' + JSON.stringify(s35));
+    const s35c = await ev(`return {mode:!!document.querySelector('#se-mode'), more:!!document.querySelector('#se-more'),
+      subjectInMore:!!document.querySelector('#se-more #se-subject'), sw:!!document.querySelector('#se-mask.sw'),
+      nameRow:!!document.querySelector('#se-name')?.closest('.srow'), adv:!!document.querySelector('#oj-adv'),
+      noInAdv:!!document.querySelector('#oj-adv #se-oj-no'), linkHint:!!document.querySelector('#oj-adv .set-hint .link'),
+      saveOjInAdv:!!document.querySelector('#oj-adv [data-act="save-oj"]'),
+      rows:document.querySelectorAll('.set-card .srow').length,
+      rowActs:[...document.querySelectorAll('.set-card .srow .link-btn')].map(b=>b.dataset.act),
+      approw:!!document.querySelector('.approw #upd-check'), mini:!!document.querySelector('.mini.brand'),
+      stat:document.querySelector('#upd-status-text')?.textContent};`);
+    assert(!s35c.mode && s35c.more && s35c.subjectInMore && s35c.sw && s35c.nameRow && s35c.adv && s35c.noInAdv
+      && s35c.linkHint && s35c.saveOjInAdv && s35c.rows >= 5
+      && s35c.rowActs.join(',') === 'cache-clear,cache-clear,open-students,backup,restore,wipe'
+      && s35c.approw && s35c.mini && (s35c.stat || '').length > 0,
+      '设置页行式布局：教师姓名一行、更多折叠收科目/教学点、脱敏开关、默认点名模式下拉已删、OJ 高级折叠含班号与班级链接示例、数据按钮行化、关于与更新合并 ' + JSON.stringify(s35c));
+    const swOn = await ev(`document.querySelector('#se-mask').click(); return document.querySelector('#se-mask').classList.contains('on');`);
+    await ev(`document.querySelector('[data-act="save-settings"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return window.__YS.DB.state.settings.maskPhone === ${swOn} && !!document.querySelector('#se-mask')`), '脱敏开关翻转并随「保存设置」落库');
     if (process.env.SHOT) {
       await ev(`window.scrollTo(0,0); return true;`);
       await takeShot('settings-redesign');

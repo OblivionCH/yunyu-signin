@@ -247,10 +247,17 @@
     if (V.filter === 'all') return '';
     return `<div class="filter-on"><span>已筛选：<b>${FILTER_LABEL[V.filter] || ''}</b>${V.q ? ' + 搜索' : ''}（${shown} 人）</span><button type="button" class="link-btn sm" data-act="session-filter" data-key="all">显示全部</button></div>`;
   }
-  function signSearchHtml(finished) {
+  function signSearchHtml(finished, sid) {
+    /* 全员都已标记（无「未标记」）时按钮切换为「取消」：一键把已选「到课」恢复为未标记 */
+    const s = sid ? DB.sessionOf(sid) : null;
+    const allMarked = !!s && !finished && s.rosterSnapshot.length > 0 &&
+      s.rosterSnapshot.every(id => (DB.attOf(sid, id)?.status || 'unmarked') !== 'unmarked');
+    const allBtn = finished ? '' : allMarked
+      ? '<button type="button" class="btn secondary sm all-btn" data-act="all-cancel" title="把所有已选「到课」恢复为未标记；请假/旷课等异常状态不变">取消</button>'
+      : '<button type="button" class="btn secondary sm all-btn" data-act="all-present" title="把所有未标记的学生记为到课；已标记请假/旷课/迟到等异常状态的不变">全选</button>';
     return `<div class="sign-tools">
       <div class="sign-search"><input class="input" id="ss-q" placeholder="搜索姓名 / OJ 账号 / 电话" value="${U.esc(V.q)}"></div>
-      ${finished ? '' : '<button type="button" class="btn secondary sm all-btn" data-act="all-present" title="把所有未标记的学生记为到课；已标记请假/旷课/迟到等异常状态的不变">全选</button>'}
+      ${allBtn}
     </div>`;
   }
   function signRows(rows, sid) {
@@ -336,9 +343,6 @@
         startedAt: Date.now(), finishedAt: 0, rosterSnapshot: stus.map(x => x.id), unmarkedPolicy: '' };
       await DB.put('sessions', s); await DB.log('开始点名', `${s.course} ${s.date}`);
       V.sid = s.id;
-      if (S.settings.defaultMode === 'allPresent') {
-        for (const stuid of s.rosterSnapshot) await setStatus(s.id, stuid, 'present', { markType: 'normal' });
-      }
       return s.id;
     })();
     try { return await draftPromise; } finally { draftPromise = null; }
@@ -463,7 +467,7 @@
       ${statFilterHtml(k, V.filter)}
       <div class="progress"><i style="width:${s.rosterSnapshot.length ? Math.round(marked / s.rosterSnapshot.length * 100) : 0}%"></i></div>
       ${filterOnHtml(rows.length)}
-      ${signSearchHtml(finished)}
+      ${signSearchHtml(finished, sid)}
       <p class="sign-hint">${hint}</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => {
@@ -655,6 +659,23 @@
       n++;
     }
     if (n) await DB.log('全选到课', `${s.course} ${s.date}：未标记的 ${n} 人记为到课`);
+    return n;
+  }
+
+  /* 取消全选：把所有「到课」恢复为未标记（请假/旷课/迟到等异常状态不变） */
+  async function unmarkAllPresent(sid) {
+    const s = DB.sessionOf(sid);
+    if (!s || s.status !== 'in_progress') return 0;
+    let n = 0;
+    for (const stuid of s.rosterSnapshot) {
+      const prev = DB.attOf(sid, stuid);
+      if (!prev || prev.status !== 'present') continue;
+      const key = sid + ':' + stuid;
+      await DB.put('attendance', { key, sessionId: sid, studentId: stuid, status: 'unmarked', markType: 'undo',
+        markedAt: Date.now(), lateMinutes: '', leaveType: '', leaveReason: '', recorder: S.settings.teacherName, modifiedAt: Date.now() });
+      n++;
+    }
+    if (n) await DB.log('取消全选', `${s.course} ${s.date}：${n} 人到课恢复为未标记`);
     return n;
   }
 
@@ -1549,6 +1570,15 @@
     const link = s.ojClassTemplate ? (s.ojBaseUrl || '').replace(/\/$/, '') + s.ojClassTemplate.replace('{class_id}', c?.ojClassNo || '') : '';
     const ver = U.esc((window.Updater && window.Updater.localVersion) ? window.Updater.localVersion() : ((window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || ''));
     const cache = OJ.readerCacheStats();
+    const advInputs = `
+      <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
+      <label class="label">我的班级列表模板（选班用）</label><input class="input" id="se-oj-teams" value="${U.esc(s.ojTeamsTemplate || DB.DEFAULT_SETTINGS.ojTeamsTemplate)}" placeholder="/teamsnew">
+      <label class="label">班级页模板（{class_id}）</label><input class="input" id="se-oj-class" value="${U.esc(s.ojClassTemplate)}" placeholder="/teamnew/{class_id}">
+      <label class="label">班级作业列表模板（{class_id} / {page}）</label><input class="input" id="se-oj-hws" value="${U.esc(s.ojClassHomeworksTemplate)}" placeholder="/teamnew/{class_id}/homeworks?page={page}">
+      <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
+      <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
+      <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
+      <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">`;
     return `<div class="settings-wrap">
     <div class="set-hero">
       <div class="set-hero-t">设置</div>
@@ -1557,58 +1587,72 @@
     </div>
     <div class="set-group">教学设置</div>
     ${setCard('', 'teacher', '', '老师署名与偏好', '', `
-      <label class="label">老师姓名 *</label><input class="input" id="se-name" value="${U.esc(s.teacherName)}">
-      <div class="form-grid">
-        <div><label class="label">任教科目</label><input class="input" id="se-subject" value="${U.esc(s.subject)}"></div>
-        <div><label class="label">教学点 / 学校</label><input class="input" id="se-site" value="${U.esc(s.site)}"></div>
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">教师姓名</div><div class="srow-s">署名与点名记录使用</div></div>
+        <input class="input srow-in" id="se-name" value="${U.esc(s.teacherName)}" placeholder="必填">
       </div>
-      <label class="label">默认点名模式</label><select class="input" id="se-mode">
-        <option value="single" ${s.defaultMode === 'single' ? 'selected' : ''}>逐个点名（点姓名表示已到）</option>
-        <option value="allPresent" ${s.defaultMode === 'allPresent' ? 'selected' : ''}>一开始自动全选到课 + 只标例外</option>
-      </select>
-      <label class="check-line"><input type="checkbox" id="se-mask" ${s.maskPhone ? 'checked' : ''}><span>列表默认脱敏联系方式</span></label>
-      <button class="btn block" data-act="save-settings">保存设置</button>`)}
-    <div class="set-group">OJ 联动与本机档案</div>
-    ${setCard('oj-acc-card', 'link', '', 'OJ 班级号联动', ' <span class="badge present">已启用</span>', `
-      <p class="muted small">可保存多个 OJ 账号凭证，切换账号时直接换用对应登录态，无需重复登录（含安全验证）。当前使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；创建班级时可从该账号在 OJ 创建的班级里直接点选。</p>
-      ${ojAccountListHtml()}
-      <button class="btn secondary sm" style="margin-top:10px" data-act="oj-add-account">＋ 添加账号</button>
-      <details class="more-opt">
-        <summary>高级：站点与链接模板</summary>
-        <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
-        <label class="label">我的班级列表模板（选班用）</label><input class="input" id="se-oj-teams" value="${U.esc(s.ojTeamsTemplate || DB.DEFAULT_SETTINGS.ojTeamsTemplate)}" placeholder="/teamsnew">
-        <label class="label">班级页模板（{class_id}）</label><input class="input" id="se-oj-class" value="${U.esc(s.ojClassTemplate)}" placeholder="/teamnew/{class_id}">
-        <label class="label">班级作业列表模板（{class_id} / {page}）</label><input class="input" id="se-oj-hws" value="${U.esc(s.ojClassHomeworksTemplate)}" placeholder="/teamnew/{class_id}/homeworks?page={page}">
-        <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
-        <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
-        <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
-        <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">脱敏联系方式</div><div class="srow-s">学生列表默认隐藏中间四位</div></div>
+        <button type="button" class="sw${s.maskPhone ? ' on' : ''}" id="se-mask" role="switch" aria-checked="${s.maskPhone}" aria-label="列表默认脱敏联系方式" data-sw="mask"></button>
+      </div>
+      <details class="set-fold" id="se-more">
+        <summary><span>更多</span><small>任教科目 · 教学点 / 学校</small><i class="chev"></i></summary>
+        <div class="form-grid">
+          <div><label class="label">任教科目</label><input class="input" id="se-subject" value="${U.esc(s.subject)}"></div>
+          <div><label class="label">教学点 / 学校</label><input class="input" id="se-site" value="${U.esc(s.site)}"></div>
+        </div>
       </details>
-      <label class="label">当前本机班级的 OJ 班级号</label><input class="input" id="se-oj-no" value="${U.esc(c?.ojClassNo || '')}" placeholder="例如：306">
-      <button class="btn secondary block" style="margin-top:10px" data-act="save-oj">保存 OJ 配置</button>
-      ${link ? `<div class="divider"></div><div class="muted small">拼出的班级链接：<br><span class="link">${U.esc(link)}</span></div>
-        <button class="btn outline sm" style="margin-top:8px" data-act="copy-link">复制链接</button>` : ''}`)}
+      <div class="actrow"><button class="btn sm" data-act="save-settings">保存设置</button></div>`)}
+    <div class="set-group">OJ 联动与本机档案</div>
+    ${setCard('oj-acc-card', 'link', '', 'OJ 班级号联动', '', `
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">OJ 账号凭证</div><div class="srow-s">当前 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b> · 多账号可切换登录态，无需重复验证</div></div>
+        <button class="btn secondary sm" data-act="oj-add-account">＋ 添加账号</button>
+      </div>
+      ${ojAccountListHtml()}
+      <details class="set-fold" id="oj-adv">
+        <summary><span>高级设置</span><small>站点 · 链接模板 · 班号 · 班级链接示例</small><i class="chev"></i></summary>
+        ${advInputs}
+        <label class="label">当前本机班级的 OJ 班级号</label><input class="input" id="se-oj-no" value="${U.esc(c?.ojClassNo || '')}" placeholder="例如：306">
+        ${link ? `<p class="set-hint">班级链接示例：<span class="link">${U.esc(link)}</span><button type="button" class="link-btn sm" data-act="copy-link">复制</button></p>` : ''}
+        <div class="actrow"><button class="btn secondary sm" data-act="save-oj">保存 OJ 配置</button></div>
+      </details>`)}
     ${setCard('oj-cache-card', 'db', 'teal', '题面与代码缓存', '', `
-      <p class="muted small">已读题面与提交代码保存在本机，重复查看直接读缓存、不再访问 OJ；点阅读页右上角「刷新」才联网更新。</p>
-      <div class="cache-stat set-stat" id="oj-cache-stat"><span>本机缓存</span><span>共 <b>${cache.total}</b> 条 · 题面 ${cache.problem} / 代码 ${cache.code} · 约 ${cache.kb} KB</span></div>
-      <div class="btn-grid">
-        <button class="btn secondary sm" data-act="cache-clear" data-kind="problem">清除题面缓存</button>
-        <button class="btn secondary sm" data-act="cache-clear" data-kind="code">清除代码缓存</button>
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">本机缓存</div><div class="srow-s">共 <b>${cache.total}</b> 条 · 题面 ${cache.problem} / 代码 ${cache.code} · 约 ${cache.kb} KB；重复查看不访问 OJ，阅读页「刷新」才联网更新</div></div>
+        <button class="link-btn sm" data-act="cache-clear" data-kind="problem">清题面</button>
+        <button class="link-btn sm" data-act="cache-clear" data-kind="code">清代码</button>
       </div>`)}
     ${setCard('', 'users', 'teal', '本机学生档案', '', `
-      <p class="muted small">管理当前班级名单：新增学生、导入 Excel、导出花名册。点名页的学生卡片也可直接编辑档案或删除学生。</p>
-      <button class="btn secondary sm" data-act="open-students">打开学生档案</button>`)}
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">学生名单</div><div class="srow-s">新增学生 · 导入 Excel · 导出花名册；点名页卡片也可直接编辑</div></div>
+        <button class="link-btn" data-act="open-students">打开 ›</button>
+      </div>`)}
     <div class="set-group">数据与软件</div>
     ${setCard('', 'shield', '', '备份与恢复', '', `
-      <p class="muted small">上次备份：${s.lastBackupAt || '从未备份'}。单机数据不会自动上传，换机或升级前请务必导出备份。</p>
-      <div class="btn-grid"><button class="btn teal" data-act="backup">导出全量备份</button>
-        <button class="btn outline" data-act="restore">从备份恢复</button></div>
-      <div class="set-danger"><button class="btn danger sm" data-act="wipe">清空本机全部数据</button></div>`)}
-    ${setCard('upd-card', 'refresh', '', '检查更新', '', `
-      <p class="muted small">版本清单与安装包托管在 GitHub Release，每次检查都会绕过缓存联网核对；下载走内置 GitHub 镜像并校验 SHA-256。</p>
-      <div id="updater-body"><p class="muted small">正在初始化…</p></div>`)}
-    ${setCard('', 'shield', '', '关于', '', `
-      <p class="muted small" style="margin:0">云屿签到 v${ver} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>`)}
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">导出全量备份</div><div class="srow-s">上次备份：${s.lastBackupAt || '从未备份'} · 换机或升级前请先导出</div></div>
+        <button class="link-btn" data-act="backup">导出</button>
+      </div>
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">从备份恢复</div><div class="srow-s">覆盖本机当前全部数据</div></div>
+        <button class="link-btn" data-act="restore">恢复</button>
+      </div>
+      <div class="srow danger">
+        <div class="srow-main"><div class="srow-t">清空本机全部数据</div><div class="srow-s">不可撤销，请先导出备份</div></div>
+        <button class="link-btn danger" data-act="wipe">清空</button>
+      </div>`)}
+    ${setCard('upd-card', 'refresh', '', '关于与更新', '', `
+      <div class="approw">
+        <span class="app-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS.refresh}</svg></span>
+        <div class="appinfo">
+          <div class="appname">云屿签到</div>
+          <div class="appver">v${ver} · 单机版 + OJ 班级号联动 · <span id="upd-status-text">未检查</span></div>
+        </div>
+        <button class="mini brand" type="button" id="upd-check">检查更新</button>
+      </div>
+      <div id="updater-body"></div>
+      <p class="set-hint">数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>`)}
     </div>`;
   }
 
@@ -1861,6 +1905,13 @@
         U.toast(n ? `已全选：${n} 人记为到课` : '没有未标记的学生');
         render();
       }
+      else if (a === 'all-cancel') {
+        const sid = V.sid || await ensureDraftSession();
+        if (!sid) return;
+        const n = await unmarkAllPresent(sid);
+        U.toast(n ? `已取消：${n} 人恢复未标记` : '没有已选「到课」的学生');
+        render();
+      }
       else if (a === 'finish-panel') {
         const sid = V.sid || await ensureDraftSession();
         if (!sid) return;
@@ -2068,8 +2119,8 @@
       else if (a === 'save-settings') {
         const name = $('#se-name').value.trim(); if (!name) { U.toast('老师姓名必填'); return; }
         Object.assign(S.settings, { teacherName: name, subject: $('#se-subject').value.trim(), site: $('#se-site').value.trim(),
-          defaultMode: $('#se-mode').value, maskPhone: $('#se-mask').checked });
-        await DB.saveSettings(); await DB.log('修改设置', '老师署名与点名偏好'); U.toast('设置已保存'); render();
+          maskPhone: $('#se-mask').classList.contains('on') });
+        await DB.saveSettings(); await DB.log('修改设置', '老师署名与偏好'); U.toast('设置已保存'); render();
       }
       else if (a === 'save-oj') {
         Object.assign(S.settings, {
@@ -2203,6 +2254,9 @@
     const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
     if (badge) { if (window.Updater) window.Updater.check(false); return; }
+    /* 设置页开关（脱敏联系方式等）：只翻转自身状态，点「保存设置」时统一读取 */
+    const sw = e.target.closest('.sw[data-sw]');
+    if (sw) { const on = !sw.classList.contains('on'); sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on ? 'true' : 'false'); return; }
     const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
   });
 
