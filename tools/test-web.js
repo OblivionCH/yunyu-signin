@@ -1615,6 +1615,53 @@ const server = http.createServer((req, res) => {
     })()`);
     assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 3, '旧版题面缓存（pv<3）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
 
+    console.log('35. 顶栏版本号角标 / 主动检查绕过缓存 / 设置页分组布局');
+    await ev(`(async()=>{
+      /* 第 26 组改过原生版本与清单地址：复原到当前包版本，再验证主动检查 */
+      window.UPDATER_CONFIG.manifestDeadline = 10000;
+      window.UPDATER_CONFIG.checkOnStart = false;
+      localStorage.setItem('signin_manifest_url','http://127.0.0.1:${PORT}/__mock/version.json');
+      window.Capacitor.Plugins.SigninNative = { getVersion: async()=>({version:'2.13.3',code:36}), addListener: ()=>{}, canInstall: async()=>({allowed:false}) };
+      await window.__YS.Updater.init();
+      window.__origUpdDownload=window.__YS.Updater.download; window.__YS.Updater.download=async()=>{};
+      window.__manifestReqs=[];
+      const of=window.fetch; window.fetch=function(...a){ const u=String(a[0]&&a[0].url||a[0]||''); if(/version\\.json/.test(u)) window.__manifestReqs.push(u); return of.apply(this,a); };
+      localStorage.removeItem('signin_update_dismiss');
+      localStorage.setItem('signin_manifest_cache', JSON.stringify({at:Date.now(), data:{version:'2.0.0',code:1,apk:{name:'old.apk',sha256:'x'}}}));
+      window.__YS.render(); return true;
+    })()`);
+    await ev(`document.querySelector('#ver-badge').click(); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state !== 'checking' && window.__manifestReqs.length > 0`, '点击角标完成一次联网检查', 60);
+    const b35 = await ev(`return {
+      badge:document.querySelector('#ver-badge')?.textContent,
+      status:window.__YS.Updater.getStatus(),
+      reqs:window.__manifestReqs,
+      cached:JSON.parse(localStorage.getItem('signin_manifest_cache')||'null')?.data?.version,
+      hasUpdate:document.querySelector('#ver-badge')?.classList.contains('has-update')};`);
+    assert(b35.status.message.includes('发现新版本') && b35.cached === '9.9.9'
+      && b35.reqs.length > 0 && b35.reqs.every(u => /[?&]_t=\d+&_r=/.test(u)),
+      '点击顶栏版本角标强制联网核对并绕过旧清单缓存，全部清单请求带防缓存参数 ' + JSON.stringify({reqs:b35.reqs.length, cached:b35.cached, msg:b35.status.message}));
+    assert(b35.badge && /^v\d+\.\d+\.\d+$/.test(b35.badge) && b35.hasUpdate, '版本角标显示本机版本号，发现新版本时高亮 ' + JSON.stringify({badge:b35.badge, hasUpdate:b35.hasUpdate}));
+    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    const s35 = await ev(`return {hero:!!document.querySelector('.set-hero'), heroVer:document.querySelector('#set-hero-ver')?.textContent.trim(),
+      groups:document.querySelectorAll('.set-group').length, icons:document.querySelectorAll('.set-card .set-ico svg').length,
+      cards:document.querySelectorAll('.set-card').length, updater:!!document.querySelector('#updater-body'),
+      ojAcc:!!document.querySelector('#oj-acc-card'), cache:!!document.querySelector('#oj-cache-card'),
+      hasUpdate:document.querySelector('#set-hero-ver')?.classList.contains('has-update')};`);
+    assert(s35.hero && s35.groups === 3 && s35.cards === 7 && s35.icons === 7 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
+      '设置页重排为分组 + 图标徽章卡片布局，保留原有功能入口 ' + JSON.stringify(s35));
+    if (process.env.SHOT) {
+      await ev(`window.scrollTo(0,0); return true;`);
+      await takeShot('settings-redesign');
+    }
+    await ev(`window.__manifestReqs=[]; window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); document.querySelector('#set-hero-ver').click(); return true;`);
+    await wait(`window.__manifestReqs.length > 0 && window.__YS.Updater.getStatus().state !== 'checking'`, '设置页版本按钮触发检查', 60);
+    const s35b = await ev(`return {reqs:window.__manifestReqs, st:window.__YS.Updater.getStatus()};`);
+    assert(s35b.reqs.length > 0 && s35b.reqs.every(u => /[?&]_t=\d+&_r=/.test(u))
+      && (s35b.st.message.includes('发现新版本') || s35b.st.state === 'downloading'),
+      '设置页版本按钮同样绕过缓存检查更新 ' + JSON.stringify({reqs:s35b.reqs.length, state:s35b.st.state, msg:s35b.st.message}));
+    await ev(`window.__YS.Updater.download=window.__origUpdDownload; return true;`);
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

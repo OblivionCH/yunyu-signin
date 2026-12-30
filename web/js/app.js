@@ -82,6 +82,7 @@
     $('#topbar').classList.remove('hidden');
     $('#nav').classList.remove('hidden');
     $('#teacher-line').textContent = [S.settings.teacherName, S.settings.subject].filter(Boolean).join(' · ');
+    if (window.Updater && window.Updater.renderBadge) window.Updater.renderBadge();
     $('#btn-back').classList.toggle('hidden', !V.sub);
     renderClassBar();
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === V.tab));
@@ -1529,11 +1530,33 @@
   }
 
   /* ---------- 设置 ---------- */
+  const SET_ICONS = {
+    teacher: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5"/><path d="M16 4l4 4-7 7-4 1 1-4z"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1"/>',
+    db: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    users: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5.5"/><path d="M18 15c2 .8 3 2.2 3 4"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'
+  };
+  function setCard(id, icon, tone, title, extra, body) {
+    return `<div class="card set-card" ${id ? `id="${id}"` : ''}>
+      <div class="set-hd"><span class="set-ico ${tone || ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS[icon] || SET_ICONS.teacher}</svg></span>
+        <div class="set-hd-t"><h3 class="card-t">${title}${extra || ''}</h3></div></div>
+      <div class="set-bd">${body}</div></div>`;
+  }
   function renderSettings() {
     const s = S.settings, c = DB.activeClass();
     const link = s.ojClassTemplate ? (s.ojBaseUrl || '').replace(/\/$/, '') + s.ojClassTemplate.replace('{class_id}', c?.ojClassNo || '') : '';
-    return `<div class="card">
-      <h3 class="card-t">老师署名与偏好</h3>
+    const ver = U.esc((window.Updater && window.Updater.localVersion) ? window.Updater.localVersion() : ((window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || ''));
+    const cache = OJ.readerCacheStats();
+    return `<div class="settings-wrap">
+    <div class="set-hero">
+      <div class="set-hero-t">设置</div>
+      <div class="set-hero-s">教学偏好 · OJ 联动 · 本机数据，全部保存在本机</div>
+      <button type="button" class="set-hero-ver" id="set-hero-ver" title="点击检查更新">v${ver} · 点击检查更新</button>
+    </div>
+    <div class="set-group">教学设置</div>
+    ${setCard('', 'teacher', '', '老师署名与偏好', '', `
       <label class="label">老师姓名 *</label><input class="input" id="se-name" value="${U.esc(s.teacherName)}">
       <div class="form-grid">
         <div><label class="label">任教科目</label><input class="input" id="se-subject" value="${U.esc(s.subject)}"></div>
@@ -1544,11 +1567,10 @@
         <option value="allPresent" ${s.defaultMode === 'allPresent' ? 'selected' : ''}>一开始自动全选到课 + 只标例外</option>
       </select>
       <label class="check-line"><input type="checkbox" id="se-mask" ${s.maskPhone ? 'checked' : ''}><span>列表默认脱敏联系方式</span></label>
-      <button class="btn block" data-act="save-settings">保存设置</button>
-    </div>
-    <div class="card" id="oj-acc-card">
-      <h3 class="card-t">OJ 班级号联动 <span class="badge present">已启用</span></h3>
-      <p class="muted small" style="margin-top:0">可保存多个 OJ 账号凭证，切换账号时直接换用对应登录态，无需重复登录（含安全验证）。当前使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；创建班级时可从该账号在 OJ 创建的班级里直接点选。</p>
+      <button class="btn block" data-act="save-settings">保存设置</button>`)}
+    <div class="set-group">OJ 联动与本机档案</div>
+    ${setCard('oj-acc-card', 'link', '', 'OJ 班级号联动', ' <span class="badge present">已启用</span>', `
+      <p class="muted small">可保存多个 OJ 账号凭证，切换账号时直接换用对应登录态，无需重复登录（含安全验证）。当前使用账号 <b>${U.esc(s.ojDefaultAccount || 'novice')}</b>；创建班级时可从该账号在 OJ 创建的班级里直接点选。</p>
       ${ojAccountListHtml()}
       <button class="btn secondary sm" style="margin-top:10px" data-act="oj-add-account">＋ 添加账号</button>
       <details class="more-opt">
@@ -1565,36 +1587,29 @@
       <label class="label">当前本机班级的 OJ 班级号</label><input class="input" id="se-oj-no" value="${U.esc(c?.ojClassNo || '')}" placeholder="例如：306">
       <button class="btn secondary block" style="margin-top:10px" data-act="save-oj">保存 OJ 配置</button>
       ${link ? `<div class="divider"></div><div class="muted small">拼出的班级链接：<br><span class="link">${U.esc(link)}</span></div>
-        <button class="btn outline sm" style="margin-top:8px" data-act="copy-link">复制链接</button>` : ''}
-    </div>
-    <div class="card" id="oj-cache-card">
-      <h3 class="card-t">题面与代码缓存</h3>
-      <p class="muted small" style="margin-top:0">已读题面与提交代码保存在本机，重复查看直接读缓存、不再访问 OJ；点阅读页右上角「刷新」才联网更新。</p>
-      <div class="cache-stat" id="oj-cache-stat">共 <b>${OJ.readerCacheStats().total}</b> 条（题面 ${OJ.readerCacheStats().problem} · 代码 ${OJ.readerCacheStats().code}，约 ${OJ.readerCacheStats().kb} KB）</div>
-      <div class="btn-grid" style="margin-top:8px">
+        <button class="btn outline sm" style="margin-top:8px" data-act="copy-link">复制链接</button>` : ''}`)}
+    ${setCard('oj-cache-card', 'db', 'teal', '题面与代码缓存', '', `
+      <p class="muted small">已读题面与提交代码保存在本机，重复查看直接读缓存、不再访问 OJ；点阅读页右上角「刷新」才联网更新。</p>
+      <div class="cache-stat set-stat" id="oj-cache-stat"><span>本机缓存</span><span>共 <b>${cache.total}</b> 条 · 题面 ${cache.problem} / 代码 ${cache.code} · 约 ${cache.kb} KB</span></div>
+      <div class="btn-grid">
         <button class="btn secondary sm" data-act="cache-clear" data-kind="problem">清除题面缓存</button>
         <button class="btn secondary sm" data-act="cache-clear" data-kind="code">清除代码缓存</button>
-      </div>
-    </div>
-    <div class="card">
-      <h3 class="card-t">本机学生档案</h3>
-      <p class="muted small" style="margin-top:0">管理当前班级名单：新增学生、导入 Excel、导出花名册。点名页的学生卡片也可直接编辑档案或删除学生。</p>
-      <button class="btn secondary sm" data-act="open-students">打开学生档案</button>
-    </div>
-    <div class="card">
-      <h3 class="card-t">备份与恢复</h3>
+      </div>`)}
+    ${setCard('', 'users', 'teal', '本机学生档案', '', `
+      <p class="muted small">管理当前班级名单：新增学生、导入 Excel、导出花名册。点名页的学生卡片也可直接编辑档案或删除学生。</p>
+      <button class="btn secondary sm" data-act="open-students">打开学生档案</button>`)}
+    <div class="set-group">数据与软件</div>
+    ${setCard('', 'shield', '', '备份与恢复', '', `
       <p class="muted small">上次备份：${s.lastBackupAt || '从未备份'}。单机数据不会自动上传，换机或升级前请务必导出备份。</p>
       <div class="btn-grid"><button class="btn teal" data-act="backup">导出全量备份</button>
         <button class="btn outline" data-act="restore">从备份恢复</button></div>
-      <div class="divider"></div>
-      <button class="btn danger sm" data-act="wipe">清空本机全部数据</button>
-    </div>
-    <div class="card">
-      <h3 class="card-t">检查更新</h3>
-      <p class="muted small">版本清单与安装包托管在 GitHub Release，下载走内置 GitHub 镜像并校验 SHA-256。</p>
-      <div id="updater-body"><p class="muted small">正在初始化…</p></div>
-    </div>
-    <div class="card"><h3 class="card-t">关于</h3><p class="muted small" style="margin:0">云屿签到 v${U.esc((window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || '')} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p></div>`;
+      <div class="set-danger"><button class="btn danger sm" data-act="wipe">清空本机全部数据</button></div>`)}
+    ${setCard('upd-card', 'refresh', '', '检查更新', '', `
+      <p class="muted small">版本清单与安装包托管在 GitHub Release，每次检查都会绕过缓存联网核对；下载走内置 GitHub 镜像并校验 SHA-256。</p>
+      <div id="updater-body"><p class="muted small">正在初始化…</p></div>`)}
+    ${setCard('', 'shield', '', '关于', '', `
+      <p class="muted small" style="margin:0">云屿签到 v${ver} · 单机版 + OJ 班级号联动<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>`)}
+    </div>`;
   }
 
   async function syncClassFromHome(classRec) {
@@ -2186,6 +2201,8 @@
 
   document.addEventListener('click', e => {
     const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); return; }
+    const badge = e.target.closest('#ver-badge, #set-hero-ver');
+    if (badge) { if (window.Updater) window.Updater.check(false); return; }
     const back = e.target.closest('#btn-back'); if (back) { V.sub = null; render(); }
   });
 

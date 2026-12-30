@@ -39,6 +39,7 @@
   const store = {
     get(k, d = '') { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } },
     set(k, v) { try { localStorage.setItem(k, String(v)); } catch (_) {} },
+    remove(k) { try { localStorage.removeItem(k); } catch (_) {} },
     getJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return d; } },
     setJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
   };
@@ -74,26 +75,30 @@
     const i = t.indexOf('https://github.com');
     return i > 0 ? t.slice(0, i) : '';
   }
+  /* 所有清单地址都带唯一查询参数：时间戳 + 随机串，彻底绕开 WebView / CDN / 代理的旧清单缓存 */
+  const bustUrl = u => {
+    const s = String(u || '');
+    if (!s) return '';
+    return s + (s.includes('?') ? '&' : '?') + `_t=${Date.now()}&_r=${Math.random().toString(36).slice(2, 7)}`;
+  };
   function explicitManifest() {
     const explicit = store.get(LS_MANIFEST, '');
-    return explicit && explicit !== rawManifest() ? explicit : '';
+    return explicit && explicit !== rawManifest() ? bustUrl(explicit) : '';
   }
   function manifestSources() {
     const out = [];
-    const t = Date.now();
-    const bust = `?_t=${t}`;   /* 时间戳破除 HTTP/CDN 缓存，避免读到旧版本清单 */
-    const add = u => { if (u && !out.includes(u)) out.push(u); };
+    const add = u => { const b = bustUrl(u); if (b && !out.includes(b)) out.push(b); };
     const rawGh = `https://raw.githubusercontent.com/${repo()}/main/releases/version.json`;
     const releaseLatest = `https://github.com/${repo()}/releases/latest/download/version.json`;
     for (const m of [...(CFG.mirrors || []), ...getMirrors()]) {
       const base = mirrorBase(m && m.url);
       if (!base) continue;
-      add(base + rawGh + bust);
+      add(base + rawGh);
       add(base + releaseLatest);
     }
-    add(`https://cdn.jsdelivr.net/gh/${repo()}@main/releases/version.json${bust}`);
-    add(`https://fastly.jsdelivr.net/gh/${repo()}@main/releases/version.json${bust}`);
-    add(rawGh + bust);
+    add(`https://cdn.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
+    add(`https://fastly.jsdelivr.net/gh/${repo()}@main/releases/version.json`);
+    add(rawGh);
     return out;
   }
   function saveManifestCache(data) {
@@ -118,7 +123,7 @@
     const sources = manifestSources();
     if (!sources.length) return null;
     const perTimeout = Number(CFG.manifestTimeout) > 0 ? Number(CFG.manifestTimeout) : MANIFEST_TIMEOUT;
-    const deadline = Number(CFG.manifestDeadline) > 0 ? Number(CFG.manifestDeadline) : MANIFEST_TIMEOUT + 2500;
+    const deadline = Number(CFG.manifestDeadline) > 0 ? Number(CFG.manifestDeadline) : MANIFEST_TIMEOUT + 4000;
     return await new Promise(resolve => {
       let done = false, pending = sources.length;
       let best = null, bestSrc = '';
@@ -225,6 +230,11 @@
   async function check(silent) {
     if (silent && (status.state === 'downloading' || status.state === 'done')) return current;
     if (checking) return checking;
+    if (!silent) {
+      /* 用户主动点「检查更新」或顶栏版本角标：清掉历史清单缓存与镜像冷却，强制联网核对 */
+      store.remove(LS_CACHE);
+      failures.clear();
+    }
     checking = doCheck(silent);
     try { return await checking; } finally { checking = null; }
   }
@@ -256,18 +266,19 @@
     if (!manifest) {
       status = { state: 'error', mirror: '', percent: 0,
         message: staleGot
-          ? `版本清单来源返回的是旧版本 v${staleGot.version}（缓存未刷新），请稍后重试`
+          ? `版本清单来源返回旧版本 v${staleGot.version}（本机 v${localVersion.replace(/^v/, '')}，CDN 缓存未刷新），请稍后重试`
           : '暂时无法获取版本清单（离线或镜像不可用）' };
       render();
-      if (!silent && global.U) global.U.toast(staleGot ? '版本清单缓存过期，请稍后重试' : '无法获取版本清单');
+      if (!silent && global.U) global.U.toast(staleGot ? '版本清单缓存未刷新，请稍后重试' : '无法获取版本清单');
       return null;
     }
     manifest._source = used;
     current = manifest;
     const newer = isNewer(manifest);
+    const hhmm = new Date().toTimeString().slice(0, 5);
     status = {
       state: newer ? 'available' : 'latest', mirror: '', percent: 0,
-      message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}`
+      message: newer ? `发现新版本 v${manifest.version}${fromCache ? '（离线缓存）' : ''}` : `当前已是最新版本 v${localVersion.replace(/^v/, '')}（${hhmm} 已联网核对）`
     };
     render();
     if (newer && (silent ? autoEnabled() : true)) {
@@ -441,13 +452,31 @@
     el.querySelector('[data-upd="close"]').onclick = () => { store.set(LS_DISMISS, String(current.version)); renderBanner(); };
   }
 
+  function renderBadge() {
+    const el = document.getElementById('ver-badge');
+    if (!el) return;
+    const local = localVersion.replace(/^v/, '');
+    const checking = status.state === 'checking';
+    const hasUpdate = isNewer(current) && !isDismissed();
+    el.textContent = checking ? '检查中…' : 'v' + local;
+    el.classList.toggle('checking', checking);
+    el.classList.toggle('has-update', hasUpdate);
+    el.title = hasUpdate ? `发现新版本 v${current.version}，点击检查并更新` : `当前 v${local}，点击检查更新`;
+    const hero = document.getElementById('set-hero-ver');
+    if (hero) {
+      hero.classList.toggle('has-update', hasUpdate);
+      hero.textContent = hasUpdate ? `发现新版本 v${current.version} · 点击更新` : `v${local} · 点击检查更新`;
+    }
+  }
+
   function render() {
+    renderBadge();
     renderBanner();
     const body = document.getElementById('updater-body');
     if (!body) return;
     const local = localVersion.replace(/^v/, '');
     const newer = isNewer(current);
-    const source = current ? (current._source || '').replace(/^https?:\/\//, '').split('/')[0] : '';
+    const source = current ? (current._source || '').replace(/^https?:\/\//, '').split(/[/?]/)[0] : '';
     let html = `<div class="upd-row"><span>当前版本</span><b>v${esc(local)}</b></div>`;
     if (current && newer) {
       html += `<div class="upd-card"><div class="upd-card-head"><b>发现新版本 v${esc(current.version)}</b>
@@ -555,7 +584,8 @@
       render();
       if (CFG.checkOnStart && configured()) setTimeout(() => check(true), 1200);
     },
-    render, check, download, installCached, getMirrors,
+    render, renderBadge, check, download, installCached, getMirrors,
+    localVersion() { return localVersion.replace(/^v/, ''); },
     hasUpdate() { return isNewer(current); },
     latestVersion() { return current && current.version ? current.version : ''; },
     getStatus() { return status; },
