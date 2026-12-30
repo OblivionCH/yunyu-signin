@@ -749,3 +749,84 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .mini.brand:active{filter:brightness(.94)}
 .upd-adv{margin-top:2px}
 .mini.busy{opacity:.62;pointer-events:auto}
+
+/* ---------- 班级详情弹窗（统一弹窗布局：头像头 + 指标格 + 分组卡 + 底部操作条） ---------- */
+.cd-hd{align-items:center;margin-bottom:11px}
+.cd-hd .cd-av{background:linear-gradient(135deg,#34d399 0%,#0d9488 100%);box-shadow:0 4px 10px rgba(13,148,136,.24)}
+.cd-hd-main{flex:1;min-width:0}
+.cd-hd-main h3{margin:0;font-size:17px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-hd-main .modal-sub{margin-top:3px;gap:0}
+.cd-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.cd-kpi{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:9px 4px;border:1px solid var(--line);border-radius:13px;background:linear-gradient(180deg,#f8fbff 0%,#fff 100%);min-height:54px}
+.cd-kpi b{font-size:16px;font-weight:700;color:var(--text);line-height:1.25;letter-spacing:.2px;font-variant-numeric:tabular-nums}
+.cd-kpi b.cd-kpi-off{font-size:12.5px;font-weight:600;color:var(--sub)}
+.cd-kpi span{font-size:10.5px;color:var(--sub);line-height:1.3}
+.cd-card{margin-bottom:9px;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden}
+.cd-card-hd{display:flex;align-items:center;gap:8px;padding:9px 11px;background:linear-gradient(180deg,#f8fbff 0%,#fff 100%);border-bottom:1px solid var(--line-soft)}
+.cd-card-hd b{flex:1;min-width:0;font-size:13px;font-weight:700;color:var(--text);letter-spacing:.2px}
+.cd-ico{flex:none;width:24px;height:24px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--primary);background:var(--primary-soft)}
+.cd-ico.teal{color:var(--teal);background:var(--teal-soft)}
+.cd-ico svg{width:14px;height:14px}
+.cd-card-bd{padding:10px 11px 11px}
+.cd-banner{margin:0 0 9px}
+.cd-acts{display:flex;align-items:center;gap:8px}
+.cd-acts .btn.sm{flex:none}
+.cd-sync-btn{flex:1;min-height:38px;font-size:13.5px;border-radius:11px}
+.cd-link{display:flex;align-items:center;gap:7px;margin-top:9px;padding:7px 9px;border-radius:10px;background:#f6f9fe;border:1px solid var(--line-soft)}
+.cd-link-k{flex:none;font-size:11px;color:var(--sub)}
+.cd-link-v{flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-link .link-btn{flex:none}
+.cd-subact{display:flex;justify-content:flex-end;margin-top:5px}
+.cd-unbind{font-size:11.5px;font-weight:600;color:var(--red);padding:4px 2px;border-radius:6px}
+.cd-unbind:active{opacity:.65}
+.cd-desc{margin:0 0 6px;font-size:12px;color:var(--sub);line-height:1.55}
+.cd-label{margin:6px 0 4px}
+.cd-bind-btn{margin-top:9px;min-height:38px;font-size:13.5px;border-radius:11px}
+.cd-acc{display:flex;align-items:center;gap:9px}
+.cd-acc-txt{flex:1;min-width:0;font-size:12px;color:var(--sub);line-height:1.5}
+.cd-acc-txt b{color:var(--text)}
+.cd-acc-txt small{display:block;margin-top:1px;font-size:11px;color:var(--sub);line-height:1.4}
+.cd-acc .btn.sm{flex:none}
+.cd-logs-card{padding:0}
+.cd-fold{border-top:0;margin-top:0}
+.cd-fold > summary{padding:10px 11px;font-size:12.5px}
+.cd-fold[open] > summary{padding-bottom:6px;border-bottom:1px solid var(--line-soft)}
+.cd-logs{padding:2px 11px 8px}
+.cd-log{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line-soft);font-size:11.5px;line-height:1.4}
+.cd-log:last-child{border-bottom:0}
+.cd-log-t{flex:none;color:var(--sub);font-variant-numeric:tabular-nums}
+.cd-log-m{flex:1;min-width:0;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-log .badge{flex:none}
+.cd-foot{margin-top:12px}
+.cd-foot .btn.secondary{background:#eef2f9}
+.cd-foot .btn.danger{background:var(--red-soft)}
+
+/* ---------- 班级详情弹窗 v2：标题下链接复制 / 重拉解绑并排 / 同步记录折叠 ---------- */
+.cd-hd .cd-av{width:46px;height:46px;border-radius:15px;font-size:18px}
+.cd-title.can-copy{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cd-title.can-copy:active{opacity:.6}
+.cd-hd-link{display:flex;align-items:center;gap:6px;margin-top:3px;max-width:100%;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cd-hd-link .cd-link-v{flex:0 1 auto;min-width:0;font-size:11px;line-height:1.5}
+.cd-copy-tag{flex:none;font-size:10px;font-weight:650;color:var(--primary);background:var(--primary-soft);padding:1px 6px;border-radius:6px;line-height:1.5}
+.cd-acts .cd-unbind-btn{flex:none;min-height:38px;padding:0 14px;font-size:13px;border-radius:11px}
+.cd-acts .cd-sync-btn{min-width:0}
+.cd-log-empty{padding:4px 0 6px;font-size:11.5px;color:var(--sub);line-height:1.55}
+
+/* ---------- 学生表现弹窗：基本信息 + 作业完成比 ---------- */
+.perf-info{margin:8px 0 0;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden}
+.perf-info-base{display:flex;flex-wrap:wrap;gap:4px 18px;padding:8px 12px;border-bottom:1px solid var(--line-soft);font-size:12.5px;color:var(--text);line-height:1.5}
+.perf-info-base span{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.perf-info-base i{flex:none;font-style:normal;font-size:11px;color:var(--sub)}
+.perf-info-base b{font-weight:650;word-break:break-all}
+.perf-info-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line-soft)}
+.pi-stat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:8px 4px;background:#fff;min-height:46px}
+.pi-stat b{font-size:14.5px;font-weight:700;color:var(--text);line-height:1.3;font-variant-numeric:tabular-nums}
+.pi-stat span{font-size:10.5px;color:var(--sub);line-height:1.3}
+.pi-empty{padding:9px 12px;font-size:11.5px;color:var(--sub);line-height:1.5}
+
+/* ---------- 学生表现弹窗：全站通过/尝试读自 OJ + 刷新说明行 ---------- */
+.pi-stat-link{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pi-stat-link:active{background:#f3f7fe}
+.perf-info-note{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;padding:7px 12px 8px;border-top:1px solid var(--line-soft);font-size:11px;color:var(--sub);line-height:1.5}
+.perf-info-note .link-btn{margin-left:2px;font-size:11px}
+.pi-empty-line{border-top:1px solid var(--line-soft);padding-top:7px;padding-bottom:8px}

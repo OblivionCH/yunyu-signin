@@ -19,6 +19,7 @@ window.OJ = (() => {
     problemDetail: (hwId, probId) => tpl('ojProblemDetailTemplate', { hw_id: hwId, prob_id: probId }),
     submissions: hwId => tpl('ojSubmissionsTemplate', { hw_id: hwId }),
     rank: hwId => tpl('ojRankTemplate', { hw_id: hwId }),
+    user: userId => tpl('ojUserTemplate', { user_id: userId }),
     abs: path => !path ? '' : (/^https?:\/\//i.test(path) ? path : cleanBase() + (String(path).startsWith('/') ? '' : '/') + String(path))
   };
   const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
@@ -179,15 +180,91 @@ window.OJ = (() => {
     if (!bridge()) return { ok: false, reason: 'web_only', loggedIn: false };
     return bridge().fetch({ url: urlOf.login(), mode: 'detect', source: await ensureParser(), autoClose: false, prefillUser: prefillUser(), silent: false });
   }
-  async function fetchPage(url, mode) {
+  /* ---------- 请求总闸：所有 OJ 页面抓取统一排队、限速、日预算与熔断 ----------
+   * 站点为内网穿透 + Cerberus PoW，请求过频可能触发限流甚至封号：
+   *   1) 全局串行：同一时刻最多 1 个页面请求；
+   *   2) 间隔：自动请求 ≥3 秒/次，手动请求 ≥1.5 秒/次；
+   *   3) 日预算：自动请求当天最多 60 次（手动不计预算，但仍限速）；
+   *   4) 熔断：连续失败 3 次、登录失效或疑似限流页 → 当天暂停自动请求；
+   *   5) 失败退避：同一作业/班级请求失败后 30 分钟内不自动重试。 */
+  const reqGate = {
+    autoGapMs: 3000, manualGapMs: 1500, dailyAutoMax: 60,
+    failBreak: 3, backoffMs: 30 * 60 * 1000
+  };
+  const reqDayStr = () => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  function reqState() {
+    const s = S().settings;
+    const day = reqDayStr();
+    if (s.ojReqDay !== day) { s.ojReqDay = day; s.ojReqAuto = 0; }
+    return s;
+  }
+  function autoBlockReason() {
+    const s = reqState();
+    if (s.ojReqBlockDay === s.ojReqDay && s.ojReqBlockReason) return s.ojReqBlockReason;
+    if (Number(s.ojReqAuto || 0) >= reqGate.dailyAutoMax) return `今日自动请求已达上限（${reqGate.dailyAutoMax} 次）`;
+    return '';
+  }
+  function blockAuto(reason) {
+    const s = reqState();
+    if (s.ojReqBlockDay === s.ojReqDay && s.ojReqBlockReason) return;
+    s.ojReqBlockDay = s.ojReqDay; s.ojReqBlockReason = reason || '触发保护';
+    DB.saveSettings().catch(() => {});
+  }
+  const isRateLimited = r => !!r && r.ok === false
+    && /(429|too many requests|rate.?limit|请求(?:过于|过)?频繁|访问(?:过快|频繁)|操作(?:过于|过)?频繁)/i.test(String(r.reason || '') + ' ' + String(r.raw || '').slice(0, 3000));
+  function trackAutoResult(r) {
+    if (!r || r.code === 'AUTO_LIMIT') return;
+    const s = reqState();
+    if (r.ok !== false) {
+      if (s.ojReqFail) { s.ojReqFail = 0; DB.saveSettings().catch(() => {}); }
+      return;
+    }
+    if (isRateLimited(r)) { blockAuto('疑似触发 OJ 限流，今日已暂停自动同步'); return; }
+    if (r.isLogin || r.isVerify) return;   /* 登录失效由 fetchPage 重试后决定是否熔断 */
+    s.ojReqFail = Number(s.ojReqFail || 0) + 1;
+    if (s.ojReqFail >= reqGate.failBreak) blockAuto(`连续失败 ${s.ojReqFail} 次，今日已暂停自动同步`);
+    else DB.saveSettings().catch(() => {});
+  }
+  let reqChain = Promise.resolve();
+  let reqLastAt = 0;
+  function pacedRequest(isAuto, fn) {
+    const task = reqChain.then(async () => {
+      if (isAuto) {
+        const why = autoBlockReason();
+        if (why) return { ok: false, code: 'AUTO_LIMIT', isLimit: true, reason: why };
+        const s = reqState();
+        s.ojReqAuto = Number(s.ojReqAuto || 0) + 1;
+        DB.saveSettings().catch(() => {});
+      }
+      const gap = isAuto ? reqGate.autoGapMs : reqGate.manualGapMs;
+      const wait = reqLastAt + gap - Date.now();
+      if (wait > 0) await sleep(wait);
+      try { return await fn(); } finally { reqLastAt = Date.now(); }
+    });
+    reqChain = task.then(() => {}, () => {});
+    return task;
+  }
+  async function fetchPage(url, mode, opts = {}) {
     const b = bridge();
     if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
-    const opts = { url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true };
-    let r = await b.fetch(opts);
+    const isAuto = !!opts.auto;
+    const once = () => pacedRequest(isAuto, async () => {
+      const o = { url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true };
+      const res = await b.fetch(o);
+      if (isAuto) trackAutoResult(res);
+      return res;
+    });
+    let r = await once();
+    if (r && r.code === 'AUTO_LIMIT') return r;
     if (r && r.ok === false && (r.isLogin || r.isVerify)) {
       /* 会话 Cookie 丢失时先用已保存凭证恢复一次并重试；仍无效再要求登录 */
-      if (await restoreCurrentAccount(false)) r = await b.fetch(opts);
+      if (await restoreCurrentAccount(false)) r = await once();
+      if (r && r.code === 'AUTO_LIMIT') return r;
       if (r && r.ok === false && (r.isLogin || r.isVerify)) {
+        if (isAuto) blockAuto('OJ 登录失效，今日已暂停自动同步');
         const e = new Error('需要先在 OJ 登录页完成一次验证'); e.code = 'NEED_LOGIN'; throw e;
       }
     }
@@ -282,6 +359,9 @@ window.OJ = (() => {
       });
       if (!old) memberAdded++; else updated++;
       await DB.put('ojMembers', rec);
+      /* 网站班级名单里的「全站 AC」列 = 该账号全站累计通过题数，顺手缓存；尝试题数仍需个人主页读取 */
+      const acTxt = String(row.ac == null ? '' : row.ac).trim();
+      if (/^\d+$/.test(acTxt)) await seedUserStatsPassed(acc, row.userId || rec.userId, Number(acTxt));
     }
     // 本地有、网站无：保留并标记，不删除
     for (const old of prev) {
@@ -330,19 +410,33 @@ window.OJ = (() => {
     await DB.log('处理 OJ 名单差异', `${classNo} / ${ojUsername} → ${useSite ? '采用网站姓名' : '保留本机姓名'}`);
   }
 
-  /* ---------- 本地合并：作业列表 ---------- */
+  /* ---------- 本地合并：作业列表 ----------
+   * 只在本地没有或作业信息（名称 / 起止时间 / 描述 / 所属班）确实变化时写库，返回新增与变更的 hwId 供增量同步使用 */
   async function applyHomeworks(classNo, list) {
-    let added = 0, updated = 0;
+    const now = Date.now();
+    let added = 0, updated = 0, unchanged = 0;
+    const addedIds = [], changedIds = [];
     for (const hw of (list || [])) {
-      const old = S().ojHomeworks.find(x => x.hwId === hw.hwId);
-      await DB.put('ojHomeworks', Object.assign({}, old || {}, {
-        id: hw.hwId, hwId: hw.hwId, classNo: String(classNo), name: hw.name,
-        startTime: hw.startTime, endTime: hw.endTime, desc: hw.desc,
-        problems: (old && old.problems) || [], fetchedAt: Date.now(), ojMissing: 0
-      }));
-      if (old) updated++; else added++;
+      const old = S().ojHomeworks.find(x => String(x.hwId) === String(hw.hwId));
+      const meta = {
+        classNo: String(classNo), name: hw.name || '', startTime: hw.startTime || '',
+        endTime: hw.endTime || '', desc: hw.desc || ''
+      };
+      if (old) {
+        const changed = ['classNo', 'name', 'startTime', 'endTime', 'desc'].some(k => String(old[k] == null ? '' : old[k]) !== String(meta[k]));
+        if (!changed && !old.ojMissing) { unchanged++; continue; }
+        const endMoved = String(old.endTime == null ? '' : old.endTime) !== String(meta.endTime);
+        const patch = Object.assign({}, old, meta, { fetchedAt: now, ojMissing: 0 });
+        /* 截止时间被老师改动（如延后）：解除历史冻结，按新时间重新走进行中/收尾规则 */
+        if (endMoved) { patch.endChangedAt = now; patch.closeDoneAt = 0; patch.closeFails = 0; patch.autoFailAt = 0; patch.autoFailReason = ''; }
+        await DB.put('ojHomeworks', patch);
+        updated++; changedIds.push(String(hw.hwId));
+      } else {
+        await DB.put('ojHomeworks', Object.assign({ id: hw.hwId, hwId: hw.hwId, problems: [] }, meta, { fetchedAt: now, ojMissing: 0 }));
+        added++; addedIds.push(String(hw.hwId));
+      }
     }
-    return { added, updated, total: (list || []).length };
+    return { added, updated, unchanged, total: (list || []).length, addedIds, changedIds };
   }
 
   /* ---------- 题目信息清洗：编号（A/B/C 或 1/2…）+ 标题 ---------- */
@@ -386,18 +480,60 @@ window.OJ = (() => {
   const hwHasSnapshot = h => !!(h && (h.ranksSyncedAt || S().ojRanks.some(r => String(r.hwId) === String(h.hwId))));
 
   /* ---------- 本地合并：排行榜快照（每次作业一张完整完成情况表） ---------- */
+  /* 把题目列合并进作业记录：以题目列表页抓到的编号/标题为准，缺失的题再由排行榜列补齐 */
+  function mergeHwProblems(hw, cols) {
+    const cur = normProblemList(hw.problems || []);
+    if (cols && cols.length) {
+      hw.problems = cols.map((c, i) => {
+        const o = cur.find(x => String(x.index) === String(c.key)) || cur[i];
+        if (o) return o;
+        return normProblem({ index: c.key, label: c.label }, i + 1);
+      });
+    } else if (cur.length) hw.problems = cur;
+    return hw;
+  }
+  /* 排行榜内容指纹：用于判断本次拉取与本地快照是否完全一致（增量同步「没更新就不动」） */
+  function rankSig(rows, columns) {
+    const one = r => {
+      const acc = String((r.ojUsername != null && r.ojUsername !== '') ? r.ojUsername : (r.account || r.name || '')).trim();
+      const p = r.problems || {};
+      const pk = Object.keys(p).sort().map(k => k + '=' + String(p[k] == null ? '' : p[k]).trim()).join(',');
+      return acc + '|' + String(r.score == null ? '' : r.score).trim() + '|' + (Number(r.solved) || 0) + '|' + pk;
+    };
+    const cols = (columns || []).map(c => String(c.key) + ':' + String(c.label || '')).join(',');
+    return (rows || []).map(one).sort().join(';') + '#' + cols;
+  }
   async function applyRank(parsed, classNo) {
     const hwId = String(parsed.hwId || '');
     if (!hwId) throw new Error('排行榜缺少作业编号');
+    const rows = parsed.rows || [];
+    const cols = parsed.columns || [];
     const oldRows = S().ojRanks.filter(r => r.hwId === hwId);
+    const hw = S().ojHomeworks.find(x => String(x.hwId) === hwId);
+    const newSig = rankSig(rows, cols);
+    const oldCols = cols.length ? cols : ((oldRows[0] && oldRows[0].columns) || []);
+    let oldSig = (hw && hw.ranksSig) || '';
+    if (!oldSig && oldRows.length) oldSig = rankSig(oldRows, oldCols);
+    const now = Date.now();
+    const bound = (S().students || []).filter(s => s.ojAccount);
+    const matched = rows.filter(r => bound.some(s => s.ojAccount === r.ojUsername)).length;
+    /* 内容与上次快照完全一致：不重写快照、不追加历史、不写日志，只记下复查时间 */
+    if (oldRows.length && oldSig === newSig) {
+      if (hw) {
+        mergeHwProblems(hw, cols);
+        hw.ranksCheckedAt = now; hw.ranksSig = newSig;
+        await DB.put('ojHomeworks', hw);
+      }
+      return { userCount: rows.length, matched, unbound: Math.max(0, rows.length - matched),
+        capturedAt: (hw && hw.ranksSyncedAt) || now, checkedAt: now, unchanged: true };
+    }
+    const capturedAt = now;
     if (oldRows.length) {
       await DB.put('ojRankHistory', {
-        id: U.uid('rkh'), hwId, hwName: parsed.hwName, capturedAt: Date.now(), rows: oldRows
+        id: U.uid('rkh'), hwId, hwName: parsed.hwName, capturedAt: now, rows: oldRows
       });
       for (const r of oldRows) await DB.del('ojRanks', r.key);
     }
-    const rows = parsed.rows || [];
-    const capturedAt = Date.now();
     for (const r of rows) {
       const key = hwId + ':' + (r.ojUsername || r.name);
       await DB.put('ojRanks', {
@@ -405,31 +541,17 @@ window.OJ = (() => {
         rank: r.rank, name: r.name, account: r.ojUsername, userId: r.userId,
         score: r.score, solved: r.solved || 0, problems: r.problems || {},
         codeLinks: r.codeLinks || {},
-        columns: (parsed.columns || []).map(c => ({ key: c.key, label: c.label })),
+        columns: cols.map(c => ({ key: c.key, label: c.label })),
         capturedAt, complete: true
       });
     }
-    const hw = S().ojHomeworks.find(x => String(x.hwId) === hwId);
     if (hw) {
-      const cur = normProblemList(hw.problems || []);
-      const cols = parsed.columns || [];
-      if (cols.length) {
-        /* 以题目列表页抓到的编号/标题为准；缺失的题再由排行榜列补齐 */
-        hw.problems = cols.map((c, i) => {
-          const o = cur.find(x => String(x.index) === String(c.key)) || cur[i];
-          if (o) return o;
-          return normProblem({ index: c.key, label: c.label }, i + 1);
-        });
-      } else if (cur.length) {
-        hw.problems = cur;
-      }
-      hw.ranksSyncedAt = capturedAt;
+      mergeHwProblems(hw, cols);
+      hw.ranksSyncedAt = capturedAt; hw.ranksCheckedAt = now; hw.ranksSig = newSig;
       await DB.put('ojHomeworks', hw);
     }
-    const bound = (S().students || []).filter(s => s.ojAccount);
-    const matched = rows.filter(r => bound.some(s => s.ojAccount === r.ojUsername)).length;
     await DB.log('拉取作业排行榜', `${parsed.hwName}（${hwId}）：${rows.length} 人，匹配本机档案 ${matched} 人`);
-    return { userCount: rows.length, matched, unbound: Math.max(0, rows.length - matched), capturedAt };
+    return { userCount: rows.length, matched, unbound: Math.max(0, rows.length - matched), capturedAt, checkedAt: now, unchanged: false };
   }
 
   /* 拉取一次作业的完整离线快照：题目列表（编号+标题）→ 排行榜（每人每题完成情况） */
@@ -438,18 +560,19 @@ window.OJ = (() => {
     if (!hid) return { ok: false, stage: 'homework', reason: '缺少作业编号' };
     const hw0 = S().ojHomeworks.find(x => String(x.hwId) === hid);
     const needProblems = opts.problems !== false && (!hw0 || !hw0.problemsFetchedAt || !(hw0.problems || []).length || opts.forceProblems);
+    const auto = !!opts.auto;
     let problem = null;
     if (needProblems) {
-      const pr = await fetchPage(urlOf.problem(hid), 'homework_problem');
-      if (!pr.ok) return { ok: false, stage: 'problem', reason: pr.reason || '读取题目列表失败' };
+      const pr = await fetchPage(urlOf.problem(hid), 'homework_problem', { auto });
+      if (!pr.ok) return { ok: false, stage: 'problem', isLimit: !!pr.isLimit, reason: pr.reason || '读取题目列表失败' };
       await applyProblemMeta(id, hid, pr);
       problem = pr;
     }
-    const rk = await fetchPage(urlOf.rank(hid), 'ranklist');
-    if (!rk.ok) return { ok: false, stage: 'ranklist', reason: rk.reason || '读取排行榜失败', problem };
+    const rk = await fetchPage(urlOf.rank(hid), 'ranklist', { auto });
+    if (!rk.ok) return { ok: false, stage: 'ranklist', isLimit: !!rk.isLimit, reason: rk.reason || '读取排行榜失败', problem };
     const rankStat = await applyRank(rk, id);
     const hw = S().ojHomeworks.find(x => String(x.hwId) === hid);
-    return { ok: true, problem, rank: rk, rankStat, problems: (hw && hw.problems) || [] };
+    return { ok: true, problem, rank: rk, rankStat, unchanged: !!(rankStat && rankStat.unchanged), problems: (hw && hw.problems) || [] };
   }
 
   /* ---------- 题面与提交代码本机缓存（IndexedDB 独立 store，避免重复打开 OJ WebView） ---------- */
@@ -663,7 +786,6 @@ window.OJ = (() => {
         allHw = allHw.concat(h.homeworks);
         totalPages = Math.max(1, Number(h.totalPages) || 1);
         page++;
-        if (page <= Math.min(totalPages, 10)) await sleep(350);
       }
       hwStat = await applyHomeworks(id, allHw);
       // 3. 可选：顺带抓最新作业的完整快照（题目编号与标题 + 排行榜）
@@ -681,7 +803,10 @@ window.OJ = (() => {
     }
     const binding = S().ojClasses.find(c => c.id === id);
     if (binding) {
-      if (!opts.membersOnly) binding.homeworkCount = allHw.length || binding.homeworkCount;
+      if (!opts.membersOnly) {
+        binding.homeworkCount = allHw.length || binding.homeworkCount;
+        binding.listCheckedAt = Date.now(); binding.listFailAt = 0; binding.lastListError = '';
+      }
       binding.lastSyncAt = Date.now(); binding.status = 'ok'; binding.lastError = '';
       await DB.put('ojClasses', binding);
     }
@@ -691,17 +816,16 @@ window.OJ = (() => {
   }
 
   /* ---------- 作业列表与全部排行榜同步（统计页用） ---------- */
-  async function fetchHomeworkList(classNo) {
+  async function fetchHomeworkList(classNo, opts = {}) {
     const id = String(classNo);
     let all = [], page = 1, totalPages = 1;
     while (page <= Math.min(totalPages, 10)) {
-      const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks');
-      if (!h.ok) return { ok: false, reason: h.reason, stage: 'homeworks', page, homeworks: all };
+      const h = await fetchPage(urlOf.homeworks(id, page), 'class_homeworks', { auto: !!opts.auto });
+      if (!h.ok) return { ok: false, isLimit: !!h.isLimit, reason: h.reason, stage: 'homeworks', page, homeworks: all };
       if (!h.homeworks || !h.homeworks.length) break;
       all = all.concat(h.homeworks);
       totalPages = Math.max(1, Number(h.totalPages) || 1);
       page++;
-      if (page <= Math.min(totalPages, 10)) await sleep(300);
     }
     return { ok: true, homeworks: all };
   }
@@ -745,9 +869,10 @@ window.OJ = (() => {
         else failed.push({ hwId: h.hwId, name: h.name, reason: r.reason || '读取失败', stage: r.stage || '' });
       } catch (e) {
         if (e.code === 'NEED_LOGIN') throw e;
-        failed.push({ hwId: h.hwId, name: h.name, reason: e.message || '抓取失败' });
+        failed.push({ hwId: h.hwId, name: h.name, reason: e.message || '抓取失败', stage: '' });
+        const h2 = S().ojHomeworks.find(x => String(x.hwId) === String(h.hwId));
+        if (h2) { h2.autoFailAt = Date.now(); h2.autoFailReason = e.message || '抓取失败'; await DB.put('ojHomeworks', h2); }
       }
-      if (i < targets.length - 1) await sleep(220);
     }
     const binding = S().ojClasses.find(c => c.id === id);
     if (binding) {
@@ -760,6 +885,240 @@ window.OJ = (() => {
     }
     return { ok: true, mode, hwTotal, hws: hws.length, pending: hws.filter(h => !hwHasSnapshot(h)).length,
       listUpdated, targets: targets.length, synced, failed };
+  }
+
+  /* ---------- 自动增量同步（事件驱动 + 按作业生命周期分层 + 请求总闸） ----------
+   * 站点作业列表没有「最后更新时间 / 提交数」之类的变更标记，无法严格按条增量；
+   * 这里按作业生命周期分层，只在有价值的事件上花请求：
+   *   1. 新增作业（本地没有）→ 必拉题目列表 + 排行榜快照；
+   *   2. 进行中作业（未截止）→ 冷启动 / 回前台 / 切到统计页时复查排行榜，间隔 ≥15 分钟（仅 1 请求，题目列表已缓存则跳过）；
+   *   3. 无截止时间的长期作业 → 同上，间隔 ≥60 分钟；
+   *   4. 刚截止作业 → 截止满 10 分钟后收尾快照 1 次，失败最多重试 2 次（间隔 ≥30 分钟），之后永久冻结；
+   *   5. 历史作业（已收尾或截止超过 6 小时）→ 永不自动请求；仅当截止时间被改动（endChangedAt）才解冻复查一次；
+   *      名称 / 描述等元信息变化只更新目录，不发排行榜请求；
+   *   6. 复查到的排行榜内容与本地快照完全一致 → applyRank 不改写快照、不留历史（没更新就不动）；
+   *   7. 所有请求走 fetchPage 的统一总闸（串行 / 间隔 / 日预算 / 熔断 / 失败退避）；
+   *   8. 非当前班且本地没有进行中 / 待收尾作业时，作业列表 12 小时内不重复拉取（activeClass:false 时生效）。
+   */
+  const AUTO_OPEN_MS = 15 * 60 * 1000;            // 进行中作业复查间隔
+  const AUTO_LONG_MS = 60 * 60 * 1000;            // 无截止时间（长期作业）复查间隔
+  const AUTO_CLOSE_DELAY_MS = 10 * 60 * 1000;     // 截止后多久做收尾快照
+  const AUTO_CLOSE_WINDOW_MS = 6 * 3600 * 1000;   // 截止后多久内仍自动收尾
+  const AUTO_CLOSE_MAX_FAILS = 3;                 // 收尾失败最多尝试次数（首次 + 重试 2 次）
+  const AUTO_LIST_TTL_MS = 12 * 3600 * 1000;      // 非当前班作业列表复查间隔
+  const parseHwTime = s => {
+    const m = String(s || '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}))?)?/);
+    if (!m) return 0;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)).getTime();
+  };
+  const hwClosePending = (hw, now) => {
+    const endMs = parseHwTime(hw.endTime);
+    if (!endMs || endMs > now) return false;
+    if (now - endMs < AUTO_CLOSE_DELAY_MS) return false;
+    if (now - endMs > AUTO_CLOSE_WINDOW_MS) return false;
+    if (hw.closeDoneAt && hw.closeDoneAt >= endMs) return false;
+    if (Number(hw.closeFails || 0) >= AUTO_CLOSE_MAX_FAILS) return false;
+    if (hw.autoFailAt && now - hw.autoFailAt < reqGate.backoffMs) return false;
+    return true;
+  };
+  const hwNeedsUnfreeze = hw => !!(hw.endChangedAt && hw.endChangedAt > (hw.ranksCheckedAt || 0));
+  async function autoSyncClass(classNo, opts = {}) {
+    const id = String(classNo || '').trim();
+    if (!/^\d+$/.test(id)) throw new Error('班级号应为纯数字，例如 306');
+    const now = opts.now || Date.now();
+    const activeOnly = !!opts.activeOnly;      // 切到统计页触发：不发列表请求，只复查进行中作业
+    const binding0 = S().ojClasses.find(c => c.id === id);
+    const localHws0 = S().ojHomeworks.filter(h => String(h.classNo) === id);
+    let ap = { added: 0, updated: 0, addedIds: [], changedIds: [] };
+    if (!activeOnly) {
+      /* 非当前班且没有进行中 / 待收尾作业：作业列表 12 小时内不重复拉取 */
+      if (opts.activeClass === false && binding0 && binding0.listCheckedAt) {
+        const liveish = localHws0.some(h => {
+          const s0 = parseHwTime(h.startTime), e0 = parseHwTime(h.endTime);
+          if (s0 && s0 > now) return false;
+          if (!e0 || e0 > now) return true;
+          if (hwClosePending(h, now)) return true;
+          if (!hwHasSnapshot(h)) return true;
+          return hwNeedsUnfreeze(h);
+        });
+        if (!liveish && now - binding0.listCheckedAt < AUTO_LIST_TTL_MS) {
+          return { ok: true, skipped: 'list-ttl', classNo: id, hwTotal: localHws0.length };
+        }
+      }
+      /* 列表失败退避：同一班 30 分钟内不重复撞失败 */
+      if (binding0 && binding0.listFailAt && now - binding0.listFailAt < reqGate.backoffMs) {
+        return { ok: false, skipped: 'backoff', classNo: id, stage: 'homeworks', reason: binding0.lastListError || '读取作业列表失败' };
+      }
+      const list = await fetchHomeworkList(id, { auto: true });
+      if (!list.ok) {
+        const reason = list.reason || '读取作业列表失败';
+        if (!list.isLimit) {
+          const b = binding0 || { id, createdAt: now };
+          b.listFailAt = Date.now(); b.lastListError = reason;
+          await DB.put('ojClasses', b);
+          await DB.put('ojSyncLogs', { id: U.uid('sync'), classNo: id, at: Date.now(), mode: 'auto', ok: false, reason, note: '', url: '' });
+        }
+        return { ok: false, skipped: list.isLimit ? 'gate' : '', classNo: id, stage: 'homeworks', reason };
+      }
+      const b1 = S().ojClasses.find(c => c.id === id);
+      if (b1) { b1.listFailAt = 0; b1.lastListError = ''; b1.listCheckedAt = Date.now(); await DB.put('ojClasses', b1); }
+      ap = await applyHomeworks(id, list.homeworks);
+    }
+    const addedSet = new Set(ap.addedIds.map(String));
+    const hws = S().ojHomeworks.filter(h => String(h.classNo) === id);
+    const whyOf = hw => {
+      const hid = String(hw.hwId);
+      const startMs = parseHwTime(hw.startTime), endMs = parseHwTime(hw.endTime);
+      if (activeOnly) {
+        if (!hwHasSnapshot(hw)) return '';                                               // 统计页只做轻量复查，不补缺
+        if (!endMs) return (now - (hw.ranksCheckedAt || hw.ranksSyncedAt || 0) >= AUTO_LONG_MS) ? 'active' : '';
+        if (startMs && startMs > now) return '';
+        if (endMs > now) return (now - (hw.ranksCheckedAt || hw.ranksSyncedAt || 0) >= AUTO_OPEN_MS) ? 'active' : '';
+        return '';
+      }
+      if (addedSet.has(hid)) return 'changed';                                       // 新增作业必拉
+      if (hw.autoFailAt && now - hw.autoFailAt < reqGate.backoffMs) return '';       // 失败退避
+      if (startMs && startMs > now) return '';                                       // 尚未开始：不拉空快照
+      if (hwNeedsUnfreeze(hw)) return 'changed';                                     // 截止时间被改动：解冻复查一次
+      if (hwClosePending(hw, now)) return 'ended';                                   // 刚截止：收尾一次
+      if (!hwHasSnapshot(hw)) {                                                      // 未拉到的作业补拉
+        if (!endMs || endMs > now || now - endMs <= AUTO_CLOSE_WINDOW_MS) return 'missing';
+        return '';
+      }
+      if (!endMs) return (now - (hw.ranksCheckedAt || hw.ranksSyncedAt || 0) >= AUTO_LONG_MS) ? 'active' : '';
+      if (endMs > now) return (now - (hw.ranksCheckedAt || hw.ranksSyncedAt || 0) >= AUTO_OPEN_MS) ? 'active' : '';
+      return '';                                                                     // 已收尾 / 历史作业：不动
+    };
+    const targets = hws.map(hw => ({ hw, why: whyOf(hw) })).filter(x => x.why)
+      .sort((a, b) => parseHwTime(b.hw.startTime) - parseHwTime(a.hw.startTime) || Number(b.hw.hwId) - Number(a.hw.hwId));
+    let synced = 0, refreshed = 0, unchanged = 0, gateReason = '';
+    const failed = [];
+    for (const { hw, why } of targets) {
+      const hid = String(hw.hwId);
+      const isNew = addedSet.has(hid);
+      try {
+        const forceProblems = isNew || !hw.problemsFetchedAt || !(hw.problems || []).length;
+        const r = await fetchHomeworkSnapshot(id, hid, { forceProblems, auto: true });
+        if (r.ok) {
+          if (r.unchanged) unchanged++;
+          else { synced++; if (!isNew) refreshed++; }
+          const rec = S().ojHomeworks.find(h => String(h.hwId) === hid);
+          if (rec) {
+            let dirty = false;
+            if (why === 'ended' && !(rec.closeDoneAt >= (parseHwTime(rec.endTime) || 1))) { rec.closeDoneAt = Date.now(); dirty = true; }
+            if (rec.closeFails) { rec.closeFails = 0; dirty = true; }
+            if (rec.autoFailAt) { rec.autoFailAt = 0; rec.autoFailReason = ''; dirty = true; }
+            if (rec.endChangedAt && rec.endChangedAt <= (rec.ranksCheckedAt || 0)) { rec.endChangedAt = 0; dirty = true; }
+            if (dirty) await DB.put('ojHomeworks', rec);
+          }
+        } else if (r.isLimit) {
+          gateReason = r.reason || '今日自动同步已暂停';
+          break;
+        } else {
+          failed.push({ hwId: hid, name: hw.name, reason: r.reason || '读取失败' });
+          const rec = S().ojHomeworks.find(h => String(h.hwId) === hid);
+          if (rec) {
+            rec.autoFailAt = Date.now(); rec.autoFailReason = r.reason || '读取失败';
+            if (why === 'ended') rec.closeFails = Number(rec.closeFails || 0) + 1;
+            await DB.put('ojHomeworks', rec);
+          }
+        }
+      } catch (e) {
+        if (e.code === 'NEED_LOGIN') throw e;
+        failed.push({ hwId: hid, name: hw.name, reason: e.message || '抓取失败' });
+        const rec = S().ojHomeworks.find(h => String(h.hwId) === hid);
+        if (rec) {
+          rec.autoFailAt = Date.now(); rec.autoFailReason = e.message || '抓取失败';
+          if (why === 'ended') rec.closeFails = Number(rec.closeFails || 0) + 1;
+          await DB.put('ojHomeworks', rec);
+        }
+      }
+    }
+    const binding = S().ojClasses.find(c => c.id === id);
+    if (binding && (targets.length || !activeOnly)) {
+      binding.homeworkCount = hws.length;
+      binding.lastAutoSyncAt = Date.now();
+      if (targets.length) binding.lastRanksAt = Date.now();
+      await DB.put('ojClasses', binding);
+    }
+    if (activeOnly && !targets.length && !gateReason) return { ok: true, skipped: 'idle', classNo: id, hwTotal: hws.length };
+    const parts = [];
+    if (ap.added) parts.push(`新增作业 ${ap.added} 项`);
+    if (ap.updated) parts.push(`作业信息变更 ${ap.updated} 项`);
+    if (refreshed) parts.push(`有更新 ${refreshed} 项`);
+    if (unchanged) parts.push(`无变化 ${unchanged} 项`);
+    if (failed.length) parts.push(`失败 ${failed.length} 项`);
+    if (gateReason) parts.push(`已暂停：${gateReason}`);
+    const note = parts.join(' · ');
+    if ((targets.length || failed.length) && !gateReason) {
+      await DB.put('ojSyncLogs', { id: U.uid('sync'), classNo: id, at: Date.now(), mode: 'auto', ok: !failed.length,
+        reason: failed.length ? (failed[0].reason || '读取失败') : '', note, url: '' });
+    }
+    if (ap.added || ap.updated || refreshed || failed.length) {
+      await DB.log('自动同步 OJ 作业', `${id}：作业 ${hws.length} 项${note ? '，' + note : ''}`);
+    }
+    return { ok: !failed.length && !gateReason, classNo: id, hwTotal: hws.length, added: ap.added, addedIds: ap.addedIds, metaUpdated: ap.updated,
+      targets: targets.length, synced, refreshed, unchanged, failed, note, skipped: gateReason ? 'gate' : '' };
+  }
+
+  /* ---------- 全站通过 / 尝试（账号级 OJ 数据，联网读取个人主页） ----------
+   * 通过/尝试是该 OJ 账号在整个站点上的累计做题数据，不能由本机已拉取的作业快照推算。
+   * 来源：
+   *   1. 班级页「全站 AC」列 → 只得到 全站通过数（seedUserStatsPassed，随名单同步更新）；
+   *   2. OJ 个人主页 /user/{userId} → 通过 + 尝试（fetchUserStats：每个学生每天首次查看自动读一次，当日复用；
+   *      手动点刷新才强制重读；自动读取计入请求总闸的日预算，走同一串行队列，间隔 ≥3 秒）。
+   */
+  const userStatsKey = acc => String(acc || '').trim().toLowerCase();
+  const userStatsOf = account => {
+    const k = userStatsKey(account);
+    if (!k) return null;
+    return (S().ojUserStats || []).find(x => x.key === k) || null;
+  };
+  async function seedUserStatsPassed(account, userId, passed) {
+    const acc = String(account || '').trim();
+    if (!acc || passed == null || !/^\d+$/.test(String(passed))) return null;
+    const key = userStatsKey(acc);
+    const old = userStatsOf(acc) || {};
+    if (old.passed === Number(passed) && (!userId || old.userId === String(userId))) return old;
+    const rec = Object.assign({}, old, {
+      key, account: acc, userId: String(userId || old.userId || ''),
+      passed: Number(passed), passedAt: Date.now(), attempted: old.attempted != null ? old.attempted : null,
+      attemptedAt: old.attemptedAt || 0, fetchedAt: old.fetchedAt || 0, ok: true, reason: ''
+    });
+    await DB.put('ojUserStats', rec);
+    return rec;
+  }
+  async function fetchUserStats(account, opts = {}) {
+    const acc = String(account || '').trim();
+    if (!acc) return { ok: false, reason: '未关联 OJ 账号' };
+    const key = userStatsKey(acc);
+    const old = userStatsOf(acc) || {};
+    let uid = String(opts.userId || '').trim();
+    if (!uid) {
+      const s = (S().students || []).find(x => x.ojAccount === acc && x.ojUserId);
+      if (s) uid = String(s.ojUserId);
+    }
+    if (!uid) {
+      const m = (S().ojMembers || []).find(x => x.ojUsername === acc && x.userId);
+      if (m) uid = String(m.userId);
+    }
+    if (!uid) return { ok: false, reason: '缺少 OJ 用户编号，请重新拉取班级名单后再试' };
+    let r;
+    try {
+      r = await fetchPage(urlOf.user(uid), 'user_profile', { auto: opts.auto !== false });
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') throw e;
+      return { ok: false, isLimit: !!e.isLimit, reason: e.message || '读取 OJ 个人主页失败' };
+    }
+    if (!r || !r.ok) return { ok: false, isLimit: !!(r && r.isLimit), reason: (r && r.reason) || '读取 OJ 个人主页失败' };
+    const now = Date.now();
+    const rec = { key, account: acc, userId: String(uid), fetchedAt: now, raw: r.raw || '', ok: true, reason: '' };
+    if (r.passed != null) { rec.passed = Number(r.passed); rec.passedAt = now; }
+    else if (old.passed != null) { rec.passed = old.passed; rec.passedAt = old.passedAt || 0; }
+    if (r.attempted != null) { rec.attempted = Number(r.attempted); rec.attemptedAt = now; }
+    else if (old.attempted != null) { rec.attempted = old.attempted; rec.attemptedAt = old.attemptedAt || 0; }
+    await DB.put('ojUserStats', rec);
+    return Object.assign({ ok: true }, rec);
   }
 
   /* ---------- 作业完成报告（统计页：全部作业 / 单次作业 / 学生汇总） ---------- */
@@ -927,6 +1286,7 @@ window.OJ = (() => {
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, fetchCodeByUrl, openPage,
            readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
+           autoSyncClass, userStatsOf, fetchUserStats, seedUserStatsPassed, reqGate, autoBlockReason: autoBlockReason, reqStats: () => { const s = reqState(); return { day: s.ojReqDay, auto: s.ojReqAuto || 0, fail: s.ojReqFail || 0, blocked: s.ojReqBlockDay === s.ojReqDay ? (s.ojReqBlockReason || '') : '' }; },
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,
            applyMembers, applyHomeworks, applyRank, applyProblemMeta, resolveDiff, ensureParser };
 })();

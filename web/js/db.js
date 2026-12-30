@@ -1,12 +1,12 @@
 window.DB = (() => {
   const NAME = 'yunyu_signin_v1';
-  const VERSION = 3;
+  const VERSION = 4;
   const STORES = ['meta', 'classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
-    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojReaderCache'];
+    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats', 'ojReaderCache'];
   const KEYPATH = { meta: 'key', classes: 'id', students: 'id', sessions: 'id', attendance: 'key', performance: 'key', audit: 'id',
-    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojReaderCache: 'key' };
+    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojUserStats: 'key', ojReaderCache: 'key' };
   const DATA_STORES = ['classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
-    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs'];
+    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats'];
   const DEFAULT_SETTINGS = {
     teacherName: '', subject: '', site: '',
     defaultMode: 'single', maskPhone: true, lastBackupAt: '',
@@ -19,13 +19,18 @@ window.DB = (() => {
     ojProblemDetailTemplate: '/homework/{hw_id}/problem/{prob_id}',
     ojSubmissionsTemplate: '/homework/{hw_id}/submissions',
     ojRankTemplate: '/homework/{hw_id}/ranklist',
-    ojLoginTemplate: '/login'
+    ojUserTemplate: '/user/{user_id}',
+    ojLoginTemplate: '/login',
+    /* 进入软件自动增量同步：拉作业列表 → 新增作业补快照；进行中/刚截止作业按间隔复查；已截止旧作业不动 */
+    ojAutoSync: 1, ojAutoSyncAt: 0, ojAutoSyncSummary: '',
+    /* 自动请求总闸的持久计数：当日自动请求次数、连续失败数、熔断日期与原因（防请求过频触发限流封号） */
+    ojReqDay: '', ojReqAuto: 0, ojReqFail: 0, ojReqBlockDay: '', ojReqBlockReason: ''
   };
   let conn = null;
   const state = {
     settings: Object.assign({}, DEFAULT_SETTINGS),
     classes: [], students: [], sessions: [], attendance: [], performance: [], audit: [],
-    ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [], ojReaderCache: [],
+    ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [], ojUserStats: [], ojReaderCache: [],
     ui: { activeClassId: '', ojHwId: '' }
   };
 
@@ -46,8 +51,12 @@ window.DB = (() => {
   async function load() {
     conn = await open();
     const all = await Promise.all(STORES.map(s => reqP(tx(s).getAll())));
-    const meta = all[0];
-    DATA_STORES.forEach((s, i) => { state[s] = all[i + 1] || []; });
+    const meta = all[0] || [];
+    STORES.forEach((s, i) => {
+      if (s === 'meta') return;
+      if (s === 'ojReaderCache') state.ojReaderCache = all[i] || [];
+      else state[s] = all[i] || [];
+    });
     const row = meta.find(x => x.key === 'settings');
     if (row) state.settings = Object.assign({}, DEFAULT_SETTINGS, row.value);
     const ui = meta.find(x => x.key === 'ui');

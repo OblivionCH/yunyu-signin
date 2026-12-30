@@ -3,6 +3,7 @@
   const V = { tab: 'home', sub: null, sid: null, filter: 'all', q: '', stuQ: '',
     from: '', to: '', exCat: 'all', exSid: '', ojMsg: '', ojBusy: false, homeMsg: '',
     statsTab: 'attendance', hwSel: '', probSel: '', probClosed: {}, statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
+    autoSyncing: false,
     landscape: false, landscapeNative: false, reader: null, readerFont: 14 };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
@@ -10,7 +11,9 @@
   let hwJumpTimer = 0;
   let VIEW_ACT = null;
 
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
   const pad2 = n => String(n).padStart(2, '0');
+  const dayStrOf = ts => { const d = new Date(ts); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
   const shortTime = ts => {
     if (!ts) return '';
     const d = new Date(ts);
@@ -591,6 +594,32 @@
     const statusOpts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
     const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+    /* 学生基本信息 + 作业完成比（来自统计页同一份 homeworkReport，口径一致） */
+    const phoneRaw = String(st.phone || '').trim();
+    const phoneTxt = phoneRaw ? (S.settings.maskPhone ? U.maskPhone(phoneRaw) : phoneRaw) : '未填';
+    let hwStat = null, hwNote = '';
+    const cls = DB.activeClass();
+    if (!st.ojAccount) hwNote = '未关联 OJ 账号，暂无作业统计';
+    else if (!cls || !cls.ojClassNo) hwNote = '当前班级未关联 OJ 班号，暂无作业统计';
+    else {
+      try {
+        const rep = OJ.homeworkReport(String(cls.ojClassNo), cls.id);
+        const o = rep.overall.find(x => x.student.id === stuid);
+        if (o && o.bound) {
+          hwStat = {
+            hw: o.totalHw ? `${o.doneHw}/${o.totalHw}` : '—',
+            prob: o.totalProblems ? `${o.solved}/${o.totalProblems}` : '—'
+          };
+        } else hwNote = '名单未同步或未关联到 OJ 成员，暂无作业统计';
+      } catch (_) { hwNote = '读取作业统计失败'; }
+    }
+    /* 通过 / 尝试 = 该 OJ 账号在全站的历史做题数据，只能向 OJ 读取（个人主页），不能由已拉取的作业快照推算 */
+    const hasAcc = !!st.ojAccount;
+    const paValue = us => {
+      if (!us || (us.passed == null && us.attempted == null)) return '—';
+      return `${us.passed != null ? us.passed : '—'}/${us.attempted != null ? us.attempted : '—'}`;
+    };
+    const paSeed = hasAcc ? OJ.userStatsOf(st.ojAccount) : null;
     U.modal(`<div class="perf-head">
         <span class="perf-avatar">${U.esc(initial)}</span>
         <div class="perf-title">
@@ -598,6 +627,20 @@
           <div class="perf-meta">${U.esc(s.date)} · ${U.esc(s.course)}${acct ? ' · ' + U.esc(acct) : ''}</div>
         </div>
         <button type="button" class="perf-more" data-perf-status-btn title="修改签到标记" aria-label="修改签到标记">⋯</button>
+      </div>
+      <div class="perf-info">
+        <div class="perf-info-base">
+          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
+          <span><i>联系方式</i><b>${U.esc(phoneTxt)}</b></span>
+        </div>
+        ${hasAcc ? `<div class="perf-info-stats">
+            <div class="pi-stat"><b>${hwStat ? hwStat.hw : '—'}</b><span>完成作业</span></div>
+            <div class="pi-stat"><b>${hwStat ? hwStat.prob : '—'}</b><span>完成题目</span></div>
+            <div class="pi-stat pi-stat-link" data-pa-cell title="全站数据来自 OJ 个人主页，点击刷新"><b data-pa>${paValue(paSeed)}</b><span>全站通过 / 尝试</span></div>
+          </div>
+          <div class="perf-info-note"><span data-pa-note>…</span></div>
+          ${hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(hwNote || '暂无作业统计')}</div>`}`
+        : `<div class="pi-empty">${U.esc(hwNote || '暂无作业统计')}</div>`}
       </div>
       <div class="perf-status-box hidden" data-status-box>
         <div class="psb-head"><span class="label">修改签到标记</span><span class="muted small">点选立即生效</span></div>
@@ -612,8 +655,66 @@
         </div>
       </div>
       <button type="button" class="perf-profile-link" data-act="perf-edit-profile">编辑学生档案</button>
-      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`, m => {
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`,     m => {
       const box = m.querySelector('[data-status-box]');
+      /* 全站通过/尝试：有 OJ 账号时向 OJ 个人主页读取；每人每天首次查看自动读一次（当日复用缓存，
+       * 自动读取计入请求总闸日预算并串行排队），点格子或「刷新」才强制重读（手动不受预算限制） */
+      const paNote = m.querySelector('[data-pa-note]');
+      const paCell = m.querySelector('.pi-stat-link');
+      let paLoading = false;
+      const paRefreshBtn = () => {
+        if (!paNote) return;
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'link-btn sm'; btn.dataset.paRefresh = '1';
+        btn.textContent = '刷新'; btn.onclick = () => loadPa(true);
+        paNote.appendChild(btn);
+      };
+      const setPaUi = (us, msg) => {
+        const b = m.querySelector('[data-pa]');
+        if (!b || !paNote) return;
+        b.textContent = paValue(us);
+        if (msg) { paNote.textContent = msg; return; }
+        if (us && (us.passed != null || us.attempted != null)) {
+          const t = us.fetchedAt || us.passedAt || 0;
+          paNote.textContent = `全站数据来自 OJ 个人主页${t ? ' · 更新于 ' + shortTime(t) : ''}${us.attempted == null ? ' · 尝试数未获取' : ''} · `;
+          paRefreshBtn();
+        } else {
+          paNote.textContent = '全站通过/尝试需从 OJ 个人主页读取 · ';
+          paRefreshBtn();
+        }
+      };
+      const paErr = (reason, prefix) => {
+        const b = m.querySelector('[data-pa]');
+        if (!b || !paNote) return;
+        b.textContent = paValue(OJ.userStatsOf(st.ojAccount));
+        paNote.textContent = `${prefix || '全站数据读取失败'}：${reason} · `;
+        paRefreshBtn();
+      };
+      function loadPa(force) {
+        if (!hasAcc || paLoading) return;
+        if (!force) {
+          const us = OJ.userStatsOf(st.ojAccount);
+          if (us && us.fetchedAt && dayStrOf(us.fetchedAt) === dayStrOf(Date.now())) { setPaUi(us); return; }
+        }
+        paLoading = true;
+        const b = m.querySelector('[data-pa]');
+        if (paNote) paNote.textContent = force ? '正在从 OJ 读取全站数据…' : '正在从 OJ 读取全站数据（每天首次查看自动读一次）…';
+        if (b) b.textContent = '…';
+        OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
+          paLoading = false;
+          if (!m.isConnected) return;
+          if (r && r.ok) setPaUi(r);
+          else if (r && r.isLimit) paErr(U.esc((r && r.reason) || '自动读取已暂停'), '全站数据自动读取暂停');
+          else paErr(U.esc((r && r.reason) || '未知原因'));
+        }).catch(e => {
+          paLoading = false;
+          if (!m.isConnected) return;
+          const reason = e && e.code === 'NEED_LOGIN' ? '需先完成 OJ 登录验证，登录后再点刷新' : ((e && e.message) || '读取失败');
+          paErr(U.esc(reason));
+        });
+      }
+      if (paCell) paCell.onclick = () => loadPa(true);
+      if (hasAcc) loadPa(false);
       m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
       m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
       m.querySelectorAll('[data-perf-st]').forEach(b => b.onclick = () => {
@@ -1317,50 +1418,68 @@
   }
 
   /* ---------- OJ 班级号联动 ---------- */
-  /* 班级详情弹窗（原「OJ」tab 的全部能力收拢于此）：班号绑定 / 重拉 / 姓名差异 /
-   * 账号管理 / 每班同步记录 / 解绑。入口：首页签到卡顶部班级信息行。 */
+  /* 班级详情弹窗：班号绑定 / 重拉 / 解绑 / 姓名差异 / 每班同步记录。
+   * 入口：首页签到卡顶部班级信息行，或再次点击当前班级 chip。OJ 账号管理在设置页「OJ 账号」卡。 */
   function openClassDetail() {
     const c = DB.activeClass(); if (!c) return;
     const no = String(c.ojClassNo || '');
     const bind = no ? S.ojClasses.find(b => b.id === no) : null;
     const stus = DB.classStudents(c.id);
     const hws = no ? S.ojHomeworks.filter(h => String(h.classNo) === no) : [];
-    const logs = S.ojSyncLogs.slice(-8).reverse();
-    const accs = OJ.listAccounts ? OJ.listAccounts() : [];
-    const acc = S.settings.ojDefaultAccount || 'novice';
+    const logs = no ? S.ojSyncLogs.filter(l => String(l.classNo) === no).slice(-8).reverse() : [];
     const diffs = bind && bind.diffs ? bind.diffs.length : 0;
     const link = no ? OJ.urlOf.class(no) : '';
-    U.modal(`<h3>${U.esc(c.name)} · 班级详情</h3>
-      <div class="srow"><div class="srow-main">
-        <div class="srow-t">学生 ${stus.length} 人${no ? ` · OJ 班号 ${U.esc(no)}` : ' · 未关联 OJ 班号'}</div>
-        <div class="srow-s">${no
-          ? `已同步作业 ${hws.length} 项${bind && bind.lastSyncAt ? ' · 名单上次同步 ' + shortTime(bind.lastSyncAt) : ' · 名单未同步'}`
-          : '绑定班号后可拉取本班名单、作业与完成情况，供统计页使用'}</div>
-      </div></div>
-      ${V.ojMsg ? `<div class="banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
-      ${no ? `
-        <div class="btn-grid">
-          <button class="btn" data-act="oj-sync" data-id="${U.esc(no)}" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取班级数据'}</button>
-          ${diffs ? `<button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button>` : ''}
+    const initial = (String(c.name || '').trim() || '班').slice(0, 1);
+    const synced = bind && bind.lastSyncAt ? shortTime(bind.lastSyncAt) : '';
+    const cdIco = (k, tone) => `<span class="cd-ico ${tone || ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS[k]}</svg></span>`;
+    const logTime = ts => {
+      const d = new Date(ts), t = U.today();
+      const ds = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      return (ds === t ? '今天 ' : pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ') + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    };
+    U.modal(`<div class="modal-hd cd-hd">
+        <span class="modal-avatar cd-av">${U.esc(initial)}</span>
+        <div class="cd-hd-main">
+          <h3 class="cd-title${no ? ' can-copy' : ''}"${no ? ` data-act="copy-link" title="点击复制班级链接"` : ''}>${U.esc(c.name)} · 班级详情</h3>
+          <div class="modal-sub">${no ? `OJ 班号 ${U.esc(no)}` : '未关联 OJ 班号'} · 学生 ${stus.length} 人</div>
+          ${no ? `<div class="cd-hd-link" data-act="copy-link" title="点击复制班级链接"><span class="link cd-link-v">${U.esc(link)}</span><span class="cd-copy-tag">复制</span></div>` : ''}
         </div>
-        <p class="set-hint">班级链接：<span class="link">${U.esc(link)}</span><button type="button" class="link-btn sm" data-act="copy-link">复制</button></p>`
-      : `
-        <label class="label">OJ 班级号（纯数字）</label>
-        <input class="input" id="cd-oj-no" inputmode="numeric" placeholder="例如：306">
-        <button class="btn block" data-act="cd-bind" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '绑定并拉取数据'}</button>`}
-      <div class="srow"><div class="srow-main">
-        <div class="srow-t">OJ 账号</div>
-        <div class="srow-s">当前 <b>${U.esc(acc)}</b> · 已保存 ${accs.length} 个账号凭证，切换无需重复登录</div>
-      </div><button class="btn secondary sm" data-act="oj-account-manager">账号管理 / 添加</button></div>
-      ${logs.length ? `<details class="set-fold"><summary><span>最近同步记录</span><small>${logs.length} 条</small><i class="chev"></i></summary>
-        ${logs.map(l => `<div class="row-between small" style="padding:5px 0;border-bottom:1px solid var(--line)">
-          <span>${new Date(l.at).toLocaleString('zh-CN')} · 班号 ${U.esc(l.classNo)} · ${U.esc(l.mode)}</span>
-          <span class="badge ${l.ok ? 'present' : 'absent'}">${l.ok ? '成功' : U.esc(l.reason || '失败').slice(0, 18)}</span></div>`).join('')}
-      </details>` : ''}
-      ${no ? `<div class="actrow"><button class="btn danger sm" data-act="oj-del-bind" data-id="${U.esc(no)}">解绑班号</button></div>` : ''}
-      <div class="actrow" style="border-top:1px dashed var(--line-soft);padding-top:10px;margin-top:2px">
-        <button class="btn secondary sm" data-act="edit-class" data-id="${U.esc(c.id)}">编辑班级</button>
-        <button class="btn danger sm" data-act="del-class" data-id="${U.esc(c.id)}">删除班级</button>
+      </div>
+      <div class="cd-kpis">
+        <div class="cd-kpi"><b>${stus.length}</b><span>学生人数</span></div>
+        <div class="cd-kpi"><b>${no ? hws.length : '—'}</b><span>已同步作业</span></div>
+        <div class="cd-kpi"><b class="${synced ? '' : 'cd-kpi-off'}">${synced ? U.esc(synced) : (no ? '未同步' : '—')}</b><span>名单同步</span></div>
+      </div>
+      <div class="cd-card">
+        <div class="cd-card-hd">${cdIco('refresh')}<b>OJ 同步</b><span class="badge ${no ? 'present' : ''}">${no ? '已关联' : '未关联'}</span></div>
+        <div class="cd-card-bd">
+          ${V.ojMsg ? `<div class="banner cd-banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
+          ${no ? `
+            <div class="cd-acts">
+              <button class="btn cd-sync-btn" data-act="oj-sync" data-id="${U.esc(no)}" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取'}</button>
+              <button class="btn danger cd-unbind-btn" data-act="oj-del-bind" data-id="${U.esc(no)}">解除绑定</button>
+            </div>
+            ${diffs ? `<div class="cd-subact"><button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button></div>` : ''}`
+          : `
+            <p class="cd-desc">绑定班号后可拉取本班学生名单、作业与完成情况，供统计页使用。</p>
+            <label class="label cd-label" for="cd-oj-no">OJ 班级号（纯数字）</label>
+            <input class="input" id="cd-oj-no" inputmode="numeric" placeholder="例如：306">
+            <button class="btn block cd-bind-btn" data-act="cd-bind" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '绑定并拉取数据'}</button>`}
+        </div>
+      </div>
+      <div class="cd-card cd-logs-card">
+        <details class="set-fold cd-fold"><summary><span>最近同步记录</span><small>${logs.length ? logs.length + ' 条' : '暂无记录'}</small><i class="chev"></i></summary>
+          <div class="cd-logs">${logs.length ? logs.map(l => `<div class="cd-log">
+            <span class="cd-log-t">${U.esc(logTime(l.at))}</span>
+            <span class="cd-log-m">班号 ${U.esc(l.classNo)} · ${U.esc(l.mode === 'auto' ? '自动同步' : l.mode)}${l.note ? ' · ' + U.esc(l.note) : ''}</span>
+            <span class="badge ${l.ok ? 'present' : 'absent'}">${l.ok ? '成功' : U.esc(l.reason || '失败').slice(0, 14)}</span></div>`).join('')
+            : '<div class="cd-log-empty">暂无同步记录；重新拉取班级数据后会在这里留下记录。</div>'}
+          </div>
+        </details>
+      </div>
+      <div class="modal-foot cd-foot">
+        <button class="btn secondary" data-act="edit-class" data-id="${U.esc(c.id)}">编辑班级</button>
+        <button class="btn danger" data-act="del-class" data-id="${U.esc(c.id)}">删除班级</button>
       </div>`,
     m => { m.querySelectorAll('[data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); if (VIEW_ACT) VIEW_ACT(el); }); });
   }
@@ -1394,16 +1513,14 @@
       V.ojMsg = '当前是浏览器预览，实际拉取需在 APK 内完成；这里可查看已同步的本机快照。';
       render(); return;
     }
-    V.ojBusy = true; V.ojMsg = `正在拉取班级 ${classNo} 的学生名单与全部作业…`; render();
+    V.ojBusy = true; V.ojMsg = `正在拉取班级 ${classNo} 的学生名单与作业目录…`; render();
     const binding = S.ojClasses.find(c => c.id === String(classNo));
     try {
-      const r = await OJ.syncClass(classNo, { localClassId: binding && binding.localClassId });
+      /* 只拉班级页 + 作业列表（2 次请求）；排行榜快照交给自动同步 / 统计页，避免一次拉取 4 个请求 */
+      const r = await OJ.syncClass(classNo, { localClassId: binding && binding.localClassId, fetchLatestRank: false });
       if (!r.ok) V.ojMsg = `拉取失败（${r.stage || '未知'}）：${r.reason || '请先点「账号管理 / 添加」完成验证'}`;
       else {
-        V.ojMsg = `同步完成：成员 ${r.memberStat.total}（新增 ${r.memberStat.added}、按网站更新姓名 ${r.memberStat.siteNameUpdated || 0}、保留本机姓名 ${r.memberStat.localNameKept || 0}、未填姓名 ${r.memberStat.blankName || 0}、网站已无 ${r.memberStat.missing}），作业 ${r.hwStat.total} 项`
-          + (r.rankStat ? `；最新作业排行榜 ${r.rankStat.userCount} 人` : '');
-        if (r.latestHwId) S.ui.ojHwId = r.latestHwId;
-        await DB.saveUi();
+        V.ojMsg = `同步完成：成员 ${r.memberStat.total}（新增 ${r.memberStat.added}、按网站更新姓名 ${r.memberStat.siteNameUpdated || 0}、保留本机姓名 ${r.memberStat.localNameKept || 0}、未填姓名 ${r.memberStat.blankName || 0}、网站已无 ${r.memberStat.missing}），作业 ${r.hwStat.total} 项`;
       }
     } catch (e) {
       V.ojMsg = e.code === 'NEED_LOGIN' ? '需要完成一次 OJ 验证，点「账号管理 / 添加」登录后再拉取' : ('同步失败：' + e.message);
@@ -1534,22 +1651,6 @@
       if (onChanged) onChanged();
     }, '删除');
   }
-  function openOjAccountManager() {
-    U.modal(`<h3>OJ 账号凭证 <span class="muted small" style="font-weight:400">已保存 ${OJ.listAccounts().length} 个</span></h3>
-      <p class="muted small">点击账号即可切换，直接恢复该账号的登录态，无需重复登录；删除只移除本机凭证，不影响网站账号。</p>
-      <div class="oj-acc-modal-list">${ojAccountListHtml()}</div>
-      <button class="btn block" style="margin-top:10px" data-act="oj-acc-add-new">＋ 添加账号</button>
-      <div class="modal-foot"><button class="btn secondary" data-close>关闭</button></div>`, m => {
-      const bindList = () => {
-        m.querySelectorAll('[data-act="oj-acc-switch"]').forEach(b => b.onclick = async () => { await runSwitchOjAccount(b.dataset.name); openOjAccountManager(); });
-        m.querySelectorAll('[data-act="oj-acc-del"]').forEach(b => b.onclick = () => { runRemoveOjAccount(b.dataset.name, () => openOjAccountManager()); });
-      };
-      bindList();
-      m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelector('[data-act="oj-acc-add-new"]').onclick = () => { U.closeModal(); openOjAddAccountDialog(); };
-    });
-  }
-
   /* ---------- 设置 ---------- */
   const SET_ICONS = {
     teacher: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5"/><path d="M16 4l4 4-7 7-4 1 1-4z"/>',
@@ -1570,6 +1671,10 @@
     const link = s.ojClassTemplate ? (s.ojBaseUrl || '').replace(/\/$/, '') + s.ojClassTemplate.replace('{class_id}', c?.ojClassNo || '') : '';
     const ver = U.esc((window.Updater && window.Updater.localVersion) ? window.Updater.localVersion() : ((window.UPDATER_CONFIG && window.UPDATER_CONFIG.appVersion) || ''));
     const cache = OJ.readerCacheStats();
+    const autoOn = s.ojAutoSync !== 0;
+    const autoHint = autoOn
+      ? `自动拉取新增作业，并按间隔复查进行中的作业；已截止旧作业不重复拉取${s.ojAutoSyncSummary ? ' · 上次：' + U.esc(s.ojAutoSyncSummary) : ''}`
+      : '已关闭：仅手动同步作业与完成情况';
     const advInputs = `
       <label class="label">OJ 站点基址（建议 https）</label><input class="input" id="se-oj-base" value="${U.esc(s.ojBaseUrl)}" placeholder="https://st.cpolar.cn">
       <label class="label">我的班级列表模板（选班用）</label><input class="input" id="se-oj-teams" value="${U.esc(s.ojTeamsTemplate || DB.DEFAULT_SETTINGS.ojTeamsTemplate)}" placeholder="/teamsnew">
@@ -1578,7 +1683,8 @@
       <label class="label">作业题目页模板（{hw_id}）</label><input class="input" id="se-oj-prob" value="${U.esc(s.ojProblemTemplate)}" placeholder="/homework/{hw_id}/problem">
       <label class="label">题面详情模板（{hw_id} / {prob_id}）</label><input class="input" id="se-oj-prob-detail" value="${U.esc(s.ojProblemDetailTemplate || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate)}" placeholder="/homework/{hw_id}/problem/{prob_id}">
       <label class="label">提交记录模板（{hw_id}）</label><input class="input" id="se-oj-subs" value="${U.esc(s.ojSubmissionsTemplate || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate)}" placeholder="/homework/{hw_id}/submissions">
-      <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">`;
+      <label class="label">作业排行榜模板（{hw_id}）</label><input class="input" id="se-oj-rank" value="${U.esc(s.ojRankTemplate)}" placeholder="/homework/{hw_id}/ranklist">
+      <label class="label">个人主页模板（{user_id}，读取全站通过/尝试用）</label><input class="input" id="se-oj-user" value="${U.esc(s.ojUserTemplate || DB.DEFAULT_SETTINGS.ojUserTemplate)}" placeholder="/user/{user_id}">`;
     return `<div class="settings-wrap">
     <div class="set-hero">
       <div class="set-hero-t">设置</div>
@@ -1610,6 +1716,10 @@
         <button class="btn secondary sm" data-act="oj-add-account">＋ 添加账号</button>
       </div>
       ${ojAccountListHtml()}
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">进入软件自动同步作业</div><div class="srow-s">${autoHint}</div></div>
+        <button type="button" class="sw${autoOn ? ' on' : ''}" id="se-autosync" role="switch" aria-checked="${autoOn}" aria-label="进入软件自动同步作业" data-sw="ojAutoSync"></button>
+      </div>
       <details class="set-fold" id="oj-adv">
         <summary><span>高级设置</span><small>站点 · 链接模板 · 班级链接示例</small><i class="chev"></i></summary>
         ${advInputs}
@@ -1858,6 +1968,94 @@
     if (needLogin) { try { await OJ.openLogin(); } catch (_) {} }
   }
 
+  /* ---------- 自动增量同步（事件驱动：冷启动 / 回前台 / 切到统计页 / 切班） ----------
+   * 只在 APK 内、已初始化、开启开关且有已绑定班号的班级时运行：
+   *   - launch / resume：全局限频 5 分钟；当前班拉列表，非当前班无进行中作业时列表 12 小时 TTL；
+   *   - stats：切到统计页时仅复查进行中作业（15 分钟 TTL，不发列表请求，不打断已有任务）；
+   *   - switch：切到某班时若该班列表超过 10 分钟未查则补查一次。
+   * 请求频率由 oj.js 请求总闸统一控制（串行 / 间隔 / 日预算 / 熔断 / 失败退避）。 */
+  const AUTO_SYNC_GAP = 5 * 60 * 1000;
+  const AUTO_LIST_STALE = 10 * 60 * 1000;
+  let autoSyncTimer = 0, statsSyncTimer = 0;
+  async function runAutoSync(opts = {}) {
+    const s = S.settings;
+    if (!s.ojAutoSync) return { skipped: 'off' };
+    if (!s.teacherName || !OJ.isNative()) return { skipped: 'env' };
+    if (V.autoSyncing || V.ojBusy || V.statsBusy) return { skipped: 'busy' };
+    const trigger = opts.trigger || 'launch';
+    const now = Date.now();
+    if (!opts.force && trigger !== 'stats' && s.ojAutoSyncAt && now - s.ojAutoSyncAt < AUTO_SYNC_GAP) return { skipped: 'throttle' };
+    const list = S.classes.filter(c => c.ojClassNo);
+    if (!list.length) return { skipped: 'no-class' };
+    V.autoSyncing = true;
+    let added = 0, refreshed = 0, failed = 0, total = 0, needLogin = false, listFailed = 0, acted = false, gateReason = '';
+    const details = [];
+    try {
+      try { await OJ.restoreCurrentAccount(false); } catch (_) {}
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        try {
+          const r = await OJ.autoSyncClass(c.ojClassNo, {
+            localClassId: c.id,
+            activeClass: c.id === S.ui.activeClassId,
+            activeOnly: trigger === 'stats'
+          });
+          if (r && r.skipped === 'gate') { gateReason = r.reason || '今日自动同步已暂停'; break; }
+          if (r && (r.skipped === 'idle' || r.skipped === 'list-ttl' || r.skipped === 'backoff')) continue;
+          if (r && r.ok) {
+            acted = true;
+            total += r.hwTotal || 0; added += r.added || 0; refreshed += r.refreshed || 0;
+            if (r.failed && r.failed.length) failed += r.failed.length;
+            if (r.note) details.push(`${c.name}：${r.note}`);
+          } else {
+            acted = true; listFailed++; failed++; details.push(`${c.name}：${(r && r.reason) || '同步失败'}`);
+          }
+        } catch (e) {
+          if (e && e.code === 'NEED_LOGIN') { needLogin = true; acted = true; failed++; details.push(`${c.name}：需要 OJ 登录验证`); break; }
+          acted = true; listFailed++; failed++; details.push(`${c.name}：${(e && e.message) || '同步失败'}`);
+        }
+      }
+    } finally { V.autoSyncing = false; }
+    if (!acted && !gateReason) return { skipped: 'idle', added: 0, refreshed: 0, failed: 0, total: 0 };
+    const stamp = shortTime(Date.now()) || '刚刚';
+    if (gateReason) {
+      /* 触发请求总闸熔断/日预算：当天不再自动请求，只在设置页摘要里说明原因，不弹错误打断 */
+      S.settings.ojAutoSyncAt = Date.now();
+      S.settings.ojAutoSyncSummary = `${stamp} · 已暂停自动同步：${gateReason}`;
+      try { await DB.saveSettings(); } catch (_) {}
+      return { ok: false, skipped: 'gate', gate: gateReason, added, refreshed, failed, total, details };
+    }
+    S.settings.ojAutoSyncAt = Date.now();
+    const brief = needLogin ? '需要 OJ 验证'
+      : (added || refreshed || failed
+        ? `${added ? '新增作业 ' + added + ' 项' : ''}${added && refreshed ? ' · ' : ''}${refreshed ? '有更新 ' + refreshed + ' 项' : ''}${(added || refreshed) && failed ? ' · ' : ''}${failed ? '失败 ' + failed + ' 项' : ''}`
+        : `已是最新${total ? '（' + total + ' 项作业）' : ''}`);
+    S.settings.ojAutoSyncSummary = `${stamp} · ${brief}`;
+    try { await DB.saveSettings(); } catch (_) {}
+    if (added || refreshed || failed) {
+      const msg = needLogin ? 'OJ 自动同步：需要完成 OJ 登录验证'
+        : `OJ 自动同步：${added || refreshed ? `${added ? '新增 ' + added + ' 项' : ''}${added && refreshed ? ' · ' : ''}${refreshed ? '有更新 ' + refreshed + ' 项' : ''}` : ''}${(added || refreshed) && failed ? ' · ' : ''}${failed ? '失败 ' + failed + ' 项' : ''}`;
+      U.toast(msg, 3000);
+    }
+    /* 有新数据时静默刷新首页/统计页；用户正在弹窗、阅读页或输入时不打断 */
+    if (added || refreshed || failed) {
+      try {
+        const busyInput = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+        if (!V.reader && !busyInput && !document.querySelector('.modal, #reader-root .reader-open')
+          && (V.tab === 'home' || V.tab === 'stats')) render();
+      } catch (_) {}
+    }
+    return { ok: !failed, added, refreshed, failed, total, listFailed, needLogin, details };
+  }
+  function scheduleAutoSync(delay, opts) {
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => { runAutoSync(opts || {}).catch(() => {}); }, delay == null ? 1500 : delay);
+  }
+  function scheduleStatsSync() {
+    clearTimeout(statsSyncTimer);
+    statsSyncTimer = setTimeout(() => { runAutoSync({ trigger: 'stats' }).catch(() => {}); }, 500);
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bindView() {
     const act = async (el) => {
@@ -1872,6 +2070,10 @@
         /* 再点当前班级 chip：打开班级详情（信息 / 同步记录 / 编辑 / 删除）；点其他 chip 仍是快速切换 */
         if (id && S.ui.activeClassId === id && S.classes.some(x => x.id === id)) { openClassDetail(); return; }
         S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render();
+        /* 切到某班且其作业列表超过 10 分钟未查：补查一次（走同一自动同步限频与请求总闸） */
+        const cSw = S.classes.find(x => x.id === id);
+        const bSw = cSw && cSw.ojClassNo ? S.ojClasses.find(b => b.id === String(cSw.ojClassNo)) : null;
+        if (bSw && S.settings.ojAutoSync && OJ.isNative() && Date.now() - (bSw.listCheckedAt || 0) > AUTO_LIST_STALE) scheduleAutoSync(700, { force: true, trigger: 'switch' });
       }
       else if (a === 'new-class') classForm(null);
       else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
@@ -2108,7 +2310,7 @@
             <p class="muted">全部 ${report.totalHw} 项作业的完成情况均已缓存。请选择本次操作：</p>
             <div class="sync-choice">
               <button type="button" class="btn sync-choice-opt" data-list><b>刷新作业列表</b><span>只更新作业目录，不改已缓存的完成情况（快）</span></button>
-              <button type="button" class="btn secondary sync-choice-opt" data-full><b>全量重拉全部</b><span>联网逐项读取并覆盖全部 ${report.totalHw} 项快照，比较耗时</span></button>
+              <button type="button" class="btn secondary sync-choice-opt" data-full><b>全量重拉全部</b><span>联网逐项读取并覆盖全部 ${report.totalHw} 项快照：约 ${report.totalHw * 2} 次请求，每次间隔 ≥1.5 秒，比较耗时</span></button>
             </div>
             <p class="muted small" style="margin:10px 0 0">只更新某次作业，请展开该次作业点「同步」。</p>
             <div class="modal-foot"><button type="button" class="btn secondary" data-no>取消</button></div>`,
@@ -2124,7 +2326,8 @@
       else if (a === 'save-settings') {
         const name = $('#se-name').value.trim(); if (!name) { U.toast('老师姓名必填'); return; }
         Object.assign(S.settings, { teacherName: name, subject: $('#se-subject').value.trim(), site: $('#se-site').value.trim(),
-          maskPhone: $('#se-mask').classList.contains('on') });
+          maskPhone: $('#se-mask').classList.contains('on'),
+          ojAutoSync: $('#se-autosync') ? ($('#se-autosync').classList.contains('on') ? 1 : 0) : S.settings.ojAutoSync });
         await DB.saveSettings(); await DB.log('修改设置', '老师署名与偏好'); U.toast('设置已保存'); render();
       }
       else if (a === 'save-oj') {
@@ -2136,7 +2339,8 @@
           ojProblemTemplate: $('#se-oj-prob').value.trim() || DB.DEFAULT_SETTINGS.ojProblemTemplate,
           ojProblemDetailTemplate: $('#se-oj-prob-detail')?.value.trim() || DB.DEFAULT_SETTINGS.ojProblemDetailTemplate,
           ojSubmissionsTemplate: $('#se-oj-subs')?.value.trim() || DB.DEFAULT_SETTINGS.ojSubmissionsTemplate,
-          ojRankTemplate: $('#se-oj-rank').value.trim() || DB.DEFAULT_SETTINGS.ojRankTemplate
+          ojRankTemplate: $('#se-oj-rank').value.trim() || DB.DEFAULT_SETTINGS.ojRankTemplate,
+          ojUserTemplate: $('#se-oj-user')?.value.trim() || DB.DEFAULT_SETTINGS.ojUserTemplate
         });
         await DB.saveSettings(); await DB.log('修改 OJ 模板', S.settings.ojBaseUrl); U.toast('OJ 配置已保存'); render();
       }
@@ -2164,7 +2368,6 @@
         }, '继续');
       }
       else if (a === 'oj-add-account') openOjAddAccountDialog();
-      else if (a === 'oj-account-manager') openOjAccountManager();
       else if (a === 'oj-acc-switch') runSwitchOjAccount(el.dataset.name);
       else if (a === 'oj-acc-del') runRemoveOjAccount(el.dataset.name);
       else if (a === 'open-class-detail') { V.ojMsg = ''; openClassDetail(); }
@@ -2289,7 +2492,7 @@
   window.__ysHandleBack = handleBack;
 
   document.addEventListener('click', e => {
-    const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); return; }
+    const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); if (V.tab === 'stats' && S.settings.ojAutoSync && OJ.isNative()) scheduleStatsSync(); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
     if (badge) { if (window.Updater) window.Updater.check(false); return; }
     /* 设置页开关（脱敏联系方式等）：只翻转自身状态，点「保存设置」时统一读取 */
@@ -2322,7 +2525,12 @@
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
     try { if (window.OJ && OJ.restoreCurrentAccount) await OJ.restoreCurrentAccount(false); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();
+    scheduleAutoSync(1500);   // 进入软件后静默增量同步 OJ 作业（限频 5 分钟，浏览器预览自动跳过）
   })
     .catch(err => { $('#view').innerHTML = '<div class="card">数据库初始化失败：' + U.esc(err.message) + '</div>'; });
-  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater };
+  /* 从后台回到前台也算「进入软件」：同样受 5 分钟限频保护 */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && S.settings.teacherName) scheduleAutoSync(800);
+  });
+  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync };
 })();

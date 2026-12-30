@@ -104,6 +104,7 @@ const server = http.createServer((req, res) => {
       throw new Error('等待超时: ' + label + ' 状态=' + JSON.stringify(dbg) + ' 错误=' + JSON.stringify(errors));
     };
     await wait('document.querySelector("#su-name")', '首次引导页');
+    await ev(`window.__YS.OJ.reqGate.autoGapMs=0; window.__YS.OJ.reqGate.manualGapMs=0; return true;`);
     const takeShot = async (name, land) => {
       if (!process.env.SHOT) return;
       fs.mkdirSync(path.join(ROOT, '.shots'), { recursive: true });
@@ -390,22 +391,31 @@ const server = http.createServer((req, res) => {
       window.__RS1=await window.__YS.OJ.applyRank(window.__PARSED.ranklist,'306');
       window.__YS.DB.state.ui.ojHwId='4865';
       window.__RS2=await window.__YS.OJ.applyRank(window.__PARSED.ranklist,'306');
+      window.__HIST2=window.__YS.DB.state.ojRankHistory.length;
+      const mod=JSON.parse(JSON.stringify(window.__PARSED.ranklist));
+      mod.rows[0].score=90; mod.rows[0].problems[Object.keys(mod.rows[0].problems)[0]]='90';
+      window.__RS3=await window.__YS.OJ.applyRank(mod,'306');
+      window.__RS4=await window.__YS.OJ.applyRank(window.__PARSED.ranklist,'306');
+      window.__HIST4=window.__YS.DB.state.ojRankHistory.length;
     })()`);
     assert(await ev(`return window.__YS.DB.state.ojHomeworks.length===10`), '10 项作业已缓存');
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojRanks[0].account==='novice'`), '排行榜快照含 OJ 账号与得分');
-    assert(await ev(`return window.__YS.DB.state.ojRankHistory.length===1`), '再次拉取时旧排行榜留历史快照');
+    assert(await ev(`return window.__RS1.unchanged===false && window.__RS2.unchanged===true && window.__HIST2===0`), '排行榜内容未变化时再次拉取不重写快照、不留历史（没更新就不动）');
+    assert(await ev(`return window.__RS3.unchanged===false && window.__RS4.unchanged===false && window.__HIST4===2`), '排行榜内容变化时才更新快照并把旧快照留作历史');
 
     console.log('13. OJ tab 取消，班级详情弹窗收拢班号绑定 / 重拉 / 账号管理 / 同步记录');
     assert(await ev(`return typeof window.__YS.OJ.summary === 'undefined' && typeof window.__YS.OJ.fetchHomeworkDetail === 'undefined'`), '已清理不再使用的三向汇总与旧作业明细接口');
     assert(await ev(`return !document.querySelector('[data-tab="oj"]') && window.__YS.V.tab !== 'oj'`), '底部导航不再有 OJ 独立模块');
     await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
     await sleep(120);
-    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
+    await ev(`return (async()=>{ await window.__YS.DB.put('ojSyncLogs', { id:'sync_t13', classNo:'306', at:Date.now(), mode:'class', ok:true, reason:'', url:'' }); window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true; })()`);
     await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗打开', 40);
-    const cd = await ev(`const c=window.__YS.DB.activeClass(); const m=document.querySelector('.modal'); const t=m.textContent;
-      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!m.querySelector('[data-act="oj-sync"]'), acc:!!m.querySelector('[data-act="oj-account-manager"]'), accTxt:t.includes('已保存'), link:!!m.querySelector('.link'), unbind:!!m.querySelector('[data-act="oj-del-bind"]'), aliasInput:!m.querySelector('#oj-alias')};`);
-    assert(cd.name && cd.no && cd.sync && cd.acc && cd.accTxt && cd.link && cd.unbind && cd.aliasInput,
-      '班级详情弹窗含班号、重拉、账号管理、凭证数、班级链接与解绑，且不再有别名输入' + JSON.stringify(cd));
+    const cd = await ev(`const c=window.__YS.DB.activeClass(); const m=document.querySelector('.modal'); const t=m.textContent; const fold=m.querySelector('details.cd-fold');
+      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!m.querySelector('[data-act="oj-sync"]'), unbind:!!m.querySelector('[data-act="oj-del-bind"]'), pair:!!m.querySelector('.cd-acts [data-act="oj-sync"]')&&!!m.querySelector('.cd-acts [data-act="oj-del-bind"]'), linkUnderTitle:!!m.querySelector('.cd-hd-link .link'), titleCopy:!!m.querySelector('h3[data-act="copy-link"]'), noAcc:!m.querySelector('[data-act="oj-account-manager"]')&&!t.includes('账号凭证'), logsFold:!!fold&&!fold.open&&t.includes('最近同步记录'), aliasInput:!m.querySelector('#oj-alias')};`);
+    assert(cd.name && cd.no && cd.sync && cd.unbind && cd.pair && cd.linkUnderTitle && cd.titleCopy && cd.noAcc && cd.logsFold && cd.aliasInput,
+      '班级详情：重拉/解绑并排、链接在标题下且点标题复制、同步记录默认折叠、无账号管理、无别名输入' + JSON.stringify(cd));
+    const lg13 = await ev(`const m=document.querySelector('.modal'); const d=m.querySelector('details.cd-fold'); const before=d.open; d.open=true; const rows=[...d.querySelectorAll('.cd-log')]; const txt=rows[0]?rows[0].textContent:''; d.open=false; return {before, rows:rows.length, txt, chev:!!d.querySelector('.chev')};`);
+    assert(lg13.before === false && lg13.rows >= 1 && lg13.txt.includes('班号 306 · class') && lg13.chev, '同步记录默认折叠，展开后列出同步记录（时间/班号/模式/成功标记） ' + JSON.stringify(lg13));
     await takeShot('class-detail');
     await ev(`U.closeModal(); return true;`);
 
@@ -523,6 +533,7 @@ const server = http.createServer((req, res) => {
       window.__OJ_CLASS_NAME='周末提高班 307';
       window.__OJ_TEAMS=[{id:'353',name:'lyh2026'},{id:'306',name:'wc2026秋季零基础班'},{id:'307',name:'周末提高班 307'}];
       window.__teamsFetches=0; window.__ojFetchLast=null;
+      window.__YS.DB.state.settings.ojAutoSync=0;
       window.Capacitor={ isNativePlatform:()=>true, Plugins:{ OjBridge:{
         fetch: async (o)=>{
           const mode=o.mode; window.__ojFetchLast=o;
@@ -1031,20 +1042,18 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount==='novice' && window.__ojJar==='' && window.__ojSetCalls[window.__ojSetCalls.length-1].cookies===''`), '删除最后一个账号后清空登录态并回到默认账号名 novice');
 
     await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-account-manager"]')`, '班级详情弹窗', 40);
-    assert(await ev(`return document.querySelector('.modal').textContent.includes('已保存 0 个账号凭证')`), '班级详情显示当前账号与已保存凭证数');
-    await ev(`document.querySelector('.modal [data-act="oj-account-manager"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, '班级详情内账号管理弹窗');
-    assert(await ev(`return document.querySelector('.modal').textContent.includes('还没有保存的账号凭证')`), '账号管理弹窗在无凭证时给出说明');
-    await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
-    await wait(`document.querySelector('#oj-acc-name')`, '从 OJ 页添加账号弹窗');
+    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗', 40);
+    assert(await ev(`const m=document.querySelector('.modal'); const t=m.textContent; return t.includes('最近同步记录') && !m.querySelector('[data-act="oj-acc-add-new"]') && !t.includes('账号凭证')`), '班级详情不再含 OJ 账号管理，同步记录折叠显示');
+    await ev(`U.closeModal(); window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await wait(`document.querySelector('#oj-acc-card [data-act="oj-add-account"]')`, '设置页 OJ 账号卡', 40);
+    await ev(`document.querySelector('#oj-acc-card [data-act="oj-add-account"]').click(); return true;`);
+    await wait(`document.querySelector('#oj-acc-name')`, '从设置页添加账号弹窗');
     await ev(`document.querySelector('#oj-acc-name').value='teacher03'; document.querySelector('.modal [data-yes]').click(); return true;`);
-    await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===1 && l[0].name==='teacher03' && window.__YS.DB.state.settings.ojDefaultAccount==='teacher03' && !document.querySelector('.modal'); })()`, '从 OJ 页添加账号凭证', 80);
-    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗重新打开', 40);
-    const ojAcc = await ev(`return {cur:document.querySelector('.modal').textContent.includes('teacher03'), cnt:document.querySelector('.modal').textContent.includes('已保存 1 个账号凭证')};`);
-    assert(ojAcc.cur && ojAcc.cnt, '班级详情显示新添加的当前账号 teacher03 与已保存凭证数');
-    await ev(`U.closeModal(); return true;`);
+    await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===1 && l[0].name==='teacher03' && window.__YS.DB.state.settings.ojDefaultAccount==='teacher03' && !document.querySelector('.modal'); })()`, '从设置页添加账号凭证', 80);
+    await ev(`window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await sleep(130);
+    const ojAcc = await ev(`const c=document.querySelector('#oj-acc-card'); return {cur:c.textContent.includes('当前 teacher03'), cnt:c.querySelectorAll('.oj-acc-row').length===1 && c.querySelector('.oj-acc-row b').textContent==='teacher03'};`);
+    assert(ojAcc.cur && ojAcc.cnt, '设置页 OJ 账号卡显示新添加的当前账号 teacher03 与凭证列表 ' + JSON.stringify(ojAcc));
     await sleep(120);
     await takeShot('oj-accounts');
     const cancelRes = await ev(`return (async()=>{ window.__ojJar='PHPSESSID=new_teacher03'; try{ await window.__YS.OJ.addAccount('cancelme'); return {ok:true}; }catch(e){ return {code:e.code, msg:e.message, jar:window.__ojJar, names:window.__YS.OJ.listAccounts().map(x=>x.name), loginCalls:window.__ojLoginCalls.length}; } })()`);
@@ -1151,6 +1160,7 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag].active') && document.querySelector('.modal [data-score]')?.value === '88'`, '完成后点学生卡片弹出上课表现');
     const pf = await ev(`const m=document.querySelector('.modal'); return {name:m.querySelector('.perf-title h3')?.textContent || '', more:!!m.querySelector('.perf-more'), badge:m.querySelector('.perf-sbadge')?.textContent.trim(), comment:m.querySelector('[data-comment]').value};`);
     assert(pf.name.includes('甲同学') && pf.badge === '到课' && pf.comment === '积极发言' && pf.more, '点学生卡片弹出该学生的上课表现与当前签到状态');
+    assert(await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi?pi.textContent:''; return !!pi && t.includes('性别') && t.includes('联系方式') && t.includes('暂无作业统计')`), '上课表现弹窗显示性别、联系方式；无本班班号/作业数据时给出作业统计提示');
     await takeShot('student-perf-redesign');
     await ev(`document.querySelector('.modal .perf-more').click(); return true;`);
     await sleep(120);
@@ -1256,11 +1266,9 @@ const server = http.createServer((req, res) => {
       b.clearSavedPassword=async o=>{ window.__pwClear.push(o); return {ok:true}; };
       return true;
     })()`);
-    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-account-manager"]')`, '班级详情弹窗', 40);
-    await ev(`document.querySelector('.modal [data-act="oj-account-manager"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, '账号管理弹窗');
-    await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
+    await ev(`window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await wait(`document.querySelector('#oj-acc-card [data-act="oj-add-account"]')`, '设置页 OJ 账号卡', 40);
+    await ev(`document.querySelector('#oj-acc-card [data-act="oj-add-account"]').click(); return true;`);
     await wait(`document.querySelector('#oj-acc-pass')`, '添加账号密码输入框');
     assert(await ev(`const m=document.querySelector('.modal'); return !!m.querySelector('#oj-acc-pass') && m.querySelector('#oj-acc-pass').type==='password' && m.textContent.includes('不自动提交')`), '添加账号弹窗提供密码输入，说明加密只存本机且登录页不自动提交');
     await takeShot('oj-add-password');
@@ -1487,13 +1495,21 @@ const server = http.createServer((req, res) => {
       const subs=await run('submission_list','<!doctype html><title>提交记录</title><body><table><thead><tr><th>提交者</th><th>题目</th><th>状态</th><th>提交时间</th></tr></thead><tbody><tr><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td><a href="/homework/9001/problem/2">B.减法</a></td><td>Accepted</td><td>2026-12-14 10:00</td><td><a href="/submission/101">查看代码</a></td></tr></tbody></table></body>');
       const rk=await run('ranklist','<!doctype html><title>排名 - 12.13 作业 - Liuser\\'s OJ</title><body><table><thead><tr><th>#</th><th>用户名</th><th>总分</th><th><a class="hw-prob-link" href="/homework/9001/problem/2">B.减法</a></th></tr></thead><tbody><tr><td>1</td><td><a href="/user/3868">张三丰<div>wc201</div></a></td><td>100</td><td><a href="/submission/101"><span class="score score_10">100</span></a></td></tr></tbody></table></body>');
       const code=await run('submission_code','<!doctype html><title>提交详情</title><body><pre><button>复制</button><code class="language-cpp">#include <iostream>\\nint main(){return 0;}</code></pre></body>');
-      return {prob, subs, rk, code};
+      const upStat=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui statistics"><div class="ui statistic"><div class="value">68</div><div class="label">全站通过</div></div><div class="ui statistic"><div class="value">120</div><div class="label">尝试</div></div></div></body>');
+      const upPair=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><div class="ui main container"><div class="profile-stats">全站通过 / 尝试：68 / 120</div><div>最近提交</div></div></body>');
+      const upText=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><p>通过题目数：58</p><p>总尝试题数：97</p></body>');
+      const upNone=await run('user_profile','<!doctype html><title>张三丰 - Liuser\\'s OJ</title><body><p>最近提交 12 条</p></body>');
+      return {prob, subs, rk, code, upStat, upPair, upText, upNone};
     })()`);
     assert(ojParsed.prob.ok && ojParsed.prob.title === '礼盒排序' && ojParsed.prob.sections.map(x=>x.title).join('|') === '题目描述|输入格式|输出格式|样例输入|样例输出|数据范围与提示'
       && ojParsed.prob.sections[0].blocks[0].text === '计算两数之和。' && ojParsed.prob.sections[3].blocks[0].text === '1 2'
       && ojParsed.prob.sections[4].blocks[0].text === '3' && !JSON.stringify(ojParsed.prob).includes('不应出现')
       && !JSON.stringify(ojParsed.prob).includes('时间限制'), '题面只提取标题与六类正文节，过滤限制/样例解释/附件与「复制」按钮');
     assert(ojParsed.rk.ok && ojParsed.rk.rows[0].codeLinks['2'].endsWith('/submission/101'), '排行榜解析器从分数单元格提取代码记录链接');
+    assert(ojParsed.upStat.ok && ojParsed.upStat.passed === 68 && ojParsed.upStat.attempted === 120, '个人主页解析：统计卡片标签+数值（全站通过 68 / 尝试 120）');
+    assert(ojParsed.upPair.ok && ojParsed.upPair.passed === 68 && ojParsed.upPair.attempted === 120, '个人主页解析：成对文案「全站通过 / 尝试：68 / 120」');
+    assert(ojParsed.upText.ok && ojParsed.upText.passed === 58 && ojParsed.upText.attempted === 97, '个人主页解析：分行的「通过题目数 / 总尝试题数」');
+    assert(ojParsed.upNone.ok === false && /未从 OJ 个人主页解析/.test(ojParsed.upNone.reason||''), '个人主页没有全站通过/尝试字段时返回失败原因，不拿提交条数冒充');
     assert(ojParsed.subs.ok && ojParsed.subs.rows.length === 1 && ojParsed.subs.rows[0].account === 'wc201' && ojParsed.subs.rows[0].probId === '2' && ojParsed.subs.rows[0].codeUrl.endsWith('/submission/101'), '新增 submission_list 解析器能定位账号、题号与代码详情链接');
     assert(ojParsed.code.ok && ojParsed.code.lang === 'cpp' && ojParsed.code.code.includes('int main'), '新增 submission_code 解析器能提取源码与语言');
 
@@ -1690,6 +1706,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-act="save-settings"]').click(); return true;`);
     await sleep(150);
     assert(await ev(`return window.__YS.DB.state.settings.maskPhone === ${swOn} && !!document.querySelector('#se-mask')`), '脱敏开关翻转并随「保存设置」落库');
+    assert(await ev(`return !!document.querySelector('#se-autosync.sw') && window.__YS.DB.DEFAULT_SETTINGS.ojAutoSync === 1 && document.querySelector('#se-autosync').closest('.srow').textContent.includes('进入软件自动同步作业')`), 'OJ 卡提供「进入软件自动同步作业」开关，默认开启');
     const ab35 = await ev(`const f=document.querySelector('#about-fold'); return {fold:!!f, open:f?.open, hint:f?.textContent.includes('IndexedDB')};`);
     assert(ab35.fold && ab35.open === false && ab35.hint, '关于信息独立为默认折叠的「关于」小节（版本形态与数据说明收起）' + JSON.stringify(ab35));
     await ev(`document.querySelector('#about-fold summary').click(); return true;`);
@@ -1748,6 +1765,237 @@ const server = http.createServer((req, res) => {
     await sleep(250);
     const gone = await ev(`return {c:!window.__YS.DB.state.classes.some(x=>x.id==='cls_t36'), s:!window.__YS.DB.state.students.some(x=>x.id==='stu_t36'), se:!window.__YS.DB.state.sessions.some(x=>x.id==='ses_t36'), a:!window.__YS.DB.state.attendance.some(x=>x.key==='ses_t36:stu_t36'), p:!window.__YS.DB.state.performance.some(x=>x.key==='ses_t36:stu_t36'), oj:!window.__YS.DB.state.ojClasses.some(x=>x.id==='999'), hw:!window.__YS.DB.state.ojHomeworks.some(x=>x.id==='hw_t36'), r:!window.__YS.DB.state.ojRanks.some(x=>x.key==='hw_t36:t'), m:!window.__YS.DB.state.ojMembers.some(x=>x.key==='999:t'), back:window.__YS.DB.state.ui.activeClassId !== 'cls_t36' && !!window.__YS.DB.state.ui.activeClassId};`);
     assert(gone.c && gone.s && gone.se && gone.a && gone.p && gone.oj && gone.hw && gone.r && gone.m && gone.back, '删除班级级联清理全部关联数据并切回剩余班级 ' + JSON.stringify(gone));
+
+    console.log('37. 学生表现弹窗：基本信息与作业完成比 / 通过-尝试');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      const c=S.classes.find(x=>x.ojClassNo==='306');
+      const st=S.students.find(s=>s.classId===c.id && s.ojAccount);
+      await DB.put('students', Object.assign({}, st, { gender:'男', phone:'13800138000' }));
+      if (!S.students.some(x=>x.id==='stu_t37_nooj')) await DB.put('students', { id:'stu_t37_nooj', classId:c.id, name:'无账号同学', status:'在读', createdAt:Date.now() });
+      const roster=S.students.filter(x=>x.classId===c.id).map(x=>x.id);
+      if (!roster.includes('stu_t37_nooj')) roster.push('stu_t37_nooj');
+      for (const r of S.sessions.filter(s=>s.classId===c.id && s.status==='in_progress')) await DB.put('sessions', Object.assign({}, r, { status:'finished', finishedAt: Date.now() }));
+      await DB.put('sessions', { id:'ses_t37', classId:c.id, date:window.__YS.U.today(), course:'表现信息测试课', status:'finished', startedAt:Date.now()+1, rosterSnapshot:roster, createdAt:Date.now() });
+      S.ui.activeClassId=c.id; await DB.saveUi();
+      Object.assign(S.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      window.__userStatFetches=0; window.__userStatUrls=[];
+      const br=window.__YS.OJ.bridge();
+      if(br && br.fetch){ const oldFetch=br.fetch.bind(br);
+        br.fetch=async o=>{ if(o.mode==='user_profile'){ window.__userStatFetches++; window.__userStatUrls.push(o.url); return { ok:true, mode:'user_profile', passed:68, attempted:120, raw:'pair:68/120' }; } return oldFetch(o); }; }
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid='ses_t37'; window.__YS.V.filter='all'; window.__YS.V.q=''; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(250);
+    const sid37 = await ev(`return window.__YS.DB.state.students.find(s=>s.classId===window.__YS.DB.activeClass().id && s.ojAccount && s.gender==='男' && s.phone==='13800138000')?.id || ''`);
+    await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-info')`, '点学生卡片打开表现弹窗', 40);
+    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '68/120'`, '表现弹窗从 OJ 个人主页读取全站通过/尝试', 60);
+    const p37 = await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi.textContent; return {txt:t, note:pi.querySelector('[data-pa-note]')?.textContent||'', stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent}))};`);
+    assert(p37.txt.includes('性别') && p37.txt.includes('男') && p37.txt.includes('13800138000') && !p37.txt.includes('暂无作业统计'), '表现弹窗显示性别与联系方式，并读取到本班作业统计 ' + JSON.stringify(p37));
+    assert(p37.stats.length === 3 && /^(\d+\/\d+|—)$/.test(p37.stats[0].v) && /^(\d+\/\d+|—)$/.test(p37.stats[1].v) && p37.stats[2].v === '68/120'
+      && p37.stats.map(x => x.l).join(',') === '完成作业,完成题目,全站通过 / 尝试', '三项比值：作业完成 / 完成题目来自已同步作业，全站通过/尝试读自 OJ（68/120） ' + JSON.stringify(p37.stats));
+    assert(p37.note.includes('全站数据来自 OJ 个人主页') && p37.note.includes('刷新'), '全站数据标注来源为 OJ 个人主页并可刷新 ' + JSON.stringify(p37.note));
+    assert(await ev(`const u=window.__userStatUrls[0]||''; const s=window.__YS.DB.state.students.find(x=>x.id==='${sid37}'); return window.__userStatFetches===1 && /\\/user\\/\\d+$/.test(u) && u.endsWith('/user/' + s.ojUserId) && window.__YS.OJ.userStatsOf(s.ojAccount).attempted===120`), '全站数据通过用户编号访问 OJ 个人主页并写入本机统计缓存');
+    await takeShot('student-perf-info');
+    await ev(`U.closeModal(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-pa]')?.textContent === '68/120'`, '再次打开表现弹窗', 40);
+    await sleep(180);
+    assert(await ev(`return window.__userStatFetches===1 && document.querySelector('.modal [data-pa-note]').textContent.includes('全站数据来自 OJ 个人主页')`), '当天再次打开直接用本机缓存，不重复打开 OJ 个人主页（每人每天首次查看自动读一次）');
+    await ev(`document.querySelector('.modal [data-pa-cell]').click(); return true;`);
+    await wait(`window.__userStatFetches===2`, '点击全站统计格强制刷新 OJ 数据', 60);
+    await ev(`U.closeModal(); return true;`);
+    await ev(`document.querySelector('.stu-card-main[data-id="stu_t37_nooj"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-info')`, '无 OJ 账号学生表现弹窗', 40);
+    assert(await ev(`const t=document.querySelector('.modal .perf-info').textContent; return t.includes('未关联 OJ 账号，暂无作业统计') && !document.querySelector('.modal .pi-stat')`), '未关联 OJ 账号的学生显示作业统计为空提示');
+    await ev(`U.closeModal(); return true;`);
+
+    console.log('38. 自动增量同步：按作业生命周期分层（新增必拉 / 进行中 15 分钟复查 / 刚截止收尾一次 / 历史冻结）');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state, OJ=window.__YS.OJ;
+      const p2=n=>String(n).padStart(2,'0');
+      const fmt=ts=>{ const d=new Date(ts); return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes())+':00'; };
+      const now=Date.now();
+      window.__fmt=fmt;
+      /* 清零请求总闸计数，避免前面的失败/预算影响本组 */
+      Object.assign(DB.state.settings, { ojReqDay:'', ojReqAuto:0, ojReqFail:0, ojReqBlockDay:'', ojReqBlockReason:'' });
+      for (const h of S.ojHomeworks.filter(h=>h.classNo==='307')) await DB.del('ojHomeworks', h.id);
+      for (const r of S.ojRanks.filter(r=>r.classNo==='307')) await DB.del('ojRanks', r.key);
+      for (const l of S.ojSyncLogs.filter(l=>l.classNo==='307')) await DB.del('ojSyncLogs', l.id);
+      for (const x of S.ojRankHistory.filter(x=>['9001','9002','9003','9005'].includes(String(x.hwId)))) await DB.del('ojRankHistory', x.id);
+      /* 9001 历史作业（10 天前截止，已收尾）→ 永不自动请求 */
+      await DB.put('ojHomeworks', { id:'9001', hwId:'9001', classNo:'307', name:'旧作业', startTime:fmt(now-17*864e5), endTime:fmt(now-10*864e5), desc:'', problems:[{index:'1',label:'A',short:'A',title:'旧题',probId:'1'}], problemsFetchedAt:now-9*864e5, ranksSyncedAt:111, ranksCheckedAt:111, ranksSig:'legacy-closed' });
+      await DB.put('ojRanks', { key:'9001:wc201', hwId:'9001', classNo:'307', rank:'1', name:'张三丰', account:'wc201', score:100, solved:1, problems:{'1':'100'}, columns:[{key:'1',label:'A.旧题'}], capturedAt:111, complete:true });
+      /* 9002 进行中（3 天前开始，3 天后截止），30 分钟前复查过 → 超过 15 分钟 TTL，应复查 1 次 */
+      await DB.put('ojHomeworks', { id:'9002', hwId:'9002', classNo:'307', name:'12.20 作业', startTime:fmt(now-3*864e5), endTime:fmt(now+3*864e5), desc:'', problems:[{index:'1',label:'A',short:'A',title:'乘法',probId:'1'}], problemsFetchedAt:now-3*864e5, ranksSyncedAt:222, ranksCheckedAt:now-30*60*1000, ranksSig:'' });
+      await DB.put('ojRanks', { key:'9002:wc201', hwId:'9002', classNo:'307', rank:'1', name:'张三丰', account:'wc201', score:0, solved:0, problems:{'1':''}, columns:[{key:'1',label:'A.乘法'}], capturedAt:222, complete:true });
+      await DB.put('ojRanks', { key:'9002:wc202', hwId:'9002', classNo:'307', rank:'2', name:'李四改', account:'wc202', score:0, solved:0, problems:{'1':''}, columns:[{key:'1',label:'A.乘法'}], capturedAt:222, complete:true });
+      /* 9005 刚截止（20 分钟前截止）且未收尾 → 应做 1 次收尾快照 */
+      await DB.put('ojHomeworks', { id:'9005', hwId:'9005', classNo:'307', name:'12.28 作业', startTime:fmt(now-2*864e5), endTime:fmt(now-20*60*1000), desc:'', problems:[{index:'1',label:'A',short:'A',title:'循环',probId:'1'}], problemsFetchedAt:now-2*864e5, ranksSyncedAt:333, ranksCheckedAt:now-30*60*1000, ranksSig:'' });
+      await DB.put('ojRanks', { key:'9005:wc201', hwId:'9005', classNo:'307', rank:'1', name:'张三丰', account:'wc201', score:0, solved:0, problems:{'1':''}, columns:[{key:'1',label:'A.循环'}], capturedAt:333, complete:true });
+      window.__asHwList=[
+        { hwId:'9001', name:'旧作业', startTime:fmt(now-17*864e5), endTime:fmt(now-10*864e5), desc:'' },
+        { hwId:'9002', name:'12.20 作业', startTime:fmt(now-3*864e5), endTime:fmt(now+3*864e5), desc:'' },
+        { hwId:'9005', name:'12.28 作业', startTime:fmt(now-2*864e5), endTime:fmt(now-20*60*1000), desc:'' },
+        { hwId:'9003', name:'12.27 作业', startTime:fmt(now-1*864e5), endTime:fmt(now+4*864e5), desc:'' }
+      ];
+      window.__asHwFetches=[]; window.__asRankFetches=[]; window.__asProbFetches=[];
+      OJ.bridge().fetch = async (o)=>{
+        if(o.mode==='class_homeworks') {
+          window.__asHwFetches.push(o.url);
+          if(!o.url.includes('/teamnew/307/')) return { ok:true, mode:'class_homeworks', classNo:'306', page:1, totalPages:1, homeworks:[] };
+          return { ok:true, mode:'class_homeworks', classNo:'307', page:1, totalPages:1, homeworks: window.__asHwList.map(x=>Object.assign({},x)) };
+        }
+        if(o.mode==='homework_problem'){ window.__asProbFetches.push(o.url); const id=o.url.match(/homework\\/(\\d+)/)[1];
+          return { ok:true, mode:'homework_problem', hwId:id, hwName:'12.27 作业', problems:[{ index:'1', label:'A', title:'数组' }] }; }
+        if(o.mode==='ranklist'){ window.__asRankFetches.push(o.url);
+          if(o.url.includes('/9001/')) return { ok:true, mode:'ranklist', hwId:'9001', hwName:'旧作业', columns:[{key:'1',label:'A.旧题'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:100, solved:1, problems:{'1':'100'} } ] };
+          if(o.url.includes('/9002/')) return { ok:true, mode:'ranklist', hwId:'9002', hwName:'12.20 作业', columns:[{key:'1',label:'A.乘法'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:0, solved:0, problems:{'1':''} },
+            { rank:'2', name:'李四改', ojUsername:'wc202', userId:'202', score:0, solved:0, problems:{'1':''} } ] };
+          if(o.url.includes('/9005/')) return { ok:true, mode:'ranklist', hwId:'9005', hwName:'12.28 作业', columns:[{key:'1',label:'A.循环'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:100, solved:1, problems:{'1':'100'} } ] };
+          if(o.url.includes('/9003/')) return { ok:true, mode:'ranklist', hwId:'9003', hwName:'12.27 作业', columns:[{key:'1',label:'A.数组'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:100, solved:1, problems:{'1':'100'} } ] };
+          if(o.url.includes('/9004/')) return { ok:true, mode:'ranklist', hwId:'9004', hwName:'12.31 作业', columns:[{key:'1',label:'A.循环'}], rows:[
+            { rank:'1', name:'张三丰', ojUsername:'wc201', userId:'201', score:100, solved:1, problems:{'1':'100'} } ] };
+          return { ok:false, reason:'unexpected rank url ' + o.url };
+        }
+        return { ok:false, reason:'unexpected mode '+o.mode };
+      };
+      return true;
+    })()`);
+    const as1 = await ev(`return window.__YS.OJ.autoSyncClass('307')`);
+    assert(as1.ok && as1.added === 1 && as1.metaUpdated === 0 && as1.targets === 3 && as1.refreshed === 1 && as1.unchanged === 1 && as1.synced === 2,
+      '自动同步：新增作业必拉、进行中（TTL 到）复查、刚截止收尾一次、历史作业不动 ' + JSON.stringify(as1));
+    assert(await ev(`return window.__asHwFetches.length===1 && window.__asRankFetches.length===3 && !window.__asRankFetches.some(u=>u.includes('/9001/')) && window.__asProbFetches.length===1 && window.__asProbFetches[0].includes('/9003/')`),
+      '请求明细（共 5 次）：列表 1 + 排行榜 3（9002/9005/9003）+ 题目 1（仅新增 9003）；历史 9001 零请求 ' + JSON.stringify(await ev(`return {hw:window.__asHwFetches.length, rank:window.__asRankFetches.length, prob:window.__asProbFetches.length}`)));
+    assert(await ev(`return (()=>{ const S=window.__YS.DB.state; const h1=S.ojHomeworks.find(h=>h.id==='9001'); const h2=S.ojHomeworks.find(h=>h.id==='9002'); const h3=S.ojHomeworks.find(h=>h.id==='9003'); const h5=S.ojHomeworks.find(h=>h.id==='9005'); const r2=S.ojRanks.filter(r=>r.hwId==='9002'); const r3=S.ojRanks.filter(r=>r.hwId==='9003'); return { h1:h1.ranksSyncedAt===111 && h1.ranksCheckedAt===111 && !h1.closeDoneAt, h2:h2.ranksSyncedAt===222 && h2.ranksCheckedAt>222, r2:r2.length===2 && r2.every(r=>r.capturedAt===222), h3:!!h3.ranksSyncedAt && r3.length===1 && h3.name==='12.27 作业', h5:!!h5.closeDoneAt && h5.closeDoneAt > 333 && S.ojRanks.find(r=>r.key==='9005:wc201').score===100, hist:S.ojRankHistory.filter(x=>['9001','9002'].includes(String(x.hwId))).length===0 }; })()`),
+      '内容无变化的 9002 不重写快照、不留历史；9001 完全未改动；9005 收尾抓到最终成绩并记下收尾时间；新增 9003 写入快照');
+    const asLog = await ev(`const logs=window.__YS.DB.state.ojSyncLogs.filter(l=>l.classNo==='307' && l.mode==='auto'); const b=window.__YS.DB.state.ojClasses.find(x=>x.id==='307'); return { n:logs.length, ok:logs[0]&&logs[0].ok, note:logs[0]&&logs[0].note, lastAuto:b.lastAutoSyncAt||0, cnt:b.homeworkCount, listAt:b.listCheckedAt||0 };`);
+    assert(asLog.n >= 1 && asLog.ok && asLog.note.includes('新增作业 1 项') && asLog.note.includes('有更新 1 项') && asLog.note.includes('无变化 1 项') && asLog.lastAuto > 0 && asLog.cnt === 4 && asLog.listAt > 0,
+      '自动同步写入汇总记录（新增 / 有更新 / 无变化）并更新班级同步与列表检查时间 ' + JSON.stringify(asLog));
+
+    /* 元信息（名称 / 描述）变化：只更新目录、不发排行榜请求 */
+    await ev(`window.__asHwList[1].name='12.20 作业（改名）'; window.__asHwList[1].desc='补充说明'; return true;`);
+    const as2 = await ev(`return window.__YS.OJ.autoSyncClass('307')`);
+    assert(as2.ok && as2.added === 0 && as2.metaUpdated === 1 && as2.targets === 0, '作业名称 / 描述变化只更新目录，不发排行榜请求 ' + JSON.stringify(as2));
+    assert(await ev(`return window.__YS.DB.state.ojHomeworks.find(h=>h.id==='9002').name==='12.20 作业（改名）' && window.__asRankFetches.length===3 && window.__asHwFetches.length===2`), '改名写库且排行榜请求数不变（仍为 3 次），只多 1 次列表请求');
+
+    /* 进行中作业 15 分钟 TTL 内不重复复查 */
+    const as3 = await ev(`return window.__YS.OJ.autoSyncClass('307')`);
+    assert(as3.ok && as3.targets === 0 && await ev(`return window.__asRankFetches.length===3 && window.__asHwFetches.length===3`), '进行中作业 15 分钟 TTL 内不重复复查（仅 1 次列表请求，0 次排行榜）');
+
+    /* 截止时间被老师延后：历史作业解冻并复查一次 */
+    await ev(`window.__asHwList[0].endTime = window.__fmt(Date.now()+2*864e5); return true;`);
+    const as4 = await ev(`return window.__YS.OJ.autoSyncClass('307')`);
+    assert(as4.ok && as4.targets === 1 && await ev(`return window.__asRankFetches.length===4 && window.__asRankFetches[window.__asRankFetches.length-1].includes('/9001/') && window.__asProbFetches.length===1`),
+      '截止时间延后使历史作业解冻并按进行中规则复查 1 次（题目已缓存不重拉） ' + JSON.stringify(as4));
+
+    /* 切到统计页触发（activeOnly）：只复查 TTL 到期的进行中作业，不发列表请求 */
+    const idleSt = await ev(`window.__asHwN=window.__asHwFetches.length; window.__asRankN=window.__asRankFetches.length; return window.__YS.OJ.autoSyncClass('307', { activeOnly:true })`);
+    assert(idleSt.skipped === 'idle' && await ev(`return window.__asHwFetches.length===window.__asHwN && window.__asRankFetches.length===window.__asRankN`), '统计页触发：进行中作业 TTL 未到时不发任何请求（返回 idle）');
+    await ev(`return (async()=>{ const DB=window.__YS.DB; const h=DB.state.ojHomeworks.find(x=>x.id==='9002'); await DB.put('ojHomeworks', Object.assign({}, h, { ranksCheckedAt: Date.now()-16*60*1000 })); return true; })()`);
+    const stTr = await ev(`return window.__YS.OJ.autoSyncClass('307', { activeOnly:true })`);
+    assert(stTr.ok && stTr.targets === 1 && stTr.unchanged === 1 && await ev(`return window.__asHwFetches.length===window.__asHwN && window.__asRankFetches.length===window.__asRankN+1 && window.__asRankFetches[window.__asRankFetches.length-1].includes('/9002/')`),
+      '统计页触发只复查 TTL 到期的进行中作业：1 次排行榜请求、不发列表请求 ' + JSON.stringify(stTr));
+
+    /* 非当前班且本地都是历史作业：作业列表 12 小时 TTL 内跳过 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB; await DB.put('classes',{id:'cls_t38',name:'历史班',ojClassNo:'308',createdAt:Date.now()}); await DB.put('ojClasses',{id:'308',localClassId:'cls_t38',listCheckedAt:Date.now(),createdAt:Date.now()}); await DB.put('ojHomeworks',{id:'9081',hwId:'9081',classNo:'308',name:'旧作业',startTime:window.__fmt(Date.now()-9*864e5),endTime:window.__fmt(Date.now()-4*864e5),desc:'',problems:[{index:'1',label:'A',short:'A',title:'旧',probId:'1'}],problemsFetchedAt:9000,ranksSyncedAt:9000,ranksCheckedAt:9000,closeDoneAt:Date.now()-3*864e5,ranksSig:'x'}); await DB.put('ojRanks',{key:'9081:u1',hwId:'9081',classNo:'308',rank:'1',name:'x',account:'u1',score:0,solved:0,problems:{'1':''},columns:[{key:'1',label:'A.旧'}],capturedAt:9000,complete:true}); return true; })()`);
+    const ttlSt = await ev(`window.__asHwN=window.__asHwFetches.length; window.__asRankN=window.__asRankFetches.length; return window.__YS.OJ.autoSyncClass('308', { activeClass:false })`);
+    assert(ttlSt.ok && ttlSt.skipped === 'list-ttl' && await ev(`return window.__asHwFetches.length===window.__asHwN && window.__asRankFetches.length===window.__asRankN`), '非当前班且本地无进行中 / 待收尾作业：作业列表 12 小时 TTL 内跳过（0 请求）' + JSON.stringify(ttlSt));
+    await ev(`return (async()=>{ const DB=window.__YS.DB; await DB.del('ojHomeworks','9081'); await DB.del('ojRanks','9081:u1'); await DB.del('ojClasses','308'); await DB.del('classes','cls_t38'); return true; })()`);
+
+    await ev(`return (async()=>{ const DB=window.__YS.DB; window.__c306=DB.state.classes.find(c=>c.ojClassNo==='306');
+      await DB.put('classes', Object.assign({}, window.__c306, {ojClassNo:''}));
+      window.__asHwList.push({ hwId:'9004', name:'12.31 作业', startTime:window.__fmt(Date.now()-3600e3), endTime:window.__fmt(Date.now()+5*864e5), desc:'' });
+      DB.state.settings.ojAutoSyncAt=0; DB.state.settings.ojAutoSync=1; return true; })()`);
+    const ar = await ev(`return window.__YS.runAutoSync({force:true})`);
+    assert(ar.ok && ar.added === 1 && ar.failed === 0, '进入软件自动同步：按班级增量拉取，新增 1 项作业 ' + JSON.stringify(ar));
+    assert(await ev(`return window.__YS.DB.state.settings.ojAutoSyncAt>0 && (window.__YS.DB.state.settings.ojAutoSyncSummary||'').includes('新增作业 1 项')`), '自动同步完成后记录时间与摘要（设置页显示上次结果）');
+    const throttled = await ev(`return window.__YS.runAutoSync()`);
+    assert(throttled.skipped === 'throttle', '5 分钟内再次进入不重复联网（限频）');
+    const off = await ev(`window.__YS.DB.state.settings.ojAutoSync=0; return window.__YS.runAutoSync({force:true})`);
+    assert(off.skipped === 'off', '关闭「进入软件自动同步作业」开关后不再自动联网');
+    await ev(`return (async()=>{ const DB=window.__YS.DB; DB.state.settings.ojAutoSync=1; await DB.put('classes', window.__c306); return true; })()`);
+
+    console.log('39. 请求总闸：串行限速 / 日预算 / 连续失败与疑似限流熔断 / 手动不受预算限制');
+    await ev(`window.__YS.OJ.reqGate.autoGapMs=3000; window.__YS.OJ.reqGate.manualGapMs=1500; return true;`);
+    const gateDef = await ev(`const g=window.__YS.OJ.reqGate; return {auto:g.autoGapMs, manual:g.manualGapMs, daily:g.dailyAutoMax, brk:g.failBreak, backoff:g.backoffMs};`);
+    assert(gateDef.auto === 3000 && gateDef.manual === 1500 && gateDef.daily === 60 && gateDef.brk === 3 && gateDef.backoff === 30 * 60 * 1000,
+      '请求总闸默认值：自动 3 秒/次、手动 1.5 秒/次、自动日预算 60 次、连续失败 3 次熔断、失败退避 30 分钟 ' + JSON.stringify(gateDef));
+    const serial = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, DB=window.__YS.DB;
+      OJ.reqGate.autoGapMs=45; OJ.reqGate.manualGapMs=10;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      const orig=OJ.bridge().fetch; const calls=[]; let live=0, maxLive=0;
+      OJ.bridge().fetch = async (o)=>{ live++; maxLive=Math.max(maxLive,live); calls.push({url:o.url, at:Date.now()}); await new Promise(r=>setTimeout(r,5)); live--; return { ok:true, mode:'user_profile', passed:1, attempted:2, raw:'x' }; };
+      await Promise.all([OJ.fetchUserStats('gate_a',{userId:'11',auto:true}), OJ.fetchUserStats('gate_b',{userId:'12',auto:true}), OJ.fetchUserStats('gate_c',{userId:'13',auto:true})]);
+      OJ.bridge().fetch = orig;
+      const gaps=[]; for(let i=1;i<calls.length;i++) gaps.push(calls[i].at-calls[i-1].at);
+      const st=OJ.reqStats();
+      return { n:calls.length, maxLive, minGap:Math.min(...gaps), auto:st.auto };
+    })()`);
+    assert(serial.n === 3 && serial.maxLive === 1 && serial.minGap >= 40 && serial.auto === 3, '并发自动请求串行执行（同一时刻 1 个，间隔 ≥ 自动节流间隔），并计入当日自动请求计数 ' + JSON.stringify(serial));
+    const budget = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, DB=window.__YS.DB;
+      OJ.reqGate.autoGapMs=5; OJ.reqGate.manualGapMs=5;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      const orig=OJ.bridge().fetch; let hits=0;
+      OJ.bridge().fetch = async (o)=>{ hits++; return { ok:true, mode:'user_profile', passed:5, attempted:9, raw:'x' }; };
+      OJ.reqStats();   // 先把 ojReqDay 置为今天，再写满当日计数
+      DB.state.settings.ojReqAuto=OJ.reqGate.dailyAutoMax;
+      const autoR = await OJ.fetchUserStats('gate_d',{userId:'14',auto:true});
+      const hitsAfterAuto = hits;
+      const manR = await OJ.fetchUserStats('gate_e',{userId:'15',auto:false});
+      OJ.bridge().fetch = orig;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      return { autoOk:autoR.ok, autoLimit:!!autoR.isLimit, autoReason:autoR.reason||'', hitsAfterAuto, manOk:manR.ok, hits:hits };
+    })()`);
+    assert(budget.autoOk === false && budget.autoLimit && /上限/.test(budget.autoReason) && budget.hitsAfterAuto === 0 && budget.manOk === true && budget.hits === 1,
+      '自动请求达当日预算后不再联网（返回上限提示），手动刷新不受预算限制仍可读取 ' + JSON.stringify(budget));
+    const brk = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, DB=window.__YS.DB;
+      OJ.reqGate.autoGapMs=5; OJ.reqGate.manualGapMs=5;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      const orig=OJ.bridge().fetch; let hits=0;
+      OJ.bridge().fetch = async (o)=>{ hits++; return { ok:false, reason:'模拟读取失败' }; };
+      for (const k of ['f1','f2','f3']) await OJ.fetchUserStats(k,{userId:'2'+k.slice(1),auto:true});
+      const hitsAtBreak=hits;
+      const r4 = await OJ.fetchUserStats('f4',{userId:'24',auto:true});
+      const hitsAfterBlock=hits;
+      const st = OJ.reqStats();
+      OJ.bridge().fetch = async (o)=>{ hits++; return { ok:true, mode:'user_profile', passed:3, attempted:4, raw:'x' }; };
+      const man = await OJ.fetchUserStats('f4',{userId:'24',auto:false});
+      const manHits = hits - hitsAfterBlock;
+      OJ.bridge().fetch = orig;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      return { hitsAtBreak, hitsAfterBlock, r4Limit:!!r4.isLimit, r4Reason:r4.reason||'', blocked:st.blocked||'', manOk:!!man.ok, manHits };
+    })()`);
+    assert(brk.hitsAtBreak === 3 && brk.hitsAfterBlock === 3 && brk.r4Limit === true && /连续失败 3 次/.test(brk.blocked)
+      && /连续失败 3 次/.test(brk.r4Reason) && brk.manOk === true && brk.manHits === 1,
+      '自动请求连续失败 3 次后熔断当天自动同步（第 4 次不再联网），手动操作仍可继续 ' + JSON.stringify(brk));
+    const rl = await ev(`return (async()=>{
+      const OJ=window.__YS.OJ, DB=window.__YS.DB;
+      OJ.reqGate.autoGapMs=5;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      const orig=OJ.bridge().fetch; let hits=0;
+      OJ.bridge().fetch = async (o)=>{ hits++; return { ok:false, reason:'访问过快，请稍后再试（429）' }; };
+      await OJ.fetchUserStats('rl_a',{userId:'31',auto:true});
+      const h1=hits;
+      const st=OJ.reqStats();
+      const r2 = await OJ.fetchUserStats('rl_b',{userId:'32',auto:true});
+      const h2=hits;
+      OJ.bridge().fetch = orig;
+      OJ.reqGate.autoGapMs=0; OJ.reqGate.manualGapMs=0;
+      Object.assign(DB.state.settings,{ojReqDay:'',ojReqAuto:0,ojReqFail:0,ojReqBlockDay:'',ojReqBlockReason:''});
+      return { h1, h2, blocked:st.blocked||'', r2Limit:!!r2.isLimit, r2Reason:r2.reason||'' };
+    })()`);
+    assert(rl.h1 === 1 && rl.h2 === 1 && /限流/.test(rl.blocked) && rl.r2Limit === true && /限流/.test(rl.r2Reason),
+      '遇到疑似限流页（429 / 访问过快）立即暂停当天自动同步，后续自动请求不再联网 ' + JSON.stringify(rl));
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

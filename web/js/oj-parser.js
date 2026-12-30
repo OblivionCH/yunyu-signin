@@ -465,9 +465,88 @@
       status: statusM ? statusM[1] : '', score: scoreM ? scoreM[1] : '' }, b);
   }
 
+  /* ---------- OJ 个人主页：全站「通过 / 尝试」做题数 ----------
+   * 该数据描述账号在整个 OJ 站点的历史做题情况，只能向 OJ 读取，不能由本机已拉取的作业快照推算。
+   * 站点结构可能改版，解析采用多层兜底：成对文案 > 统计块/标签相邻数值 > 整页文本模式匹配。 */
+  function parseUserProfile() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '').replace(/\u00a0/g, ' ');
+    const compact = bodyText.replace(/\s+/g, ' ').trim();
+    let passed = null, attempted = null;
+    const raw = [];
+    const take = (p, a, src) => {
+      if (p != null && passed == null) passed = Number(p);
+      if (a != null && attempted == null) attempted = Number(a);
+      if ((p != null || a != null) && raw.length < 4) raw.push((src || '') + ':' + (p == null ? '-' : p) + '/' + (a == null ? '-' : a));
+    };
+    /* 1) 成对文案：「通过 58 / 尝试 120」「通过：58 尝试：120」「58 / 120 通过/尝试」 */
+    const pairRes = [
+      [/(?:全站|累计)?\s*(?:通过(?:题目数?|题数)?|AC(?:题目数?|题数)?)\s*[:：]?\s*(\d+)\s*(?:题)?\s*(?:[/／|｜]|·|,|，|\s)\s*(?:总?尝试(?:题目数?|题数)?|已尝试|尝试)\s*[:：]?\s*(\d+)/, 'pa'],
+      [/(?:总?尝试(?:题目数?|题数)?|已尝试)\s*[:：]?\s*(\d+)\s*(?:题)?\s*(?:[/／|｜]|·|\s)\s*(?:全站|累计)?(?:通过(?:题目数?|题数)?|AC(?:题目数?|题数)?)\s*[:：]?\s*(\d+)/, 'ap'],
+      [/(?:全站)?\s*通过\s*[/／]\s*(?:总?尝试|尝试)\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)/, 'pa'],
+      [/(\d+)\s*[/／]\s*(\d+)\s*(?:题)?\s*(?:通过|AC)\s*[/／·|]\s*(?:总?尝试|尝试)/, 'pa']
+    ];
+    for (const [re, ord] of pairRes) {
+      const m = compact.match(re);
+      if (!m) continue;
+      if (ord === 'pa') take(m[1], m[2], 'pair'); else take(m[2], m[1], 'pair');
+      break;
+    }
+    /* 2) 统计块 / 标签相邻数值（如 Semantic UI .statistic、表格单元格、label+数值） */
+    const labelKind = t => {
+      const s = String(t || '').replace(/\s+/g, '');
+      if (/^(全站)?(通过题目数?|通过题数|通过数|已通过(题目)?|通过|全站AC(数|题数)?|AC数)$/i.test(s)) return 'passed';
+      if (/^(总?尝试题目数?|尝试题数|尝试数|已尝试(题目)?|总尝试|尝试|做过题目数?)$/.test(s)) return 'attempted';
+      if (/^(全站)?(通过|尝试)[/／](总?尝试|通过)$/.test(s)) return 'both';
+      return '';
+    };
+    if ((passed == null || attempted == null) && document.body) {
+      let n = 0;
+      const all = document.body.querySelectorAll('*');
+      for (const el of all) {
+        if (++n > 6000) break;
+        if (el.children.length > 2) continue;
+        const t = (el.textContent || '').replace(/\s+/g, '').trim();
+        if (!t || t.length > 16) continue;
+        const kind = labelKind(t);
+        if (!kind) continue;
+        const scope = (el.parentElement ? (el.parentElement.textContent || '') : '').replace(/\s+/g, ' ');
+        const vals = (scope.match(/\d+/g) || []).map(Number);
+        if (!vals.length) continue;
+        if (kind === 'both') { if (vals.length >= 2) { take(vals[0], vals[1], 'block'); break; } continue; }
+        if (vals.length !== 1) continue;
+        if (kind === 'passed' && passed == null && !/(尝试|提交)/.test(scope)) take(vals[0], null, 'block');
+        if (kind === 'attempted' && attempted == null && !/(通过|AC)/i.test(scope)) take(null, vals[0], 'block');
+        if (passed != null && attempted != null) break;
+      }
+    }
+    /* 3) 整页文本兜底：仅在带明确统计口径的标签后取数，避免误抓提交列表里的普通数字 */
+    if (passed == null) {
+      const reP = [
+        /(?:全站|累计)\s*(?:通过|AC)(?:题目数?|题数|数)?\s*[:：]?\s*(\d+)/,
+        /已?通过(?:题目数?|题数|题目)\s*[:：]?\s*(\d+)/,
+        /(?:^|[\s　])通过\s*[:：]\s*(\d+)/,
+        /Passed\s*[:：]?\s*(\d+)/i
+      ];
+      for (const re of reP) { const m = compact.match(re); if (m) { passed = Number(m[1]); raw.push('txtP:' + m[0].slice(0, 24)); break; } }
+    }
+    if (attempted == null) {
+      const reA = [
+        /(?:总?尝试(?:题目数?|题数)|已尝试(?:题目数?|题数)?)\s*[:：]?\s*(\d+)/,
+        /(?:^|[\s　])总?尝试\s*[:：]\s*(\d+)/,
+        /Attempted\s*[:：]?\s*(\d+)/i
+      ];
+      for (const re of reA) { const m = compact.match(re); if (m) { attempted = Number(m[1]); raw.push('txtA:' + m[0].slice(0, 24)); break; } }
+    }
+    if (passed == null && attempted == null) return fail('未从 OJ 个人主页解析出全站通过/尝试数');
+    if (passed != null && attempted != null && attempted < passed) attempted = passed;
+    return Object.assign({}, b, { ok: true, mode: 'user_profile', passed, attempted, raw: raw.join(' | ') });
+  }
+
   const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem,
     ranklist: parseRanklist, teams: parseTeams, problem_detail: parseProblemDetail,
-    submission_list: parseSubmissionList, submission_code: parseSubmissionCode };
+    submission_list: parseSubmissionList, submission_code: parseSubmissionCode, user_profile: parseUserProfile };
   root.YUNYU_OJ_PARSE = function (mode) {
     try { return (PARSERS[mode] || detect)(); }
     catch (e) { return fail('解析异常：' + (e && e.message ? e.message : String(e))); }
