@@ -129,7 +129,7 @@ const server = http.createServer((req, res) => {
     assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
     assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
     assert(await ev(`return document.querySelector('.home-empty') && document.querySelector('#class-bar').classList.contains('hidden') && document.querySelector('#view').textContent.includes('创建班级')`), '首次进入首页为空状态并引导创建班级');
-    assert(await ev(`return document.querySelectorAll('.nav-item').length === 5 && !document.querySelector('[data-tab="students"]') && document.querySelector('.nav-item.active')?.dataset.tab === 'home'`), '学生不再单独占底栏模块，首页即点名页');
+    assert(await ev(`return document.querySelectorAll('.nav-item').length === 4 && !document.querySelector('[data-tab="students"]') && !document.querySelector('[data-tab="oj"]') && document.querySelector('.nav-item.active')?.dataset.tab === 'home'`), '学生与 OJ 不再占底栏模块，首页即点名页');
     assert(await ev(`return window.__YS.V.tab === 'home' && !window.__YS.V.sub`), '填写老师姓名后直接进入点名页');
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount === 'novice'`), '默认 OJ 账号为 novice');
     assert(await ev(`return !!document.querySelector('.home-empty [data-act="pick-oj-class"]')`), '首页空状态提供「从我的 OJ 班级选择」入口');
@@ -392,13 +392,19 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojRanks[0].account==='novice'`), '排行榜快照含 OJ 账号与得分');
     assert(await ev(`return window.__YS.DB.state.ojRankHistory.length===1`), '再次拉取时旧排行榜留历史快照');
 
-    console.log('13. OJ 页精简（去掉排行榜与学情汇总卡片及遗留汇总计算）');
+    console.log('13. OJ tab 取消，班级详情弹窗收拢班号绑定 / 重拉 / 账号管理 / 同步记录');
     assert(await ev(`return typeof window.__YS.OJ.summary === 'undefined' && typeof window.__YS.OJ.fetchHomeworkDetail === 'undefined'`), '已清理不再使用的三向汇总与旧作业明细接口');
-    await ev(`document.querySelector('[data-tab="oj"]').click()`);
-    const ojPage = await ev(`const v=document.querySelector('#view'); const t=v.textContent; return {text:t.slice(0,800), hasName:t.includes('wc2026秋季零基础班'), accBtn:!!v.querySelector('[data-act="oj-account-manager"]'), syncBtn:!!v.querySelector('[data-act="oj-sync"]'), bind:!!v.querySelector('[data-act="oj-bind"]'), rankCard:!!v.querySelector('[data-act="oj-open-hw"]')||!!v.querySelector('[data-act="oj-export"]'), sumCard:!!v.querySelector('[data-act="oj-sum-tab"]'), sumWord:t.includes('作业与学情汇总'), rankWord:t.includes('排行榜 ·'), expWord:t.includes('导出 OJ 作业汇总'), accRow:!!v.querySelector('.oj-acc-row')};`);
-    assert(ojPage.hasName && ojPage.accBtn && ojPage.syncBtn && ojPage.bind, 'OJ 联动页正常渲染，保留拉取与账号管理入口' + (ojPage.hasName ? '' : ' [errors=' + errors.join(' | ') + ']'));
-    assert(!ojPage.rankCard && !ojPage.sumCard && !ojPage.sumWord && !ojPage.rankWord && !ojPage.expWord, 'OJ 页已删除排行榜卡片与作业与学情汇总卡片（不再放排行/学情汇总/导出）');
-    await takeShot('oj');
+    assert(await ev(`return !document.querySelector('[data-tab="oj"]') && window.__YS.V.tab !== 'oj'`), '底部导航不再有 OJ 独立模块');
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await sleep(120);
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗打开', 40);
+    const cd = await ev(`const c=window.__YS.DB.activeClass(); const m=document.querySelector('.modal'); const t=m.textContent;
+      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!m.querySelector('[data-act="oj-sync"]'), acc:!!m.querySelector('[data-act="oj-account-manager"]'), accTxt:t.includes('已保存'), link:!!m.querySelector('.link'), unbind:!!m.querySelector('[data-act="oj-del-bind"]'), aliasInput:!m.querySelector('#oj-alias')};`);
+    assert(cd.name && cd.no && cd.sync && cd.acc && cd.accTxt && cd.link && cd.unbind && cd.aliasInput,
+      '班级详情弹窗含班号、重拉、账号管理、凭证数、班级链接与解绑，且不再有别名输入' + JSON.stringify(cd));
+    await takeShot('class-detail');
+    await ev(`U.closeModal(); return true;`);
 
     console.log('14. 备份恢复包含 OJ 联动数据');
     const snap2 = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
@@ -1021,18 +1027,21 @@ const server = http.createServer((req, res) => {
     await wait(`JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]').length===0 && !document.querySelector('.modal')`, '删除当前账号凭证', 80);
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount==='novice' && window.__ojJar==='' && window.__ojSetCalls[window.__ojSetCalls.length-1].cookies===''`), '删除最后一个账号后清空登录态并回到默认账号名 novice');
 
-    await ev(`document.querySelector('[data-tab="oj"]').click(); return true;`);
-    await sleep(150);
-    assert(await ev(`return document.querySelector('#view').textContent.includes('已保存 0 个账号凭证')`), 'OJ 联动页显示当前账号与已保存凭证数');
-    await ev(`document.querySelector('[data-act="oj-account-manager"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, 'OJ 页账号管理弹窗');
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-account-manager"]')`, '班级详情弹窗', 40);
+    assert(await ev(`return document.querySelector('.modal').textContent.includes('已保存 0 个账号凭证')`), '班级详情显示当前账号与已保存凭证数');
+    await ev(`document.querySelector('.modal [data-act="oj-account-manager"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, '班级详情内账号管理弹窗');
     assert(await ev(`return document.querySelector('.modal').textContent.includes('还没有保存的账号凭证')`), '账号管理弹窗在无凭证时给出说明');
     await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
     await wait(`document.querySelector('#oj-acc-name')`, '从 OJ 页添加账号弹窗');
     await ev(`document.querySelector('#oj-acc-name').value='teacher03'; document.querySelector('.modal [data-yes]').click(); return true;`);
     await wait(`(()=>{ const l=JSON.parse(localStorage.getItem('signin_oj_accounts')||'[]'); return l.length===1 && l[0].name==='teacher03' && window.__YS.DB.state.settings.ojDefaultAccount==='teacher03' && !document.querySelector('.modal'); })()`, '从 OJ 页添加账号凭证', 80);
-    const ojAcc = await ev(`return {cur:document.querySelector('#view').textContent.includes('当前 OJ 账号 teacher03'), cnt:document.querySelector('#view').textContent.includes('已保存 1 个账号凭证')};`);
-    assert(ojAcc.cur && ojAcc.cnt, 'OJ 联动页显示新添加的当前账号 teacher03 与已保存凭证数');
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗重新打开', 40);
+    const ojAcc = await ev(`return {cur:document.querySelector('.modal').textContent.includes('teacher03'), cnt:document.querySelector('.modal').textContent.includes('已保存 1 个账号凭证')};`);
+    assert(ojAcc.cur && ojAcc.cnt, '班级详情显示新添加的当前账号 teacher03 与已保存凭证数');
+    await ev(`U.closeModal(); return true;`);
     await sleep(120);
     await takeShot('oj-accounts');
     const cancelRes = await ev(`return (async()=>{ window.__ojJar='PHPSESSID=new_teacher03'; try{ await window.__YS.OJ.addAccount('cancelme'); return {ok:true}; }catch(e){ return {code:e.code, msg:e.message, jar:window.__ojJar, names:window.__YS.OJ.listAccounts().map(x=>x.name), loginCalls:window.__ojLoginCalls.length}; } })()`);
@@ -1244,9 +1253,9 @@ const server = http.createServer((req, res) => {
       b.clearSavedPassword=async o=>{ window.__pwClear.push(o); return {ok:true}; };
       return true;
     })()`);
-    await ev(`document.querySelector('[data-tab="oj"]').click(); return true;`);
-    await sleep(130);
-    await ev(`document.querySelector('[data-act="oj-account-manager"]')?.click(); return true;`);
+    await ev(`window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-account-manager"]')`, '班级详情弹窗', 40);
+    await ev(`document.querySelector('.modal [data-act="oj-account-manager"]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-act="oj-acc-add-new"]')`, '账号管理弹窗');
     await ev(`document.querySelector('.modal [data-act="oj-acc-add-new"]').click(); return true;`);
     await wait(`document.querySelector('#oj-acc-pass')`, '添加账号密码输入框');
@@ -1669,11 +1678,11 @@ const server = http.createServer((req, res) => {
       rowActs:[...document.querySelectorAll('.set-card .srow .link-btn')].map(b=>b.dataset.act),
       approw:!!document.querySelector('.approw #upd-check'), mini:!!document.querySelector('.mini.brand'),
       stat:document.querySelector('#upd-status-text')?.textContent};`);
-    assert(!s35c.mode && s35c.more && s35c.subjectInMore && s35c.sw && s35c.nameRow && s35c.adv && s35c.noInAdv
+    assert(!s35c.mode && s35c.more && s35c.subjectInMore && s35c.sw && s35c.nameRow && s35c.adv && !s35c.noInAdv
       && s35c.linkHint && s35c.saveOjInAdv && s35c.rows >= 5
       && s35c.rowActs.join(',') === 'cache-clear,cache-clear,open-students,backup,restore,wipe'
       && s35c.approw && s35c.mini && (s35c.stat || '').length > 0,
-      '设置页行式布局：教师姓名一行、更多折叠收科目/教学点、脱敏开关、默认点名模式下拉已删、OJ 高级折叠含班号与班级链接示例、数据按钮行化、关于与更新合并 ' + JSON.stringify(s35c));
+      '设置页行式布局：教师姓名一行、更多折叠收科目/教学点、脱敏开关、默认点名模式下拉已删、OJ 卡改「OJ 账号」（班号输入移除，绑定走班级详情）、数据按钮行化、关于与更新合并 ' + JSON.stringify(s35c));
     const swOn = await ev(`document.querySelector('#se-mask').click(); return document.querySelector('#se-mask').classList.contains('on');`);
     await ev(`document.querySelector('[data-act="save-settings"]').click(); return true;`);
     await sleep(150);
