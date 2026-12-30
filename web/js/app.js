@@ -1647,12 +1647,15 @@
         <span class="app-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS.refresh}</svg></span>
         <div class="appinfo">
           <div class="appname">云屿签到</div>
-          <div class="appver">v${ver} · 单机版 + OJ 班级号联动 · <span id="upd-status-text">未检查</span></div>
+          <div class="appver">v${ver} · <span id="upd-status-text">未检查</span></div>
         </div>
         <button class="mini brand" type="button" id="upd-check">检查更新</button>
       </div>
       <div id="updater-body"></div>
-      <p class="set-hint">数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>`)}
+      <details class="set-fold" id="about-fold">
+        <summary><span>关于</span><small>版本形态 · 数据说明</small><i class="chev"></i></summary>
+        <p class="set-hint" style="margin-top:4px">云屿签到 v${ver} · 单机版 + OJ 班级号联动。<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>
+      </details>`)}
     </div>`;
   }
 

@@ -1678,6 +1678,10 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-act="save-settings"]').click(); return true;`);
     await sleep(150);
     assert(await ev(`return window.__YS.DB.state.settings.maskPhone === ${swOn} && !!document.querySelector('#se-mask')`), '脱敏开关翻转并随「保存设置」落库');
+    const ab35 = await ev(`const f=document.querySelector('#about-fold'); return {fold:!!f, open:f?.open, hint:f?.textContent.includes('IndexedDB')};`);
+    assert(ab35.fold && ab35.open === false && ab35.hint, '关于信息独立为默认折叠的「关于」小节（版本形态与数据说明收起）' + JSON.stringify(ab35));
+    await ev(`document.querySelector('#about-fold summary').click(); return true;`);
+    assert(await ev(`return document.querySelector('#about-fold').open && (document.querySelector('#about-fold').textContent || '').includes('单机版 + OJ 班级号联动')`), '展开「关于」小节可见版本形态与数据说明');
     if (process.env.SHOT) {
       await ev(`window.scrollTo(0,0); return true;`);
       await takeShot('settings-redesign');
