@@ -1200,13 +1200,13 @@ window.EX = (() => {
     });
     const icon = await loadShotIcon();
     const W = 750, PAD = 24, CARD_X = PAD, CARD_W = W - PAD * 2, INNER = CARD_X + 16, INNER_W = CARD_W - 32;
-    const HEAD_H = 178, COLS = 2, GAP_X = 12, GAP_Y = 12, CARD_H = 150;
-    const infoY = PAD + HEAD_H + 16;
-    const gridTop = infoY + 30;
+    const HEAD_H = 166, COLS = 2, GAP_X = 12, GAP_Y = 10, CARD_H = 122;
+    const infoY = PAD + HEAD_H + 14;
+    const gridTop = infoY + 32;
     const lines = Math.max(1, Math.ceil(rows.length / COLS));
     const gridH = lines * CARD_H + (lines - 1) * GAP_Y;
-    const footTop = gridTop + gridH + 22;
-    const H = footTop + 90 + PAD;
+    const footTop = gridTop + gridH + 20;
+    const H = footTop + 88 + PAD;
 
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -1228,43 +1228,43 @@ window.EX = (() => {
     if (icon) ctx.drawImage(icon, CARD_X + CARD_W - 28 - 56, PAD + 22, 56, 56);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255,255,255,.86)'; ctx.font = SHOT_FONT(600, 19);
-    ctx.fillText('云屿签到 · 学情统计', CARD_X + 26, PAD + 30);
+    ctx.fillText('云屿签到 · 学情统计', CARD_X + 26, PAD + 28);
     ctx.fillStyle = '#FFFFFF'; ctx.font = SHOT_FONT(700, 32);
-    ctx.fillText(shotFit(ctx, '学生档案汇总', CARD_W - 52 - 66), CARD_X + 26, PAD + 80);
+    ctx.fillText(shotFit(ctx, '学生档案汇总', CARD_W - 52 - 66), CARD_X + 26, PAD + 72);
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = SHOT_FONT(500, 20);
-    ctx.fillText(shotFit(ctx, `${c.name || '班级'} · ${stus.length} 人 · 授课教师：${teacher()}`, CARD_W - 52), CARD_X + 26, PAD + 124);
-    ctx.fillStyle = 'rgba(255,255,255,.78)'; ctx.font = SHOT_FONT(400, 19);
-    ctx.fillText(shotFit(ctx, '含性别、联系方式、完成作业/题目与全站通过题数（全站 AC）', CARD_W - 52), CARD_X + 26, PAD + 156);
+    ctx.fillText(shotFit(ctx, `${c.name || '班级'} · ${stus.length} 人 · 授课教师：${teacher()}`, CARD_W - 52), CARD_X + 26, PAD + 112);
+    ctx.fillStyle = 'rgba(255,255,255,.78)'; ctx.font = SHOT_FONT(400, 18.5);
+    ctx.fillText(shotFit(ctx, '含性别、联系方式、完成作业/题目与全站通过题数（全站 AC）', CARD_W - 52), CARD_X + 26, PAD + 142);
 
     ctx.textAlign = 'left'; ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 18);
-    ctx.fillText(shotFit(ctx, '按班级名单顺序 · 「—」表示未关联 OJ 账号或名单缺该项数据', INNER_W), INNER, infoY + 9);
+    ctx.fillText(shotFit(ctx, '按班级名单顺序 · 「—」表示未关联 OJ 账号或名单缺该项数据', INNER_W), INNER, infoY + 8);
 
     const cardW = (INNER_W - GAP_X * (COLS - 1)) / COLS;
     rows.forEach((r, i) => {
       const col = i % COLS, line = Math.floor(i / COLS);
       const x0 = INNER + col * (cardW + GAP_X), y0 = gridTop + line * (CARD_H + GAP_Y);
-      ctx.fillStyle = '#F8FAFD'; shotRoundRect(ctx, x0, y0, cardW, CARD_H, 16); ctx.fill();
-      ctx.lineWidth = 1.5; ctx.strokeStyle = '#E3EAF5'; shotRoundRect(ctx, x0 + 0.75, y0 + 0.75, cardW - 1.5, CARD_H - 1.5, 16); ctx.stroke();
-      const av = ctx.createLinearGradient(x0 + 14, y0 + 12, x0 + 48, y0 + 46);
+      ctx.fillStyle = '#F8FAFD'; shotRoundRect(ctx, x0, y0, cardW, CARD_H, 14); ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#E3EAF5'; shotRoundRect(ctx, x0 + 0.75, y0 + 0.75, cardW - 1.5, CARD_H - 1.5, 14); ctx.stroke();
+      const av = ctx.createLinearGradient(x0 + 12, y0 + 11, x0 + 44, y0 + 43);
       av.addColorStop(0, '#38bdf8'); av.addColorStop(1, '#2563eb');
-      ctx.fillStyle = av; ctx.beginPath(); ctx.arc(x0 + 31, y0 + 29, 17, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#FFFFFF'; ctx.font = SHOT_FONT(700, 17); ctx.textAlign = 'center';
-      ctx.fillText(shotFit(ctx, r.initial, 24), x0 + 31, y0 + 30);
-      ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(700, 20);
-      ctx.fillText(shotFit(ctx, r.name, cardW - 56 - 24), x0 + 56, y0 + 22);
-      ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 14);
-      ctx.fillText(shotFit(ctx, r.acc, cardW - 56 - 24), x0 + 56, y0 + 42);
-      ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(400, 15);
-      ctx.fillText(shotFit(ctx, `性别 ${r.gender} · ${r.phone}`, cardW - 28), x0 + 14, y0 + 68);
+      ctx.fillStyle = av; ctx.beginPath(); ctx.arc(x0 + 28, y0 + 27, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.font = SHOT_FONT(700, 15); ctx.textAlign = 'center';
+      ctx.fillText(shotFit(ctx, r.initial, 22), x0 + 28, y0 + 28);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(700, 19);
+      ctx.fillText(shotFit(ctx, r.name, cardW - 50 - 40), x0 + 50, y0 + 21);
+      ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 13.5);
+      ctx.fillText(shotFit(ctx, r.acc, cardW - 50 - 14), x0 + 50, y0 + 41);
+      ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(400, 14.5);
+      ctx.fillText(shotFit(ctx, `性别 ${r.gender} · ${r.phone}`, cardW - 26), x0 + 13, y0 + 61);
       const tiles = [['完成作业', r.hw], ['完成题目', r.prob], ['全站通过题数', r.passed]];
-      const tg = 6, tw = (cardW - 28 - tg * 2) / 3, ty = y0 + 84, th = 52;
+      const tg = 5, tw = (cardW - 26 - tg * 2) / 3, ty = y0 + 74, th = 38;
       tiles.forEach(([lab, val], j) => {
-        const tx = x0 + 14 + j * (tw + tg);
-        ctx.fillStyle = '#EEF4FF'; shotRoundRect(ctx, tx, ty, tw, th, 10); ctx.fill();
-        ctx.textAlign = 'center'; ctx.fillStyle = j === 2 ? '#1D4ED8' : '#172033'; ctx.font = SHOT_FONT(700, 19);
-        ctx.fillText(shotFit(ctx, String(val), tw - 8), tx + tw / 2, ty + 18);
-        ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 12.5);
-        ctx.fillText(lab, tx + tw / 2, ty + 38);
+        const tx = x0 + 13 + j * (tw + tg);
+        ctx.fillStyle = '#EEF4FF'; shotRoundRect(ctx, tx, ty, tw, th, 8); ctx.fill();
+        ctx.textAlign = 'center'; ctx.fillStyle = j === 2 ? '#1D4ED8' : '#172033'; ctx.font = SHOT_FONT(700, 16);
+        ctx.fillText(shotFit(ctx, String(val), tw - 6), tx + tw / 2, ty + 12);
+        ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 10.5);
+        ctx.fillText(lab, tx + tw / 2, ty + 28);
       });
     });
 

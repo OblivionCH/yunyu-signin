@@ -2275,6 +2275,8 @@ const server = http.createServer((req, res) => {
       '汇总弹窗列出全班每名学生（姓名 / OJ 账号 / 性别 / 联系方式） ' + JSON.stringify({names:sum41.names, acc0:sum41.accs[0], base0:sum41.bases[0]}));
     assert(sum41.stats[0].join(',') === '1/2|完成作业,2/3|完成题目,123|全站通过题数' && sum41.stats[1].join(',') === '1/2|完成作业,1/3|完成题目,45|全站通过题数' && sum41.stats[2].join(',') === '—|完成作业,—|完成题目,—|全站通过题数',
       '汇总卡片统计项与单人档案一致（学生甲 1/2 · 2/3 · 123；学生乙 1/2 · 1/3 · 45；无账号生为 —） ' + JSON.stringify({a:sum41.stats[0], b:sum41.stats[1], c:sum41.stats[2]}));
+    const cmp41 = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const c0=cards[0]; const hd=c0.querySelector('.pf-card-hd').getBoundingClientRect(), st=c0.querySelector('.pf-card-stats').getBoundingClientRect(), r=c0.getBoundingClientRect(); const list=m.querySelector('.pf-sum-list'); return {h:Math.round(r.height), sideBySide: st.left >= hd.right - 1 && Math.abs((st.top+st.bottom)/2-(hd.top+hd.bottom)/2)<=3, total:Math.round(list.getBoundingClientRect().height), cards:cards.length};`);
+    assert(cmp41.h <= 62 && cmp41.sideBySide && cmp41.total <= 200, '汇总弹窗改为紧凑清单布局：每生单行（头像 / 姓名 / 电话在左，三格统计在右），3 人总高约 150px ' + JSON.stringify(cmp41));
     if (process.env.SHOT) await takeShot('attendance-profiles-summary');
     await ev(`window.__dl=[]; document.querySelector('.modal [data-shot-profiles]').click(); return true;`);
     await wait(`window.__dl.some(n=>n.includes('学生档案汇总'))`, '档案汇总截图下载', 60);

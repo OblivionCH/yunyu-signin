@@ -821,13 +821,15 @@
         <div class="pf-card-hd">
           <span class="pf-av">${U.esc(initial)}</span>
           <div class="pf-card-t">
-            <b class="pf-name">${U.stuNameHtml(st)}</b>
-            <span class="pf-acc">${st.ojAccount ? 'OJ:' + U.esc(st.ojAccount) : '未关联 OJ 账号'}</span>
+            <div class="pf-name-row">
+              <b class="pf-name">${U.stuNameHtml(st)}</b>
+              <span class="pf-acc${st.ojAccount ? '' : ' off'}">${st.ojAccount ? 'OJ:' + U.esc(st.ojAccount) : '无 OJ 账号'}</span>
+            </div>
+            <div class="pf-card-base">
+              <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
+              <span><i>电话</i><b>${U.esc(info.phoneTxt)}</b></span>
+            </div>
           </div>
-        </div>
-        <div class="pf-card-base">
-          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
-          <span><i>联系方式</i><b>${U.esc(info.phoneTxt)}</b></span>
         </div>
         <div class="pf-card-stats">
           <div class="pf-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
