@@ -487,6 +487,8 @@ textarea.input{min-height:70px;resize:vertical}
 .perf-inputs .input{min-height:38px;font-size:13px;border-radius:10px;background:#fff}
 .perf-profile-link{display:flex;align-items:center;justify-content:center;width:100%;margin-top:10px;padding:8px;border-radius:10px;font-size:12.5px;font-weight:650;color:var(--primary)}
 .perf-profile-link:active{background:var(--primary-soft)}
+.prof-edit-btn{flex:none;height:32px;padding:0 14px;border-radius:10px;border:1px solid #cddffb;background:#fff;color:var(--primary);font-size:12.5px;font-weight:650;line-height:1}
+.prof-edit-btn:active{background:var(--primary-soft)}
 .shot-preview{background:#eef3fb;border-radius:14px;padding:8px;display:flex;justify-content:center;max-height:58vh;overflow-y:auto}
 .shot-img{display:block;width:100%;max-width:330px;height:auto;border-radius:10px;box-shadow:0 6px 18px rgba(15,23,42,.12)}
 .shot-meta{text-align:center;margin:8px 0 0}

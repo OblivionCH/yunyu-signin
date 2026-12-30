@@ -793,9 +793,9 @@
           <h3>${U.stuNameHtml(st)}</h3>
           <div class="perf-meta">${U.esc(sub || '学生档案')}</div>
         </div>
+        <button type="button" class="prof-edit-btn" data-prof-edit title="编辑学生档案">编辑</button>
       </div>
       ${perfInfoHtml(st, info)}
-      <button type="button" class="perf-profile-link" data-prof-edit>编辑学生档案</button>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button></div>`, m => {
       bindPerfInfo(m, st, info);
       m.querySelector('[data-close]').onclick = U.closeModal;

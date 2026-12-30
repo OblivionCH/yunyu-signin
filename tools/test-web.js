@@ -2250,12 +2250,14 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.att-matrix .att-mx-btn[data-id="stu_t41a"]').click(); return true;`);
     await wait(`document.querySelector('.modal .perf-info')`, '点出勤表姓名打开档案弹窗', 30);
     await sleep(130);
-    const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), note:pi.querySelector('[data-pa-note]').textContent, perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!m.querySelector('[data-prof-edit]')};`);
+    const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const ed=m.querySelector('[data-prof-edit]'); const hd=m.querySelector('.perf-head'); const er=ed?ed.getBoundingClientRect():null, hr=hd?hd.getBoundingClientRect():null; return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), note:pi.querySelector('[data-pa-note]').textContent, perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!ed, editTxt:ed?ed.textContent.trim():'', editInHead:!!(ed&&ed.closest('.perf-head')), editRight:!!(er&&hr) ? er.right >= hr.right-1 && Math.abs((er.top+er.bottom)/2-(hr.top+hr.bottom)/2)<=4 : false, oldLink:!!m.querySelector('.perf-profile-link')};`);
     assert(p41.title === '学生甲' && p41.meta.includes('测试档案班') && p41.meta.includes('OJ:wc410a') && p41.txt.includes('男') && p41.txt.includes('13800138001'),
       '点出勤表姓名显示该生档案（姓名 / 班级 / OJ 账号 / 性别 / 联系方式与签到页同值） ' + JSON.stringify({title:p41.title, meta:p41.meta}));
     assert(p41.stats.map(x=>x.l).join(',') === '完成作业,完成题目,全站通过题数' && p41.stats[0].v === '1/2' && p41.stats[1].v === '2/3' && p41.stats[2].v === '123' && p41.note.includes('来自班级名单（全站 AC 列）'),
       '档案统计值与签到页一致（完成作业 1/2、完成题目 2/3、全站通过 123，来自班级名单） ' + JSON.stringify(p41.stats));
     assert(!p41.perfCard && !p41.hasPerf && p41.edit && p41.fetch === 0, '档案弹窗不显示上课表现/标签/分数/评语/保存表现，也不额外联网');
+    assert(p41.editTxt === '编辑' && p41.editInHead && p41.editRight && !p41.oldLink,
+      '档案弹窗「编辑」按钮位于学生姓名行右侧（不再有底部的编辑学生档案链接） ' + JSON.stringify({t:p41.editTxt, inHead:p41.editInHead, right:p41.editRight, oldLink:p41.oldLink}));
     if (process.env.SHOT) await takeShot('attendance-student-profile');
     await ev(`window.__YS.U.closeModal(); return true;`);
     await sleep(110);
