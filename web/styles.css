@@ -867,7 +867,9 @@ button.cd-kpi-btn:disabled{opacity:.65;cursor:default;transform:none}
 /* ---------- 出勤统计：姓名可点看档案 / 标题行「汇总」按钮 ---------- */
 .stats-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 7px}
 .stats-sec-head .stats-sec-title{margin:0}
+.sec-act-group{display:flex;align-items:center;gap:6px;flex:none}
 .sec-act-btn{flex:none;height:27px;padding:0 11px;font-size:11px;border-radius:8px;color:var(--primary);border-color:#c7d8f5;background:var(--primary-soft);box-shadow:none;font-weight:650}
+.sec-act-btn:disabled{opacity:.55;pointer-events:none}
 button.att-mx-name.att-mx-btn{border:0;background:none;padding:0;font-family:inherit;line-height:inherit;text-align:left;color:var(--primary);cursor:pointer;-webkit-tap-highlight-color:transparent}
 button.att-mx-name.att-mx-btn:active{opacity:.65}
 

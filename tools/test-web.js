@@ -2960,6 +2960,92 @@ const server = http.createServer((req, res) => {
     }
     await ev(`localStorage.setItem('signin_update_dismiss','9.9.9'); window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); return true;`);
 
+    console.log('47. 下载完进入安装界面不切回：Activity 上下文 UI 线程拉起安装器，返回前台不重复安装');
+    const java47 = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/club/yunyu/signin/SigninNativePlugin.java'), 'utf8');
+    const install47 = java47.slice(java47.indexOf('private void install(File apk)'), java47.indexOf('private void runOnUi'));
+    const view47 = install47.slice(install47.indexOf('Intent.ACTION_VIEW')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    assert(/runOnUi\(\(\) -> act\.startActivity\(/.test(view47) && !/FLAG_ACTIVITY_NEW_TASK/.test(view47)
+      && /FLAG_GRANT_READ_URI_PERMISSION/.test(view47) && /getActivity\(\)/.test(install47),
+      '原生安装器从 Activity 上下文在 UI 线程拉起，不加 FLAG_ACTIVITY_NEW_TASK（避免 singleTask 任务栈冲突切回本程序）');
+    await ev(`localStorage.removeItem('signin_update_dismiss');
+      window.__installerOpens=0; window.__installCalls=0;
+      window.Capacitor={ isNativePlatform:()=>true, Plugins:{ SigninNative:{
+        getVersion: async()=>({version:'2.13.3',code:36}), addListener: ()=>{},
+        getDownloadProgress: async()=>({percent:100}), canInstall: async()=>({allowed:true}),
+        installCached: async()=>{ window.__installCalls++; window.__installerOpens++; return {}; },
+        downloadAndInstall: async()=>{ window.__installerOpens++; return {}; }
+      }}};
+      window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:'发现新版本 v9.9.9'},
+        {version:'9.9.9',code:99,notes:'',apk:{name:'yunyu-signin-9.9.9.apk',size:33,sha256:'x'}});
+      return true;`);
+    await ev(`document.querySelector('#update-banner [data-upd="go"]').click(); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state === 'done' && window.__installerOpens === 1`, '点条幅「立即更新」：下载完成后仅拉起一次系统安装器', 40);
+    await ev(`document.dispatchEvent(new Event('visibilitychange')); return true;`);
+    await sleep(250);
+    assert(await ev(`return window.__installerOpens === 1 && window.__installCalls === 0 && window.__YS.Updater.getStatus().state === 'done' && document.querySelector('#update-banner [data-upd="go"]').textContent === '检查更新'`),
+      '安装器打开后回到本程序不重复拉起安装、不切回安装界面 ' + JSON.stringify({opens:1, installCalls:0}));
+    await ev(`window.Capacitor.Plugins.SigninNative.downloadAndInstall = async()=>{ throw new Error('INSTALL_BLOCKED::未授权'); };
+      window.__YS.Updater._debugSet({state:'available',mirror:'',percent:0,message:'发现新版本 v9.9.9'});
+      document.querySelector('#update-banner [data-upd="go"]').click(); return true;`);
+    await wait(`window.__YS.Updater.getStatus().state === 'ready-install'`, '未授权安装时停在 ready-install', 40);
+    await ev(`document.dispatchEvent(new Event('visibilitychange')); return true;`);
+    await wait(`window.__installCalls === 1`, '授权后从系统设置页返回仍自动续装一次', 40);
+    assert(await ev(`return window.__installerOpens === 2 && window.__installCalls === 1`), '授权续装只拉起一次安装器，不循环 ' + JSON.stringify({opens:2, installCalls:1}));
+    await ev(`delete window.Capacitor.Plugins.SigninNative; localStorage.setItem('signin_update_dismiss','9.9.9'); window.__YS.Updater._debugSet({state:'idle',mirror:'',percent:0,message:''}); return true;`);
+
+    console.log('48. 出勤记录页「汇总」旁「存云盘」：随时覆盖存入共享盘');
+    await ev(`window.SHARE_CONFIG = Object.assign({}, window.__shareCfg43 || { dav:'https://dav.jianguoyun.com/dav/yunyu-signin/', user:'tester@example.com', pass:'test-pass-abc' });
+      window.__dav48 = { dir:true, files:{}, calls:[], fail:null, seq:0 };
+      const b48 = window.__davB64, u48 = window.__davUnb64;
+      window.SHARE.http = async o => {
+        window.__dav48.calls.push({ method:o.method, url:o.url });
+        const f = window.__dav48.fail;
+        if (f && f.method === o.method) { if (f.status === 0) throw new Error('timeout'); return { status:f.status, headers:{}, bodyB64:'' }; }
+        const file = decodeURIComponent(o.url.split('/').pop());
+        if (o.method === 'PUT') { const bytes = u48(o.bodyB64); const v = ++window.__dav48.seq; window.__dav48.files[file] = { bytes, etag:'etag_'+v }; return { status:201, headers:{ etag:'etag_'+v }, bodyB64:'' }; }
+        if (o.method === 'GET') { const r = window.__dav48.files[file]; return r ? { status:200, headers:{ etag:r.etag }, bodyB64:b48(r.bytes) } : { status:404, headers:{}, bodyB64:'' }; }
+        if (o.method === 'DELETE') { delete window.__dav48.files[file]; return { status:204, headers:{}, bodyB64:'' }; }
+        return { status:207, headers:{}, bodyB64:'' };
+      };
+      window.__prevActive48 = window.__YS.DB.state.ui.activeClassId;
+      window.__YS.DB.state.ui.activeClassId = 'cls_t43';
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='attendance'; window.__YS.V.sub=null; window.__YS.render();
+      return true;`);
+    await sleep(120);
+    const b48 = await ev(`const head=document.querySelector('.stats-sec-head'); const sum=head&&head.querySelector('[data-act="att-profiles"]'); const sv=head&&head.querySelector('[data-act="share-store"]');
+      const sr=sum&&sum.getBoundingClientRect(), vr=sv&&sv.getBoundingClientRect(), hr=head&&head.getBoundingClientRect();
+      return {sum:sum&&sum.textContent.trim(), sv:sv&&sv.textContent.trim(), id:sv&&sv.dataset.id, title:sv&&sv.title,
+        sameGroup:!!(sum&&sv&&sum.parentElement===sv.parentElement), sameRow:!!(sr&&vr)&&Math.abs((sr.top+sr.bottom)/2-(vr.top+vr.bottom)/2)<=4,
+        rightAligned:!!(vr&&hr)&&vr.right>=hr.right-2};`);
+    assert(b48.sum === '汇总' && b48.sv === '存云盘' && b48.id === 'cls_t43' && b48.sameGroup && b48.sameRow && b48.rightAligned && b48.title.includes('覆盖'),
+      '出勤统计「汇总」按钮右侧紧邻新增「存云盘」按钮，同一行靠右且说明覆盖语义 ' + JSON.stringify(b48));
+    if (process.env.SHOT) await takeShot('stats-share-store-btn');
+    await ev(`return (async()=>{ const env = await window.SHARE.crypto.encrypt({schema:1,kind:'class',className:'旧快照',teacherName:'张明',rev:1,students:[],sessions:[],attendance:[]});
+      window.__dav48.files['测试共享班_张明.dat'] = { bytes:new TextEncoder().encode(JSON.stringify(env)), etag:'etag_old' }; return true; })()`);
+    await ev(`window.__dav48.calls=[]; document.querySelector('.stats-sec-head [data-act="share-store"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('已存入共享盘')`, '出勤页点「存云盘」存入成功', 40);
+    const s48 = await ev(`return (async()=>{ const rec=window.__dav48.files['测试共享班_张明.dat'];
+      let s=''; for(const b of rec.bytes) s+=String.fromCharCode(b);
+      const snap=await window.SHARE.crypto.decrypt(JSON.parse(s));
+      const btn=document.querySelector('.stats-sec-head [data-act="share-store"]');
+      return {count:Object.keys(window.__dav48.files).length, rev:snap.rev, cls:snap.className, stu:snap.students.length, att:snap.attendance.length,
+        calls:window.__dav48.calls.map(c=>c.method), btn:btn.textContent.trim(), disabled:!!btn.disabled, toast:document.querySelector('#toast-root').textContent}; })()`);
+    assert(s48.count === 1 && s48.rev > 1 && s48.cls === '测试共享班' && s48.stu === 2 && s48.att === 4
+      && s48.calls.includes('PUT') && s48.btn === '存云盘' && !s48.disabled,
+      '「存云盘」覆盖同名文件（不新增副本），写入整班出勤快照且按钮恢复可点 ' + JSON.stringify(s48));
+    await ev(`window.__dav48.fail={method:'PUT',status:500}; document.querySelector('.stats-sec-head [data-act="share-store"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('存入共享盘失败')`, '存云盘失败提示', 40);
+    assert(await ev(`const btn=document.querySelector('.stats-sec-head [data-act="share-store"]'); return window.SHARE.info('cls_t43').dirty && btn.textContent.trim()==='存云盘' && !btn.disabled;`),
+      '存入失败保留 dirty 并提示原因，按钮恢复可点以便重试');
+    await ev(`window.__dav48.fail=null; window.__dav48.calls=[]; document.querySelector('.stats-sec-head [data-act="share-store"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('已存入共享盘') && window.__dav48.calls.some(c=>c.method==='PUT')`, '失败后原地重试成功', 40);
+    assert(await ev(`return !window.SHARE.info('cls_t43').dirty && window.SHARE.info('cls_t43').stored`), '重试成功后清除 dirty 并记录已存入');
+    await ev(`(async()=>{ const S=window.__YS.DB.state;
+      S.ui.activeClassId = (window.__prevActive48 && S.classes.some(c=>c.id===window.__prevActive48)) ? window.__prevActive48 : (S.classes[0]?S.classes[0].id:'');
+      const ac=S.classes.find(c=>c.id===S.ui.activeClassId); S.ui.ojClassNo=ac?String(ac.ojClassNo||''):'';
+      await window.__YS.DB.saveUi();
+      window.SHARE.http = window.__origShareHttp; window.SHARE_CONFIG = null; window.__YS.V.tab='home'; window.__YS.render(); return true; })()`);
+
     /* 清理测试数据 + 恢复状态 */
     await ev(`return (async()=>{
       const DB=window.__YS.DB, S=DB.state;

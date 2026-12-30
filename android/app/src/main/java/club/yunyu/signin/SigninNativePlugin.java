@@ -470,8 +470,13 @@ public class SigninNativePlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(uri, "application/vnd.android.package-archive");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(intent);
+        /* 必须从 Activity 上下文、UI 线程拉起系统安装器，且不加 FLAG_ACTIVITY_NEW_TASK：
+         * MainActivity 是 singleTask，若用 Application 上下文 + NEW_TASK 启动，安装界面会与本机
+         * 任务栈冲突，表现为一闪即切回本程序，导致无法进入系统安装确认页。 */
+        final Activity act = getActivity();
+        if (act == null) throw new Exception("Activity 未就绪，无法拉起安装界面");
+        final Intent launch = intent;
+        runOnUi(() -> act.startActivity(launch));
     }
 
     private void runOnUi(Runnable r) {

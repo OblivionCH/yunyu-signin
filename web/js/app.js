@@ -1255,7 +1255,8 @@
     <div class="stats-section">
       <div class="stats-sec-head">
         <h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3>
-        ${stus.length ? '<button type="button" class="mini-btn sec-act-btn" data-act="att-profiles" title="弹窗查看全部学生档案，可截图保存并分享到微信">汇总</button>' : ''}
+        ${stus.length ? `<div class="sec-act-group"><button type="button" class="mini-btn sec-act-btn" data-act="att-profiles" title="弹窗查看全部学生档案，可截图保存并分享到微信">汇总</button>
+          ${sharedCfgReady() ? `<button type="button" class="mini-btn sec-act-btn" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''} title="把本班出勤记录覆盖存入共享盘（同名文件覆盖，其他老师只读查看）">${V.shareBusy ? '存入中…' : '存云盘'}</button>` : ''}</div>` : ''}
       </div>
       ${sessions.length ? renderAttendanceTable(sessions, rows)
       : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤统计。</div>'}

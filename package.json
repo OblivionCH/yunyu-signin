@@ -1,6 +1,6 @@
 {
   "name": "yunyu-signin",
-  "version": "2.15.14",
+  "version": "2.15.15",
   "private": true,
   "description": "云屿签到 — 单机版课堂签到与学情记录",
   "scripts": {
