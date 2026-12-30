@@ -1595,7 +1595,6 @@
     const link = no ? OJ.urlOf.class(no) : '';
     const initial = (String(c.name || '').trim() || '班').slice(0, 1);
     const synced = bind && bind.lastSyncAt ? shortTime(bind.lastSyncAt) : '';
-    const cdIco = (k, tone) => `<span class="cd-ico ${tone || ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS[k]}</svg></span>`;
     const logTime = ts => {
       const d = new Date(ts), t = U.today();
       const ds = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -1612,25 +1611,14 @@
       <div class="cd-kpis">
         <div class="cd-kpi"><b>${stus.length}</b><span>学生人数</span></div>
         <div class="cd-kpi"><b>${no ? hws.length : '—'}</b><span>已同步作业</span></div>
-        <div class="cd-kpi"><b class="${synced ? '' : 'cd-kpi-off'}">${synced ? U.esc(synced) : (no ? '未同步' : '—')}</b><span>名单同步</span></div>
+        <button type="button" class="cd-kpi cd-kpi-btn" data-act="${no ? 'oj-sync' : 'cd-bind-open'}"${no ? ` data-id="${U.esc(no)}"` : ''} ${V.ojBusy ? 'disabled' : ''} title="${no ? '点击重新拉取：同步 OJ 学生名单与作业目录' : '未关联 OJ 班号，点击绑定'}">
+          <b class="${synced && !V.ojBusy ? '' : 'cd-kpi-off'}">${V.ojBusy ? '拉取中…' : (synced ? U.esc(synced) : (no ? '未同步' : '—'))}</b>
+          <span>名单同步</span>
+          <em class="cd-kpi-tap">${V.ojBusy ? '请稍候' : (no ? '点击重新拉取' : '点击绑定班号')}</em>
+        </button>
       </div>
-      <div class="cd-card">
-        <div class="cd-card-hd">${cdIco('refresh')}<b>OJ 同步</b><span class="badge ${no ? 'present' : ''}">${no ? '已关联' : '未关联'}</span></div>
-        <div class="cd-card-bd">
-          ${V.ojMsg ? `<div class="banner cd-banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
-          ${no ? `
-            <div class="cd-acts">
-              <button class="btn cd-sync-btn" data-act="oj-sync" data-id="${U.esc(no)}" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取'}</button>
-              <button class="btn danger cd-unbind-btn" data-act="oj-del-bind" data-id="${U.esc(no)}">解除绑定</button>
-            </div>
-            ${diffs ? `<div class="cd-subact"><button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button></div>` : ''}`
-          : `
-            <p class="cd-desc">绑定班号后可拉取本班学生名单、作业与完成情况，供统计页使用。</p>
-            <label class="label cd-label" for="cd-oj-no">OJ 班级号（纯数字）</label>
-            <input class="input" id="cd-oj-no" inputmode="numeric" placeholder="例如：306">
-            <button class="btn block cd-bind-btn" data-act="cd-bind" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '绑定并拉取数据'}</button>`}
-        </div>
-      </div>
+      ${V.ojMsg ? `<div class="banner cd-banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
+      ${no && diffs ? `<div class="cd-diffs-row"><button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button></div>` : ''}
       <div class="cd-card cd-logs-card">
         <details class="set-fold cd-fold"><summary><span>最近同步记录</span><small>${logs.length ? logs.length + ' 条' : '暂无记录'}</small><i class="chev"></i></summary>
           <div class="cd-logs">${logs.length ? logs.map(l => `<div class="cd-log">
@@ -1642,13 +1630,102 @@
         </details>
       </div>
       <div class="modal-foot cd-foot">
-        <button class="btn secondary" data-act="edit-class" data-id="${U.esc(c.id)}">编辑班级</button>
         <button class="btn danger" data-act="del-class" data-id="${U.esc(c.id)}">删除班级</button>
+        <button class="btn secondary" data-act="edit-class" data-id="${U.esc(c.id)}">编辑班级</button>
       </div>`,
     m => { m.querySelectorAll('[data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); if (VIEW_ACT) VIEW_ACT(el); }); });
   }
   /* 拉取等异步操作完成后若班级详情弹窗开着，就地刷新数据 */
-  function refreshClassDetail() { if (document.querySelector('.modal [data-act="oj-sync"], .modal [data-act="cd-bind"]')) openClassDetail(); }
+  function refreshClassDetail() { if (document.querySelector('.modal [data-act="oj-sync"], .modal [data-act="cd-bind-open"]')) openClassDetail(); }
+
+  /* 未绑定 OJ 班号时：点「名单同步」信息卡弹出绑定弹窗（原 OJ 同步卡已并入） */
+  function openClassBindDialog() {
+    const c = DB.activeClass(); if (!c) return;
+    U.modal(`<h3>绑定 OJ 班级号</h3>
+      <p class="muted small">绑定班号后可拉取本班学生名单、作业与完成情况，供统计页使用；绑定会自动关联当前班级「${U.esc(c.name || '班级')}」。</p>
+      <label class="label" for="cd-oj-no">OJ 班级号（纯数字）</label>
+      <input class="input" id="cd-oj-no" inputmode="numeric" placeholder="例如：306">
+      <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn" data-bind-ok ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '绑定并拉取数据'}</button></div>`, m => {
+      m.querySelector('[data-no]').onclick = () => { U.closeModal(); openClassDetail(); };
+      m.querySelector('[data-bind-ok]').onclick = async () => {
+        const no = (m.querySelector('#cd-oj-no')?.value || '').trim();
+        if (!/^\d+$/.test(no)) { U.toast('请填写纯数字班级号，例如 306'); return; }
+        await bindOjClassNo(c, no);
+        U.closeModal(); openClassDetail();
+        await runOjSync(no);
+      };
+    });
+  }
+  async function bindOjClassNo(c, no) {
+    const old = S.ojClasses.find(x => x.id === no);
+    await DB.put('ojClasses', Object.assign({}, old || { id: no, createdAt: Date.now() }, {
+      id: no, alias: (old && old.alias) || '', localClassId: c.id, updatedAt: Date.now()
+    }));
+    c.ojClassNo = no; await DB.put('classes', c);
+    S.ui.ojClassNo = no; S.ui.ojHwId = ''; await DB.saveUi();
+    await DB.log('绑定 OJ 班级', `${c.name} ← 班号 ${no}`);
+  }
+
+  /* 删除班级弹窗：合并原「解除绑定」入口（已绑定时可只解绑、保留本机数据），并列出删除影响面 */
+  function openDeleteClassDialog(c) {
+    const id = c.id;
+    const stus = S.students.filter(x => x.classId === id);
+    const sess = S.sessions.filter(x => x.classId === id);
+    const no = String(c.ojClassNo || '');
+    const bind = no ? S.ojClasses.find(b => b.id === no) : S.ojClasses.find(b => b.localClassId === id);
+    const bindId = no || (bind ? String(bind.id) : '');
+    const hws = bindId ? S.ojHomeworks.filter(h => String(h.classNo) === bindId) : [];
+    U.modal(`<h3>删除班级</h3>
+      <p class="muted">确定删除「${U.esc(c.name)}」？将连带删除：学生 ${stus.length} 人、签到课次 ${sess.length} 次（含签到与表现记录）${bindId ? `、OJ 绑定与作业快照 ${hws.length} 项` : ''}。该操作不可恢复，重要数据请先在设置页导出备份。</p>
+      ${bindId ? `<div class="cd-del-unbind">
+        <p class="cd-desc">只想解除 OJ 班号 ${U.esc(bindId)} 的绑定？点「解除绑定」只移除 OJ 关联，已拉取的本机学生、作业与排行榜快照都会保留，班级不会被删除。</p>
+        <button type="button" class="btn danger block" data-unbind>解除绑定（保留本机数据）</button>
+      </div>` : ''}
+      <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn danger" data-yes>确认删除</button></div>`, m => {
+      m.querySelector('[data-no]').onclick = U.closeModal;
+      m.querySelector('[data-yes]').onclick = () => { U.closeModal(); doDeleteClass(c); };
+      const ub = m.querySelector('[data-unbind]');
+      if (ub) ub.onclick = async () => {
+        await DB.del('ojClasses', bindId);
+        const cc = S.classes.find(x => x.id === id);
+        if (cc && String(cc.ojClassNo || '') === String(bindId)) { cc.ojClassNo = ''; await DB.put('classes', cc); }
+        S.ui.ojClassNo = S.ojClasses[0]?.id || '';
+        await DB.saveUi(); await DB.log('解除 OJ 绑定', bindId);
+        V.ojMsg = ''; U.closeModal(); U.toast('已解除 OJ 绑定，本机数据已保留'); render();
+      };
+    });
+  }
+  async function doDeleteClass(c) {
+    const id = c.id;
+    const stus = S.students.filter(x => x.classId === id);
+    const sess = S.sessions.filter(x => x.classId === id);
+    const no = String(c.ojClassNo || '');
+    const hws = no ? S.ojHomeworks.filter(h => String(h.classNo) === no) : [];
+    const sids = new Set(sess.map(x => x.id));
+    for (const x of sess) await DB.del('sessions', x.id);
+    for (const x of S.attendance.filter(x => sids.has(x.sessionId))) await DB.del('attendance', x.key);
+    for (const x of S.performance.filter(x => sids.has(x.sessionId))) await DB.del('performance', x.key);
+    for (const x of stus) await DB.del('students', x.id);
+    if (no) {
+      for (const x of S.ojClasses.filter(x => x.localClassId === id || x.id === no)) await DB.del('ojClasses', x.id);
+      const hwIds = new Set(hws.map(h => String(h.hwId)));
+      for (const x of hws) await DB.del('ojHomeworks', x.id);
+      for (const x of S.ojRanks.filter(x => String(x.classNo) === no || hwIds.has(String(x.hwId)))) await DB.del('ojRanks', x.key);
+      for (const x of S.ojRankHistory.filter(x => hwIds.has(String(x.hwId)))) await DB.del('ojRankHistory', x.id);
+      for (const x of S.ojMembers.filter(x => String(x.classNo) === no)) await DB.del('ojMembers', x.key);
+    }
+    for (const x of S.ojClasses.filter(x => x.localClassId === id)) await DB.del('ojClasses', x.id);
+    await DB.del('classes', id);
+    if (S.ui.activeClassId === id) {
+      const next = S.classes[0];
+      S.ui.activeClassId = next ? next.id : '';
+      S.ui.ojClassNo = next ? String(next.ojClassNo || '') : '';
+      await DB.saveUi();
+    }
+    V.homeMsg = ''; V.ojMsg = ''; V.statsMsg = ''; V.hwSel = ''; V.sub = null; V.sid = null;
+    await DB.log('删除班级', `${c.name}（学生 ${stus.length} 人、课次 ${sess.length} 次）`);
+    U.closeModal(); U.toast('班级已删除'); render();
+  }
 
   function openOjDiffs(classNo) {
     const b = S.ojClasses.find(x => x.id === String(classNo));
@@ -1677,7 +1754,7 @@
       V.ojMsg = '当前是浏览器预览，实际拉取需在 APK 内完成；这里可查看已同步的本机快照。';
       render(); return;
     }
-    V.ojBusy = true; V.ojMsg = `正在拉取班级 ${classNo} 的学生名单与作业目录…`; render();
+    V.ojBusy = true; V.ojMsg = `正在拉取班级 ${classNo} 的学生名单与作业目录…`; render(); refreshClassDetail();
     const binding = S.ojClasses.find(c => c.id === String(classNo));
     try {
       /* 只拉班级页 + 作业列表（2 次请求）；排行榜快照交给自动同步 / 统计页，避免一次拉取 4 个请求 */
@@ -2543,30 +2620,8 @@
       else if (a === 'oj-acc-switch') runSwitchOjAccount(el.dataset.name);
       else if (a === 'oj-acc-del') runRemoveOjAccount(el.dataset.name);
       else if (a === 'open-class-detail') { V.ojMsg = ''; openClassDetail(); }
-      else if (a === 'cd-bind') {
-        const c = DB.activeClass(); if (!c) return;
-        const no = ($('#cd-oj-no')?.value || '').trim();
-        if (!/^\d+$/.test(no)) { U.toast('请填写纯数字班级号，例如 306'); return; }
-        const old = S.ojClasses.find(x => x.id === no);
-        await DB.put('ojClasses', Object.assign({}, old || { id: no, createdAt: Date.now() }, {
-          id: no, alias: (old && old.alias) || '', localClassId: c.id, updatedAt: Date.now()
-        }));
-        c.ojClassNo = no; await DB.put('classes', c);
-        S.ui.ojClassNo = no; S.ui.ojHwId = ''; await DB.saveUi();
-        await DB.log('绑定 OJ 班级', `${c.name} ← 班号 ${no}`);
-        await runOjSync(no);
-      }
+      else if (a === 'cd-bind-open') openClassBindDialog();
       else if (a === 'oj-sync') { if (id && /^\d+$/.test(id)) { await runOjSync(id); refreshClassDetail(); } else U.toast('请先绑定有效班级号'); }
-      else if (a === 'oj-del-bind') {
-        const b = S.ojClasses.find(x => x.id === id);
-        U.confirm('解除班级号绑定', `确定解绑 ${b?.id || id}？已拉取的本机学生与排行榜快照会保留，不会删除。`,
-          async () => {
-            await DB.del('ojClasses', id);
-            S.ui.ojClassNo = S.ojClasses[0]?.id || '';
-            const c = DB.activeClass(); if (c && String(c.ojClassNo || '') === String(id)) { c.ojClassNo = ''; await DB.put('classes', c); }
-            await DB.saveUi(); await DB.log('解除 OJ 绑定', id); V.ojMsg = ''; render(); refreshClassDetail();
-          }, '解绑');
-      }
       else if (a === 'oj-diffs') openOjDiffs(id);
       else if (a === 'edit-class') {
         const c = S.classes.find(x => x.id === id); if (!c) return;
@@ -2574,36 +2629,7 @@
       }
       else if (a === 'del-class') {
         const c = S.classes.find(x => x.id === id); if (!c) return;
-        const stus = S.students.filter(x => x.classId === id);
-        const sess = S.sessions.filter(x => x.classId === id);
-        const no = String(c.ojClassNo || '');
-        const hws = no ? S.ojHomeworks.filter(h => String(h.classNo) === no) : [];
-        U.confirm('删除班级', `确定删除「${c.name}」？将连带删除：学生 ${stus.length} 人、签到课次 ${sess.length} 次（含签到与表现记录）${no ? `、OJ 绑定与作业快照 ${hws.length} 项` : ''}。该操作不可恢复，重要数据请先在设置页导出备份。`,
-          async () => {
-            const sids = new Set(sess.map(x => x.id));
-            for (const x of sess) await DB.del('sessions', x.id);
-            for (const x of S.attendance.filter(x => sids.has(x.sessionId))) await DB.del('attendance', x.key);
-            for (const x of S.performance.filter(x => sids.has(x.sessionId))) await DB.del('performance', x.key);
-            for (const x of stus) await DB.del('students', x.id);
-            if (no) {
-              for (const x of S.ojClasses.filter(x => x.localClassId === id || x.id === no)) await DB.del('ojClasses', x.id);
-              const hwIds = new Set(hws.map(h => String(h.hwId)));
-              for (const x of hws) await DB.del('ojHomeworks', x.id);
-              for (const x of S.ojRanks.filter(x => String(x.classNo) === no || hwIds.has(String(x.hwId)))) await DB.del('ojRanks', x.key);
-              for (const x of S.ojRankHistory.filter(x => hwIds.has(String(x.hwId)))) await DB.del('ojRankHistory', x.id);
-              for (const x of S.ojMembers.filter(x => String(x.classNo) === no)) await DB.del('ojMembers', x.key);
-            }
-            await DB.del('classes', id);
-            if (S.ui.activeClassId === id) {
-              const next = S.classes[0];
-              S.ui.activeClassId = next ? next.id : '';
-              S.ui.ojClassNo = next ? String(next.ojClassNo || '') : '';
-              await DB.saveUi();
-            }
-            V.homeMsg = ''; V.ojMsg = ''; V.statsMsg = ''; V.hwSel = ''; V.sub = null; V.sid = null;
-            await DB.log('删除班级', `${c.name}（学生 ${stus.length} 人、课次 ${sess.length} 次）`);
-            U.closeModal(); U.toast('班级已删除'); render();
-          }, '确认删除');
+        openDeleteClassDialog(c);
       }
       else if (a === 'open-export') openExportPanel();
       else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; openExportPanel(); }

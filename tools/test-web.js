@@ -411,13 +411,17 @@ const server = http.createServer((req, res) => {
     await ev(`return (async()=>{ await window.__YS.DB.put('ojSyncLogs', { id:'sync_t13', classNo:'306', at:Date.now(), mode:'class', ok:true, reason:'', url:'' }); window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true; })()`);
     await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗打开', 40);
     const cd = await ev(`const c=window.__YS.DB.activeClass(); const m=document.querySelector('.modal'); const t=m.textContent; const fold=m.querySelector('details.cd-fold');
-      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!m.querySelector('[data-act="oj-sync"]'), unbind:!!m.querySelector('[data-act="oj-del-bind"]'), pair:!!m.querySelector('.cd-acts [data-act="oj-sync"]')&&!!m.querySelector('.cd-acts [data-act="oj-del-bind"]'), linkUnderTitle:!!m.querySelector('.cd-hd-link .link'), titleCopy:!!m.querySelector('h3[data-act="copy-link"]'), noAcc:!m.querySelector('[data-act="oj-account-manager"]')&&!t.includes('账号凭证'), logsFold:!!fold&&!fold.open&&t.includes('最近同步记录'), aliasInput:!m.querySelector('#oj-alias')};`);
-    assert(cd.name && cd.no && cd.sync && cd.unbind && cd.pair && cd.linkUnderTitle && cd.titleCopy && cd.noAcc && cd.logsFold && cd.aliasInput,
-      '班级详情：重拉/解绑并排、链接在标题下且点标题复制、同步记录默认折叠、无账号管理、无别名输入' + JSON.stringify(cd));
+      const kpi=m.querySelector('.cd-kpi-btn[data-act="oj-sync"]'); const foot=[...m.querySelectorAll('.cd-foot .btn')];
+      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!kpi, kpiTxt:kpi?kpi.textContent.replace(/\\s+/g,' ').trim():'', noCard:!t.includes('OJ 同步'), noUnbind:!m.querySelector('[data-act="oj-del-bind"]')&&!t.includes('解除绑定'), linkUnderTitle:!!m.querySelector('.cd-hd-link .link'), titleCopy:!!m.querySelector('h3[data-act="copy-link"]'), noAcc:!m.querySelector('[data-act="oj-account-manager"]')&&!t.includes('账号凭证'), logsFold:!!fold&&!fold.open&&t.includes('最近同步记录'), aliasInput:!m.querySelector('#oj-alias'), footOrder:foot.length===2&&foot[0].dataset.act==='del-class'&&foot[1].dataset.act==='edit-class'};`);
+    assert(cd.name && cd.no && cd.sync && cd.kpiTxt.includes('名单同步') && cd.kpiTxt.includes('点击重新拉取') && cd.noCard && cd.noUnbind && cd.linkUnderTitle && cd.titleCopy && cd.noAcc && cd.logsFold && cd.aliasInput && cd.footOrder,
+      '班级详情：OJ 同步卡已删除、名单同步信息卡可点重新拉取、无独立解除绑定、底部按钮为 删除→编辑、链接在标题下且点标题复制、同步记录默认折叠、无账号管理、无别名输入 ' + JSON.stringify(cd));
+    await ev(`document.querySelector('.modal [data-act="oj-sync"]').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`const m=document.querySelector('.modal'); return !!m && m.textContent.includes('当前是浏览器预览') && m.querySelector('.cd-kpi-tap').textContent.includes('点击重新拉取') && !!m.querySelector('.cd-kpi-btn[data-act="oj-sync"]')`), '点名单同步信息卡触发重新拉取（浏览器预览提示需在 APK 内完成，弹窗就地刷新）');
     const lg13 = await ev(`const m=document.querySelector('.modal'); const d=m.querySelector('details.cd-fold'); const before=d.open; d.open=true; const rows=[...d.querySelectorAll('.cd-log')]; const txt=rows[0]?rows[0].textContent:''; d.open=false; return {before, rows:rows.length, txt, chev:!!d.querySelector('.chev')};`);
     assert(lg13.before === false && lg13.rows >= 1 && lg13.txt.includes('班号 306 · class') && lg13.chev, '同步记录默认折叠，展开后列出同步记录（时间/班号/模式/成功标记） ' + JSON.stringify(lg13));
     await takeShot('class-detail');
-    await ev(`U.closeModal(); return true;`);
+    await ev(`window.__YS.V.ojMsg=''; U.closeModal(); return true;`);
 
     console.log('14. 备份恢复包含 OJ 联动数据');
     const snap2 = await ev(`return JSON.stringify(window.__YS.DB.snapshot());`);
@@ -1799,6 +1803,17 @@ const server = http.createServer((req, res) => {
     assert(mk36.cls && mk36.stu && mk36.ses && mk36.att && mk36.hw && mk36.rank && mk36.mem && mk36.ojb, '临时班级与全链数据就绪 ' + JSON.stringify(mk36));
     await ev(`return (async()=>{ const D=window.__YS.DB; D.state.ui.activeClassId='cls_t36'; D.state.ui.ojClassNo='999'; await D.saveUi(); window.__YS.render(); document.querySelector('#class-bar .chip.active').click(); return true; })()`);
     await wait(`document.querySelector('.modal [data-act="del-class"]')`, '临时班级详情弹窗');
+    await ev(`document.querySelector('.modal [data-act="del-class"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '删除班级确认弹窗');
+    const delDlg36 = await ev(`const m=document.querySelector('.modal'); const btns=[...m.querySelectorAll('.modal-foot .btn')]; const ub=m.querySelector('[data-unbind]'); return {unbind:!!ub, ubTxt:ub?ub.textContent:'', order:btns.map(b=>b.dataset.no!==undefined?'no':(b.dataset.yes!==undefined?'yes':'x')).join(','), txt:m.textContent};`);
+    assert(delDlg36.unbind && delDlg36.ubTxt.includes('解除绑定') && delDlg36.order === 'no,yes', '删除班级弹窗内置「解除绑定」入口，底部为 取消 / 确认删除 ' + JSON.stringify({unbind:delDlg36.unbind, ubTxt:delDlg36.ubTxt, order:delDlg36.order}));
+    await takeShot('class-delete-dialog');
+    await ev(`document.querySelector('.modal [data-unbind]').click(); return true;`);
+    await sleep(250);
+    const unb36 = await ev(`return {cls:!!window.__YS.DB.state.classes.find(x=>x.id==='cls_t36'), stu:!!window.__YS.DB.state.students.find(x=>x.id==='stu_t36'), oj:!window.__YS.DB.state.ojClasses.some(x=>x.id==='999'), no:(window.__YS.DB.state.classes.find(x=>x.id==='cls_t36')||{}).ojClassNo, hw:window.__YS.DB.state.ojHomeworks.some(x=>x.id==='hw_t36'), modal:!document.querySelector('.modal')};`);
+    assert(unb36.cls && unb36.stu && unb36.hw && unb36.oj && !unb36.no && unb36.modal, '删除班级弹窗内「解除绑定」只移除 OJ 绑定并保留班级 / 学生 / 作业快照 ' + JSON.stringify(unb36));
+    await ev(`return (async()=>{ const D=window.__YS.DB; const t=Date.now(); await D.put('ojClasses',{id:'999',localClassId:'cls_t36',createdAt:t}); const c=D.state.classes.find(x=>x.id==='cls_t36'); c.ojClassNo='999'; await D.put('classes',c); D.state.ui.activeClassId='cls_t36'; D.state.ui.ojClassNo='999'; await D.saveUi(); window.__YS.render(); document.querySelector('#class-bar .chip.active').click(); return true; })()`);
+    await wait(`document.querySelector('.modal [data-act="del-class"]')`, '临时班级详情弹窗（重新绑定后）');
     await ev(`document.querySelector('.modal [data-act="del-class"]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-yes]')`, '删除班级确认弹窗');
     const delTxt = await ev(`return {txt:document.querySelector('.modal').textContent, stu:window.__YS.DB.state.students.filter(x=>x.classId==='cls_t36').length, ses:window.__YS.DB.state.sessions.filter(x=>x.classId==='cls_t36').length, hws:window.__YS.DB.state.ojHomeworks.filter(x=>String(x.classNo)==='999').length};`);

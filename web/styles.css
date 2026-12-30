@@ -818,6 +818,15 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .cd-acts .cd-sync-btn{min-width:0}
 .cd-log-empty{padding:4px 0 6px;font-size:11.5px;color:var(--sub);line-height:1.55}
 
+/* ---------- 班级详情弹窗 v3：名单同步信息卡可点重拉 / 解绑并入删除班级 ---------- */
+button.cd-kpi-btn{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease;border-color:#cddffb;background:linear-gradient(180deg,#f1f7ff 0%,#fff 100%);padding-bottom:7px}
+button.cd-kpi-btn:active{transform:scale(.97)}
+button.cd-kpi-btn:disabled{opacity:.65;cursor:default;transform:none}
+.cd-kpi-tap{display:block;margin-top:1px;font-style:normal;font-size:9.5px;font-weight:650;line-height:1.3;color:var(--primary);white-space:nowrap}
+.cd-diffs-row{display:flex;justify-content:flex-end;margin:0 0 9px}
+.cd-del-unbind{margin:2px 0 4px;padding:10px 11px 11px;border:1px solid #f6d5d5;border-radius:13px;background:#fff8f8}
+.cd-del-unbind .cd-desc{margin:0 0 8px}
+
 /* ---------- 学生表现弹窗：基本信息 + 作业完成比 ---------- */
 .perf-info{margin:8px 0 0;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden}
 .perf-info-base{display:flex;flex-wrap:wrap;gap:4px 18px;padding:8px 12px;border-bottom:1px solid var(--line-soft);font-size:12.5px;color:var(--text);line-height:1.5}
