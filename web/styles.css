@@ -844,8 +844,6 @@ button.cd-kpi-btn:disabled{opacity:.65;cursor:default;transform:none}
 /* ---------- 学生表现弹窗：全站通过/尝试读自 OJ + 刷新说明行 ---------- */
 .pi-stat-link{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pi-stat-link:active{background:#f3f7fe}
-.perf-info-note{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;padding:7px 12px 8px;border-top:1px solid var(--line-soft);font-size:11px;color:var(--sub);line-height:1.5}
-.perf-info-note .link-btn{margin-left:2px;font-size:11px}
 .pi-empty-line{border-top:1px solid var(--line-soft);padding-top:7px;padding-bottom:8px}
 
 /* ---------- 更新进度：按钮底色填充 + 百分比（顶栏角标 / 横幅按钮 / 设置页主按钮） ---------- */
@@ -893,15 +891,19 @@ button.att-mx-name.att-mx-btn:active{opacity:.65}
 .pf-name{flex:0 1 auto;min-width:0;font-size:13.5px;font-weight:700;color:var(--text);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pf-acc{flex:0 1 auto;min-width:0;font-size:10px;color:var(--sub);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pf-acc.off{color:#9aa6b8}
-.pf-card-base{display:flex;align-items:center;gap:6px;min-width:0;font-size:10.5px;line-height:1.35;white-space:nowrap;overflow:hidden}
-.pf-card-base span{display:inline-flex;align-items:center;gap:2px;min-width:0}
-.pf-card-base i{flex:none;font-style:normal;font-size:9.5px;color:var(--sub)}
-.pf-card-base b{font-weight:600;color:#42526b;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.pf-gender{flex:none;font-size:9.5px;font-weight:650;line-height:1.5;padding:0 5px;border-radius:5px;background:#eef4ff;color:#4b5b76}
+.pf-card-base{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;line-height:1.35;white-space:nowrap}
+.pf-card-base span{display:inline-flex;align-items:center;gap:3px;min-width:0}
+.pf-card-base i{flex:none;font-style:normal;font-size:10px;color:var(--sub)}
+.pf-card-base b{font-weight:600;color:#42526b;font-variant-numeric:tabular-nums}
 .pf-card-stats{flex:none;display:grid;grid-template-columns:48px 48px 60px;gap:4px}
 .pf-stat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:0;padding:4px 1px;border-radius:8px;background:#eef4ff}
 .pf-stat b{font-size:12px;font-weight:700;color:var(--text);line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pf-stat:last-child b{color:var(--primary)}
 .pf-stat span{font-size:9px;color:var(--sub);line-height:1.2;white-space:nowrap}
+button.pf-stat-link{border:0;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.pf-stat-link:active{background:#e2ecff}
+button.pf-stat-link[data-busy="1"]{opacity:.65}
 .pf-sum-list > .empty{padding:18px 12px;text-align:center}
 .shw-hd .grow{min-width:0;display:flex;flex-direction:column}
 .shw-hd .modal-sub{display:block;white-space:normal;line-height:1.45}

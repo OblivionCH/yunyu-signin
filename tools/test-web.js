@@ -1855,11 +1855,12 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
     await wait(`document.querySelector('.modal .perf-info')`, '点学生卡片打开表现弹窗', 40);
     await wait(`document.querySelector('.modal [data-pa]')?.textContent === '1'`, '表现弹窗直接显示班级名单「全站 AC」值', 40);
-    const p37 = await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi.textContent; return {txt:t, note:pi.querySelector('[data-pa-note]')?.textContent||'', fetches:window.__userStatFetches, stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent}))};`);
+    const p37 = await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi.textContent; const cell=pi.querySelector('[data-pa-cell]'); return {txt:t, note:pi.querySelector('[data-pa-note]')?pi.querySelector('[data-pa-note]').textContent:null, noteRow:!!pi.querySelector('.perf-info-note'), title:cell?cell.title:'', fetches:window.__userStatFetches, stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent}))};`);
     assert(p37.txt.includes('性别') && p37.txt.includes('男') && p37.txt.includes('13800138000') && !p37.txt.includes('暂无作业统计'), '表现弹窗显示性别与联系方式，并读取到本班作业统计 ' + JSON.stringify(p37));
     assert(p37.stats.length === 3 && /^(\d+\/\d+|—)$/.test(p37.stats[0].v) && /^(\d+\/\d+|—)$/.test(p37.stats[1].v) && p37.stats[2].v === '1'
       && p37.stats.map(x => x.l).join(',') === '完成作业,完成题目,全站通过题数', '三项统计：作业完成 / 完成题目来自已同步作业，全站通过题数来自班级名单（1） ' + JSON.stringify(p37.stats));
-    assert(p37.note.includes('全站通过题数来自班级名单（全站 AC 列）') && p37.note.includes('刷新'), '全站通过题数标注来源为班级名单并可刷新 ' + JSON.stringify(p37.note));
+    assert(!p37.noteRow && p37.note === null && p37.title.includes('全站通过题数来自班级名单（全站 AC 列）') && p37.title.includes('点击从 OJ 个人主页刷新'),
+      '档案信息卡不再单独显示来源 / 刷新说明行（来源与刷新提示合并进全站通过题数格的提示，点格子即可刷新） ' + JSON.stringify({noteRow:p37.noteRow, title:p37.title}));
     assert(p37.fetches === 0, '有班级名单值时打开表现弹窗不额外访问 OJ 个人主页（0 次请求）');
     await takeShot('student-perf-info');
     await ev(`U.closeModal(); return true;`);
@@ -1867,11 +1868,11 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.stu-card-main[data-id="${sid37}"]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-pa]')?.textContent === '1'`, '再次打开表现弹窗', 40);
     await sleep(150);
-    assert(await ev(`return window.__userStatFetches===0 && document.querySelector('.modal [data-pa-note]').textContent.includes('全站通过题数来自班级名单（全站 AC 列）')`), '再次打开直接用名单值，不联网');
+    assert(await ev(`return window.__userStatFetches===0 && !document.querySelector('.modal .perf-info-note') && document.querySelector('.modal [data-pa-cell]').title.includes('全站通过题数来自班级名单（全站 AC 列）')`), '再次打开直接用名单值，不联网');
     await ev(`document.querySelector('.modal [data-pa-cell]').click(); return true;`);
     await wait(`window.__userStatFetches===1 && document.querySelector('.modal [data-pa]')?.textContent === '999'`, '点击全站统计格强制从 OJ 个人主页刷新', 60);
-    const pa37b = await ev(`const s=window.__YS.DB.state.students.find(x=>x.id==='${sid37}'); return {note:document.querySelector('.modal [data-pa-note]').textContent, rec:window.__YS.OJ.userStatsOf(s.ojAccount), url:window.__userStatUrls[0]||''};`);
-    assert(pa37b.note.includes('全站通过题数来自 OJ 个人主页') && pa37b.rec.passed === 999 && pa37b.rec.source === 'profile' && /\/user\/\d+$/.test(pa37b.url),
+    const pa37b = await ev(`const s=window.__YS.DB.state.students.find(x=>x.id==='${sid37}'); const cell=document.querySelector('.modal [data-pa-cell]'); return {note:cell?cell.title:'', src:cell?cell.dataset.paSrc:'', rec:window.__YS.OJ.userStatsOf(s.ojAccount), url:window.__userStatUrls[0]||''};`);
+    assert(pa37b.note.includes('全站通过题数来自 OJ 个人主页') && pa37b.src === 'profile' && pa37b.rec.passed === 999 && pa37b.rec.source === 'profile' && /\/user\/\d+$/.test(pa37b.url),
       '手动刷新读取 OJ 个人主页（被查看学生）并标记来源为个人主页 ' + JSON.stringify({note:pa37b.note, passed:pa37b.rec.passed, source:pa37b.rec.source, url:pa37b.url}));
     await ev(`U.closeModal(); return true;`);
     const wrong37 = await ev(`return (async()=>{
@@ -2250,11 +2251,11 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.att-matrix .att-mx-btn[data-id="stu_t41a"]').click(); return true;`);
     await wait(`document.querySelector('.modal .perf-info')`, '点出勤表姓名打开档案弹窗', 30);
     await sleep(130);
-    const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const ed=m.querySelector('[data-prof-edit]'); const hd=m.querySelector('.perf-head'); const er=ed?ed.getBoundingClientRect():null, hr=hd?hd.getBoundingClientRect():null; return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), note:pi.querySelector('[data-pa-note]').textContent, perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!ed, editTxt:ed?ed.textContent.trim():'', editInHead:!!(ed&&ed.closest('.perf-head')), editRight:!!(er&&hr) ? er.right >= hr.right-1 && Math.abs((er.top+er.bottom)/2-(hr.top+hr.bottom)/2)<=4 : false, oldLink:!!m.querySelector('.perf-profile-link')};`);
+    const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const ed=m.querySelector('[data-prof-edit]'); const hd=m.querySelector('.perf-head'); const er=ed?ed.getBoundingClientRect():null, hr=hd?hd.getBoundingClientRect():null; const cell=pi.querySelector('[data-pa-cell]'); return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), noteRow:!!pi.querySelector('.perf-info-note')||!!pi.querySelector('[data-pa-note]'), paTitle:cell?cell.title:'', paSrc:cell?cell.dataset.paSrc:'', perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!ed, editTxt:ed?ed.textContent.trim():'', editInHead:!!(ed&&ed.closest('.perf-head')), editRight:!!(er&&hr) ? er.right >= hr.right-1 && Math.abs((er.top+er.bottom)/2-(hr.top+hr.bottom)/2)<=4 : false, oldLink:!!m.querySelector('.perf-profile-link')};`);
     assert(p41.title === '学生甲' && p41.meta.includes('测试档案班') && p41.meta.includes('OJ:wc410a') && p41.txt.includes('男') && p41.txt.includes('13800138001'),
       '点出勤表姓名显示该生档案（姓名 / 班级 / OJ 账号 / 性别 / 联系方式与签到页同值） ' + JSON.stringify({title:p41.title, meta:p41.meta}));
-    assert(p41.stats.map(x=>x.l).join(',') === '完成作业,完成题目,全站通过题数' && p41.stats[0].v === '1/2' && p41.stats[1].v === '2/3' && p41.stats[2].v === '123' && p41.note.includes('来自班级名单（全站 AC 列）'),
-      '档案统计值与签到页一致（完成作业 1/2、完成题目 2/3、全站通过 123，来自班级名单） ' + JSON.stringify(p41.stats));
+    assert(p41.stats.map(x=>x.l).join(',') === '完成作业,完成题目,全站通过题数' && p41.stats[0].v === '1/2' && p41.stats[1].v === '2/3' && p41.stats[2].v === '123' && !p41.noteRow && p41.paTitle.includes('全站通过题数来自班级名单（全站 AC 列）') && p41.paTitle.includes('点击从 OJ 个人主页刷新'),
+      '档案统计值与签到页一致（完成作业 1/2、完成题目 2/3、全站通过 123，来自班级名单），不再显示单独的来源/刷新说明行 ' + JSON.stringify({stats:p41.stats, noteRow:p41.noteRow, paTitle:p41.paTitle}));
     assert(!p41.perfCard && !p41.hasPerf && p41.edit && p41.fetch === 0, '档案弹窗不显示上课表现/标签/分数/评语/保存表现，也不额外联网');
     assert(p41.editTxt === '编辑' && p41.editInHead && p41.editRight && !p41.oldLink,
       '档案弹窗「编辑」按钮位于学生姓名行右侧（不再有底部的编辑学生档案链接） ' + JSON.stringify({t:p41.editTxt, inHead:p41.editInHead, right:p41.editRight, oldLink:p41.oldLink}));
@@ -2270,11 +2271,12 @@ const server = http.createServer((req, res) => {
 
     await ev(`document.querySelector('[data-act="att-profiles"]').click(); return true;`);
     await wait(`document.querySelectorAll('.modal .pf-card').length === 3`, '汇总弹窗显示全部学生档案', 30);
-    const sum41 = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.shw-hd'); const sb=m.querySelector('[data-shot-profiles]'); const hr=hd?hd.getBoundingClientRect():null, br=sb?sb.getBoundingClientRect():null; const cards=[...m.querySelectorAll('.pf-card')]; return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), accs:cards.map(c=>c.querySelector('.pf-acc').textContent), bases:cards.map(c=>c.querySelector('.pf-card-base').textContent.replace(/\\s+/g,'')), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), btn:!!sb, btnTxt:sb&&sb.textContent.trim(), topRight: !!(hr&&br) && br.right >= hr.right-2 && br.right <= hr.right+1 && br.top >= hr.top-1 && Math.abs((br.top+br.bottom)/2-(hr.top+hr.bottom)/2)<=3, firstHd: !!hd && hd === m.firstElementChild, title:m.querySelector('h3').textContent, fetch:window.__userStatFetches};`);
+    const sum41 = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.shw-hd'); const sb=m.querySelector('[data-shot-profiles]'); const hr=hd?hd.getBoundingClientRect():null, br=sb?sb.getBoundingClientRect():null; const cards=[...m.querySelectorAll('.pf-card')]; return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), genders:cards.map(c=>c.querySelector('.pf-gender')?c.querySelector('.pf-gender').textContent:''), hasAcc:cards.some(c=>!!c.querySelector('.pf-acc')), bases:cards.map(c=>c.querySelector('.pf-card-base').textContent.replace(/\\s+/g,'')), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), paLinks:cards.map(c=>!!c.querySelector('.pf-stat-link[data-pa-cell]')), paCells:cards.map(c=>c.querySelector('[data-pa-cell]')?c.querySelector('[data-pa-cell]').textContent.replace(/\\s+/g,'|'):''), btn:!!sb, btnTxt:sb&&sb.textContent.trim(), topRight: !!(hr&&br) && br.right >= hr.right-2 && br.right <= hr.right+1 && br.top >= hr.top-1 && Math.abs((br.top+br.bottom)/2-(hr.top+hr.bottom)/2)<=3, firstHd: !!hd && hd === m.firstElementChild, title:m.querySelector('h3').textContent, fetch:window.__userStatFetches, phoneFull: (()=>{const b=cards[0].querySelector('.pf-card-base b'); return b ? b.scrollWidth <= b.clientWidth + 1 : false;})()};`);
     assert(sum41.title === '学生档案汇总' && sum41.btn && sum41.btnTxt === '截图' && sum41.firstHd && sum41.topRight && sum41.fetch === 0,
       '「汇总」弹窗右上角有「截图」按钮，打开不额外联网 ' + JSON.stringify({title:sum41.title, btn:sum41.btnTxt, topRight:sum41.topRight}));
-    assert(sum41.names.join(',') === '学生甲,学生乙,无账号生' && sum41.accs[0] === 'OJ:wc410a' && sum41.bases[0].includes('性别男') && sum41.bases[0].includes('13800138001'),
-      '汇总弹窗列出全班每名学生（姓名 / OJ 账号 / 性别 / 联系方式） ' + JSON.stringify({names:sum41.names, acc0:sum41.accs[0], base0:sum41.bases[0]}));
+    assert(sum41.names.join(',') === '学生甲,学生乙,无账号生' && !sum41.hasAcc && sum41.genders[0] === '男' && sum41.genders[1] === '女' && sum41.genders[2] === '未填' && sum41.bases[0].includes('电话13800138001') && !sum41.bases[0].includes('性别') && sum41.phoneFull,
+      '汇总卡片姓名行右侧显示性别（不再显示 OJ 账号），电话单独一行完整显示 ' + JSON.stringify({names:sum41.names, genders:sum41.genders, base0:sum41.bases[0], hasAcc:sum41.hasAcc, phoneFull:sum41.phoneFull}));
+    assert(sum41.paLinks.join(',') === 'true,true,false' && sum41.paCells.join(',') === '123全站通过题数,45全站通过题数,', '有 OJ 账号的学生全站通过题数格可点击手动更新，无账号学生不可点 ' + JSON.stringify({links:sum41.paLinks, cells:sum41.paCells}));
     assert(sum41.stats[0].join(',') === '1/2|完成作业,2/3|完成题目,123|全站通过题数' && sum41.stats[1].join(',') === '1/2|完成作业,1/3|完成题目,45|全站通过题数' && sum41.stats[2].join(',') === '—|完成作业,—|完成题目,—|全站通过题数',
       '汇总卡片统计项与单人档案一致（学生甲 1/2 · 2/3 · 123；学生乙 1/2 · 1/3 · 45；无账号生为 —） ' + JSON.stringify({a:sum41.stats[0], b:sum41.stats[1], c:sum41.stats[2]}));
     const cmp41 = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const c0=cards[0]; const hd=c0.querySelector('.pf-card-hd').getBoundingClientRect(), st=c0.querySelector('.pf-card-stats').getBoundingClientRect(), r=c0.getBoundingClientRect(); const list=m.querySelector('.pf-sum-list'); return {h:Math.round(r.height), sideBySide: st.left >= hd.right - 1 && Math.abs((st.top+st.bottom)/2-(hd.top+hd.bottom)/2)<=3, total:Math.round(list.getBoundingClientRect().height), cards:cards.length};`);
@@ -2350,13 +2352,13 @@ const server = http.createServer((req, res) => {
       await DB.put('sessions', { id:'ses_t42', classId:'cls_t42', date:'2026-11-20', course:'更新测试课', startTime:'09:00', status:'finished', finishedAt:Date.now(), rosterSnapshot:['stu_t42a','stu_t42b','stu_t42c'], createdAt:Date.now() });
       await DB.put('attendance', { key:'ses_t42:stu_t42a', sessionId:'ses_t42', studentId:'stu_t42a', status:'present', markType:'normal', markedAt:Date.now() });
       S.ui.activeClassId='cls_t42'; S.ui.ojClassNo='420'; await DB.saveUi();
-      window.__clsFetches42=[]; window.__userStatFetches=0;
+      window.__clsFetches42=[]; window.__userStatFetches=0; window.__statUrls42=[]; window.__profResp42=null;
       window.__classResp42=[{name:'学生丙',ojUsername:'wc420a',userId:'4201',ac:'200'},{name:'学生丁',ojUsername:'wc420b',userId:'4202',ac:'66'},{name:'新同学',ojUsername:'wc420c',userId:'4203',ac:'5'}];
       const br=window.__YS.OJ.bridge();
       window.__t42Br=br; window.__t42OldFetch=br.fetch.bind(br);
       br.fetch=async o=>{
         if (o && o.mode==='class') { window.__clsFetches42.push({url:o.url, mode:o.mode}); if (window.__classResp42==='fail') return {ok:false, reason:'模拟读取班级名单失败'}; return {ok:true, mode:'class', className:'测试更新班', classNo:'420', students: window.__classResp42.map(x=>Object.assign({},x))}; }
-        if (o && o.mode==='user_profile') { window.__userStatFetches++; return {ok:false, reason:'测试不应联网'}; }
+        if (o && o.mode==='user_profile') { window.__userStatFetches++; window.__statUrls42.push(o.url); if (window.__profResp42) return Object.assign({}, window.__profResp42); return {ok:false, reason:'测试不应联网'}; }
         return window.__t42OldFetch(o);
       };
       window.__YS.V.tab='stats'; window.__YS.V.statsTab='attendance'; window.__YS.V.sub=null; window.__YS.V.landscape=false;
@@ -2375,11 +2377,11 @@ const server = http.createServer((req, res) => {
 
     await ev(`document.querySelector('.modal [data-upd-profiles]').click(); return true;`);
     await wait(`document.querySelectorAll('.modal .pf-card').length===4 && document.querySelector('.modal [data-upd-profiles]') && !document.querySelector('.modal [data-upd-profiles]').disabled`, '点「更新」后全班汇总刷新', 60);
-    const u42b = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const btn=m.querySelector('[data-upd-profiles]'); return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), accs:cards.map(c=>c.querySelector('.pf-acc').textContent), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), count:(m.querySelector('[data-prof-count]')||{}).textContent, sub:m.querySelector('.modal-sub').textContent, title:m.querySelector('h3').textContent, btnTxt:btn&&btn.textContent.trim(), btnDisabled:btn&&btn.disabled, toast:document.querySelector('#toast-root').textContent, fetches:window.__clsFetches42.slice(), profileFetches:window.__userStatFetches, statsA:(window.__YS.OJ.userStatsOf('wc420a')||{}).passed, srcA:(window.__YS.OJ.userStatsOf('wc420a')||{}).source, statsB:(window.__YS.OJ.userStatsOf('wc420b')||{}).passed, statsC:(window.__YS.OJ.userStatsOf('wc420c')||{}).passed};`);
+    const u42b = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const btn=m.querySelector('[data-upd-profiles]'); return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), genders:cards.map(c=>c.querySelector('.pf-gender')?c.querySelector('.pf-gender').textContent:''), hasAcc:cards.some(c=>!!c.querySelector('.pf-acc')), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), count:(m.querySelector('[data-prof-count]')||{}).textContent, sub:m.querySelector('.modal-sub').textContent, title:m.querySelector('h3').textContent, btnTxt:btn&&btn.textContent.trim(), btnDisabled:btn&&btn.disabled, toast:document.querySelector('#toast-root').textContent, fetches:window.__clsFetches42.slice(), profileFetches:window.__userStatFetches, statsA:(window.__YS.OJ.userStatsOf('wc420a')||{}).passed, srcA:(window.__YS.OJ.userStatsOf('wc420a')||{}).source, statsB:(window.__YS.OJ.userStatsOf('wc420b')||{}).passed, statsC:(window.__YS.OJ.userStatsOf('wc420c')||{}).passed};`);
     assert(u42b.fetches.length === 1 && u42b.fetches[0].mode === 'class' && u42b.fetches[0].url.includes('420') && u42b.profileFetches === 0,
       '点「更新」只与网站交互一次（1 次班级名单请求，不逐个读学生个人主页） ' + JSON.stringify({fetches:u42b.fetches, profileFetches:u42b.profileFetches}));
-    assert(u42b.cards === 4 && u42b.names.join(',') === '学生丙,学生丁,无账号生,新同学' && u42b.accs[3] === 'OJ:wc420c' && u42b.count === '4' && u42b.sub.includes('4 人') && u42b.title === '学生档案汇总',
-      '更新后汇总弹窗就地重绘：名单新增学生自动进入卡片，人数同步为 4 ' + JSON.stringify({names:u42b.names, count:u42b.count}));
+    assert(u42b.cards === 4 && u42b.names.join(',') === '学生丙,学生丁,无账号生,新同学' && !u42b.hasAcc && u42b.genders[0] === '男' && u42b.genders[1] === '女' && u42b.genders[3] === '未填' && u42b.count === '4' && u42b.sub.includes('4 人') && u42b.title === '学生档案汇总',
+      '更新后汇总弹窗就地重绘：名单新增学生自动进入卡片（姓名行显示性别），人数同步为 4 ' + JSON.stringify({names:u42b.names, genders:u42b.genders, count:u42b.count}));
     assert(u42b.stats[0].join(',') === '1/1|完成作业,1/1|完成题目,200|全站通过题数' && u42b.stats[1].join(',') === '0/1|完成作业,0/1|完成题目,66|全站通过题数' && u42b.stats[2].join(',') === '—|完成作业,—|完成题目,—|全站通过题数' && u42b.stats[3].join(',') === '0/1|完成作业,0/1|完成题目,5|全站通过题数',
       '更新后全站通过题数按班级名单刷新（丙 111→200、丁 22→66、新同学 5），完成作业/题目统计保留 ' + JSON.stringify(u42b.stats));
     assert(u42b.statsA === 200 && u42b.srcA === 'roster' && u42b.statsB === 66 && u42b.statsC === 5,
@@ -2397,6 +2399,14 @@ const server = http.createServer((req, res) => {
     const u42c = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const btn=m.querySelector('[data-upd-profiles]'); return {cards:cards.length, aStat:cards[0]?[...cards[0].querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent).join('|'):'', btnTxt:btn.textContent.trim(), btnDisabled:btn.disabled, toast:document.querySelector('#toast-root').textContent, fetches:window.__clsFetches42.length};`);
     assert(u42c.cards === 4 && u42c.aStat === '1/1|1/1|200' && u42c.btnTxt === '更新' && !u42c.btnDisabled && u42c.toast.includes('更新失败：模拟读取班级名单失败') && u42c.fetches === 2,
       '更新失败时给出失败原因、保留原有汇总数据，按钮恢复可点 ' + JSON.stringify({btn:u42c.btnTxt, toast:u42c.toast, aStat:u42c.aStat}));
+
+    await ev(`window.__userStatFetches=0; window.__statUrls42=[]; window.__profResp42={ok:true, mode:'user_profile', username:'wc420a', passed:321, raw:'card:321'}; document.querySelector('.modal .pf-card [data-pa-cell]').click(); return true;`);
+    await wait(`window.__userStatFetches===1 && document.querySelector('.modal .pf-card [data-pa-cell] [data-pa]')?.textContent === '321'`, '汇总卡片点全站通过题数格手动更新该生', 60);
+    const u42e = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const c0=cards[0].querySelector('[data-pa-cell]'); return {vals:cards.map(c=>{const s=[...c.querySelectorAll('.pf-stat')]; return s[2]?s[2].querySelector('b').textContent:'';}), src:c0.dataset.paSrc, title:c0.title, busy:c0.dataset.busy||'', fetches:window.__userStatFetches, url:window.__statUrls42[0]||'', rec:window.__YS.OJ.userStatsOf('wc420a'), toast:document.querySelector('#toast-root').textContent, noAccLink:!!cards[2].querySelector('.pf-stat-link')};`);
+    assert(u42e.fetches === 1 && /\/user\/4201$/.test(u42e.url) && u42e.vals.join(',') === '321,66,—,5' && u42e.src === 'profile' && u42e.rec.passed === 321 && u42e.rec.source === 'profile' && !u42e.busy && !u42e.noAccLink,
+      '汇总卡片全站通过题数格可手动更新单名学生（与档案页一致）：1 次个人主页请求，仅该生卡片更新为 321，其余不变 ' + JSON.stringify(u42e));
+    assert(u42e.title.includes('来自 OJ 个人主页') && u42e.toast.includes('全站通过题数：321'),
+      '手动更新后该格提示来源为 OJ 个人主页，并 toast 告知更新结果 ' + JSON.stringify({title:u42e.title, toast:u42e.toast}));
 
     await ev(`window.__YS.U.closeModal(); return true;`);
     await sleep(110);

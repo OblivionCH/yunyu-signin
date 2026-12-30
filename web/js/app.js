@@ -638,49 +638,43 @@
         ${hasAcc ? `<div class="perf-info-stats">
             <div class="pi-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
             <div class="pi-stat"><b>${info.hwStat ? info.hwStat.prob : '—'}</b><span>完成题目</span></div>
-            <div class="pi-stat pi-stat-link" data-pa-cell title="全站通过题数来自班级名单「全站 AC」，点击从 OJ 个人主页刷新"><b data-pa>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
+            <div class="pi-stat pi-stat-link" data-pa-cell title="点击从 OJ 个人主页刷新全站通过题数"><b data-pa>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
           </div>
-          <div class="perf-info-note"><span data-pa-note>…</span></div>
           ${info.hwStat ? '' : `<div class="pi-empty pi-empty-line">${U.esc(info.hwNote || '暂无作业统计')}</div>`}`
         : `<div class="pi-empty">${U.esc(info.hwNote || '暂无作业统计')}</div>`}
       </div>`;
   }
   /* 全站通过题数交互：有 OJ 账号时按需读取 OJ 个人主页（内嵌「已通过 N 题」）；
    * 名单有值（主来源）直接显示不联网；名单缺值时每人每天首次查看自动读一次（当日复用缓存，
-   * 自动读取计入请求总闸日预算并串行排队），点格子或「刷新」才强制重读（手动不受预算限制） */
+   * 自动读取计入请求总闸日预算并串行排队），点统计格才强制重读（手动不受预算限制）。
+   * 来源 / 更新时间放在统计格 title 提示里，不再单独占一行说明；失败时 toast 提示原因 */
   function bindPerfInfo(m, st, info) {
     const hasAcc = info.hasAcc;
-    const paNote = m.querySelector('[data-pa-note]');
     const paCell = m.querySelector('.pi-stat-link');
+    const paHint = '点击从 OJ 个人主页刷新全站通过题数';
     let paLoading = false;
-    const paRefreshBtn = () => {
-      if (!paNote) return;
-      const btn = document.createElement('button');
-      btn.type = 'button'; btn.className = 'link-btn sm'; btn.dataset.paRefresh = '1';
-      btn.textContent = '刷新'; btn.onclick = () => loadPa(true);
-      paNote.appendChild(btn);
-    };
     const setPaUi = (us, msg) => {
       const b = m.querySelector('[data-pa]');
-      if (!b || !paNote) return;
+      if (!b || !paCell) return;
       b.textContent = paValue(us);
-      if (msg) { paNote.textContent = msg; return; }
+      if (msg) { paCell.title = msg; return; }
       if (us && us.passed != null) {
         const t = us.passedAt || us.fetchedAt || 0;
         const src = us.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）';
-        paNote.textContent = `全站通过题数${src}${t ? ' · 更新于 ' + shortTime(t) : ''} · `;
-        paRefreshBtn();
+        paCell.dataset.paSrc = us.source === 'profile' ? 'profile' : 'roster';
+        paCell.title = `全站通过题数${src}${t ? ' · 更新于 ' + shortTime(t) : ''} · ${paHint}`;
       } else {
-        paNote.textContent = '全站通过题数暂无缓存，可从 OJ 个人主页读取 · ';
-        paRefreshBtn();
+        paCell.dataset.paSrc = '';
+        paCell.title = `全站通过题数暂无缓存 · ${paHint}`;
       }
     };
     const paErr = (reason, prefix) => {
       const b = m.querySelector('[data-pa]');
-      if (!b || !paNote) return;
+      if (!b || !paCell) return;
       b.textContent = paValue(OJ.userStatsOf(st.ojAccount));
-      paNote.textContent = `${prefix || '全站数据读取失败'}：${reason} · `;
-      paRefreshBtn();
+      const msg = `${prefix || '全站数据读取失败'}：${reason}`;
+      paCell.title = `${msg} · ${paHint}`;
+      U.toast(`${msg} · ${paHint}`);
     };
     function loadPa(force) {
       if (!hasAcc || paLoading) return;
@@ -692,7 +686,7 @@
       }
       paLoading = true;
       const b = m.querySelector('[data-pa]');
-      if (paNote) paNote.textContent = force ? '正在从 OJ 个人主页读取全站通过题数…' : '正在从 OJ 个人主页读取全站通过题数（名单缺全站 AC 时每天首次读取）…';
+      if (paCell) paCell.title = force ? '正在从 OJ 个人主页读取全站通过题数…' : '正在从 OJ 个人主页读取全站通过题数（名单缺全站 AC 时每天首次读取）…';
       if (b) b.textContent = '…';
       OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: !force }).then(r => {
         paLoading = false;
@@ -817,16 +811,23 @@
         const o = report ? report.overall.find(x => x.student.id === st.id) : null;
         const info = stuPerfInfo(st, report ? (o || null) : undefined);
         const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+        const paTitle = st.ojAccount
+          ? ((info.paSeed && info.paSeed.passed != null
+              ? `全站通过题数${info.paSeed.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）'}`
+              : '全站通过题数暂无缓存')
+            + (info.paSeed && info.paSeed.passed != null && (info.paSeed.passedAt || info.paSeed.fetchedAt)
+              ? ' · 更新于 ' + shortTime(info.paSeed.passedAt || info.paSeed.fetchedAt) : '')
+            + ' · 点击从 OJ 个人主页刷新')
+          : '未关联 OJ 账号';
         return `<div class="pf-card" data-id="${U.esc(st.id)}">
         <div class="pf-card-hd">
           <span class="pf-av">${U.esc(initial)}</span>
           <div class="pf-card-t">
             <div class="pf-name-row">
               <b class="pf-name">${U.stuNameHtml(st)}</b>
-              <span class="pf-acc${st.ojAccount ? '' : ' off'}">${st.ojAccount ? 'OJ:' + U.esc(st.ojAccount) : '无 OJ 账号'}</span>
+              <span class="pf-gender">${U.esc(st.gender || '未填')}</span>
             </div>
             <div class="pf-card-base">
-              <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
               <span><i>电话</i><b>${U.esc(info.phoneTxt)}</b></span>
             </div>
           </div>
@@ -834,7 +835,9 @@
         <div class="pf-card-stats">
           <div class="pf-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
           <div class="pf-stat"><b>${info.hwStat ? info.hwStat.prob : '—'}</b><span>完成题目</span></div>
-          <div class="pf-stat"><b>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
+          ${st.ojAccount
+            ? `<button type="button" class="pf-stat pf-stat-link" data-pa-cell data-id="${U.esc(st.id)}" title="${U.esc(paTitle)}"><b data-pa>${paValue(info.paSeed)}</b><span>全站通过题数</span></button>`
+            : '<div class="pf-stat" title="未关联 OJ 账号"><b>—</b><span>全站通过题数</span></div>'}
         </div>
       </div>`;
       }).join('');
@@ -855,6 +858,50 @@
       m.querySelector('[data-close]').onclick = U.closeModal;
       bindShotButton(m.querySelector('[data-shot-profiles]'), () => EX.profilesShot(c.id));
       bindSummaryUpdate(m, c, buildCards);
+      bindSummaryPa(m);
+    });
+  }
+
+  /* 汇总卡片「全站通过题数」：与单人档案一致，点该格手动从 OJ 个人主页刷新该名学生的值（就地更新该格） */
+  function bindSummaryPa(m) {
+    const box = m.querySelector('.pf-sum-list');
+    if (!box) return;
+    box.addEventListener('click', async e => {
+      const cell = e.target.closest('.pf-stat-link[data-pa-cell]');
+      if (!cell || cell.dataset.busy === '1') return;
+      const st = S.students.find(x => x.id === cell.dataset.id);
+      if (!st || !st.ojAccount) return;
+      cell.dataset.busy = '1';
+      const b = cell.querySelector('[data-pa]');
+      const prev = b ? b.textContent : '';
+      const prevTitle = cell.title;
+      if (b) b.textContent = '…';
+      cell.title = '正在从 OJ 个人主页读取全站通过题数…';
+      const reset = () => { if (b) b.textContent = prev; cell.title = prevTitle || '点击从 OJ 个人主页刷新全站通过题数'; };
+      try {
+        const r = await OJ.fetchUserStats(st.ojAccount, { userId: st.ojUserId || '', auto: false });
+        if (!m.isConnected) return;
+        if (r && r.ok) {
+          const val = paValue(r);
+          if (b) b.textContent = val;
+          const t = r.passedAt || r.fetchedAt || Date.now();
+          cell.dataset.paSrc = r.source === 'profile' ? 'profile' : 'roster';
+          cell.title = `全站通过题数${r.source === 'profile' ? '来自 OJ 个人主页' : '来自班级名单（全站 AC 列）'} · 更新于 ${shortTime(t)} · 点击从 OJ 个人主页刷新`;
+          U.toast(`已更新 ${U.stuName(st)} 的全站通过题数：${val}`);
+        } else {
+          reset();
+          U.toast('更新失败：' + ((r && r.reason) || '读取 OJ 个人主页失败'));
+        }
+      } catch (err) {
+        if (!m.isConnected) return;
+        reset();
+        if (err && err.code === 'NEED_LOGIN') {
+          U.toast('需先在 OJ 登录页完成验证，之后回到这里再点一次');
+          try { await OJ.openLogin(); } catch (_) {}
+        } else U.toast('更新失败：' + ((err && err.message) || err));
+      } finally {
+        delete cell.dataset.busy;
+      }
     });
   }
 

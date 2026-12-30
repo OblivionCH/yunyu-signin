@@ -1191,7 +1191,6 @@ window.EX = (() => {
       const passedRec = (st.ojAccount && window.OJ && typeof window.OJ.userStatsOf === 'function') ? window.OJ.userStatsOf(st.ojAccount) : null;
       return {
         name: U.stuName(st), initial: (String(st.name || '').trim() || '学').slice(0, 1),
-        acc: st.ojAccount ? 'OJ:' + st.ojAccount : '未关联 OJ 账号',
         gender: st.gender || '未填', phone: phone(st.phone) || '未填',
         hw: bound ? (o.totalHw ? `${o.doneHw}/${o.totalHw}` : '—') : '—',
         prob: bound ? (o.totalProblems ? `${o.solved}/${o.totalProblems}` : '—') : '—',
@@ -1251,13 +1250,15 @@ window.EX = (() => {
       ctx.fillStyle = '#FFFFFF'; ctx.font = SHOT_FONT(700, 15); ctx.textAlign = 'center';
       ctx.fillText(shotFit(ctx, r.initial, 22), x0 + 28, y0 + 28);
       ctx.textAlign = 'left'; ctx.fillStyle = '#172033'; ctx.font = SHOT_FONT(700, 19);
-      ctx.fillText(shotFit(ctx, r.name, cardW - 50 - 40), x0 + 50, y0 + 21);
+      const nameShown = shotFit(ctx, r.name, cardW - 50 - 52);
+      ctx.fillText(nameShown, x0 + 50, y0 + 22);
+      const nameW = ctx.measureText(nameShown).width;
       ctx.fillStyle = '#7B879B'; ctx.font = SHOT_FONT(400, 13.5);
-      ctx.fillText(shotFit(ctx, r.acc, cardW - 50 - 14), x0 + 50, y0 + 41);
+      ctx.fillText(shotFit(ctx, r.gender, 44), x0 + 50 + nameW + 8, y0 + 23);
       ctx.fillStyle = '#4B5B76'; ctx.font = SHOT_FONT(400, 14.5);
-      ctx.fillText(shotFit(ctx, `性别 ${r.gender} · ${r.phone}`, cardW - 26), x0 + 13, y0 + 61);
+      ctx.fillText(shotFit(ctx, `电话 ${r.phone}`, cardW - 26), x0 + 13, y0 + 48);
       const tiles = [['完成作业', r.hw], ['完成题目', r.prob], ['全站通过题数', r.passed]];
-      const tg = 5, tw = (cardW - 26 - tg * 2) / 3, ty = y0 + 74, th = 38;
+      const tg = 5, tw = (cardW - 26 - tg * 2) / 3, ty = y0 + 68, th = 40;
       tiles.forEach(([lab, val], j) => {
         const tx = x0 + 13 + j * (tw + tg);
         ctx.fillStyle = '#EEF4FF'; shotRoundRect(ctx, tx, ty, tw, th, 8); ctx.fill();
