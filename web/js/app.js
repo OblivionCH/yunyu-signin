@@ -91,7 +91,6 @@
     else if (V.sub === 'students') view.innerHTML = renderStudents();
     else if (V.tab === 'home') view.innerHTML = renderHome();
     else if (V.tab === 'stats') view.innerHTML = renderStats();
-    else if (V.tab === 'export') view.innerHTML = renderExport();
     else if (V.tab === 'settings') view.innerHTML = renderSettings();
     bindView();
     if (V.tab === 'settings' && window.Updater) window.Updater.render();
@@ -834,7 +833,7 @@
       <button class="seg ${tab === 'attendance' ? 'active' : ''}" data-act="stats-tab" data-key="attendance">出勤记录</button>
       <button class="seg ${tab === 'homework' ? 'active' : ''}" data-act="stats-tab" data-key="homework">课堂作业</button>
       <button class="seg ${tab === 'detail' ? 'active' : ''}" data-act="stats-tab" data-key="detail">做题详情</button>
-    </div></div>`;
+    </div><button class="mini-btn stats-exp" data-act="open-export" title="导出 Excel 报表">导出</button></div>`;
     const body = tab === 'homework' ? renderStatsHomework(c, 'homework')
       : tab === 'detail' ? renderStatsHomework(c, 'detail') : renderStatsAttendance(c);
     return `<div class="card stats-panel">${seg}${body}</div>`;
@@ -1418,15 +1417,13 @@
     ['session', '单次课签到表', '选择某一次课次，导出该次课完整签到表']
   ];
   function exCatLabel(key) { const c = EXPORT_CATS.find(x => x[0] === key); return c ? c[1] : '报表'; }
-  function renderExport() {
-    const c = DB.activeClass();
-    if (!c) return '<div class="card empty">请先新建班级</div>';
+  function openExportPanel() {
+    const c = DB.activeClass(); if (!c) return;
     const sessions = S.sessions.filter(s => s.classId === c.id).sort((a, b) => b.date.localeCompare(a.date) || (b.startTime || '').localeCompare(a.startTime || ''));
     const cat = EXPORT_CATS.some(x => x[0] === V.exCat) ? V.exCat : 'all';
     if (!V.exSid && sessions[0]) V.exSid = sessions[0].id;
     const picked = sessions.find(s => s.id === V.exSid) || sessions[0] || null;
-    return `<div class="card">
-      <h3 class="card-t">导出 Excel 报表</h3>
+    U.modal(`<h3>导出 Excel 报表</h3>
       <p class="muted small">报表自动带「授课教师：${U.esc(S.settings.teacherName)}」页眉；先选分类与范围，点底部按钮并确认后才会生成下载。</p>
       <div class="form-grid">
         <div><label class="label">开始日期</label><input class="input" type="date" id="ex-from" value="${V.from}"></div>
@@ -1444,8 +1441,12 @@
           : '<div class="empty">暂无课次，请先点名</div>'}
       </div>` : ''}
       <div class="ex-picked">当前选择：<b>${U.esc(exCatLabel(cat))}</b>${cat === 'session' && picked ? ` · ${U.esc(picked.date + ' ' + picked.course)}` : ''}</div>
-      <button class="btn block" style="margin-top:10px" data-act="ex-download">下载所选报表</button>
-    </div>`;
+      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-act="ex-download">下载所选报表</button></div>`,
+    m => {
+      m.querySelectorAll('[data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); if (VIEW_ACT) VIEW_ACT(el); });
+      const cl = m.querySelector('[data-close]'); if (cl) cl.onclick = U.closeModal;
+      const sel = m.querySelector('#ex-session-id'); if (sel) sel.onchange = e => { V.exSid = e.target.value; openExportPanel(); };
+    });
   }
 
   /* ---------- OJ 多账号凭证 UI（添加 / 切换 / 删除） ---------- */
@@ -2184,7 +2185,8 @@
           }, '解绑');
       }
       else if (a === 'oj-diffs') openOjDiffs(id);
-      else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; render(); }
+      else if (a === 'open-export') openExportPanel();
+      else if (a === 'ex-cat') { V.exCat = el.dataset.key || 'all'; openExportPanel(); }
       else if (a === 'ex-download') {
         const c = DB.activeClass(); if (!c) return;
         const cat = V.exCat || 'all';
@@ -2216,7 +2218,6 @@
       .forEach(el => el.onclick = e => { e.stopPropagation(); act(el); });
     const q = $('#ss-q'); if (q) q.oninput = e => { V.q = e.target.value.trim(); render(); const nq = $('#ss-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     const stuq = $('#stu-q'); if (stuq) stuq.oninput = e => { V.stuQ = e.target.value.trim(); render(); const nq = $('#stu-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
-    const exSel = $('#ex-session-id'); if (exSel) exSel.onchange = e => { V.exSid = e.target.value; render(); };
   }
 
   /* 系统返回键（由 MainActivity 调用）：弹窗 → 子页 → 非首页 tab 回首页；首页需连续按两次才退出 */
