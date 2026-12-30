@@ -2001,6 +2001,75 @@ const server = http.createServer((req, res) => {
     assert(rl.h1 === 1 && rl.h2 === 1 && /限流/.test(rl.blocked) && rl.r2Limit === true && /限流/.test(rl.r2Reason),
       '遇到疑似限流页（429 / 访问过快）立即暂停当天自动同步，后续自动请求不再联网 ' + JSON.stringify(rl));
 
+    console.log('40. 底栏主页面左右滑动切换（防误触：横向滚动区 / 输入框 / 子页面 / 弹窗 / 竖向手势）');
+    const sw40 = await ev(`return (async()=>{
+      const wait=ms=>new Promise(r=>setTimeout(r,ms));
+      const V=window.__YS.V;
+      const touch=(type, target, x, y)=>target.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,composed:true,
+        touches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})],
+        targetTouches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})],
+        changedTouches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})]}));
+      const swipe=(dx,dy,target,hold=60)=>{ const el=target||document.querySelector('#view'); const x0=Math.round(innerWidth*0.6), y0=240;
+        touch('touchstart',el,x0,y0); touch('touchend',el,x0+dx,y0+dy); return wait(hold); };
+      // 回到首页顶层
+      document.querySelector('.nav-item[data-tab="home"]').click(); await wait(300);
+      const r={};
+      // 1) 左滑 首页 -> 统计（带右滑入动画）；动画结束后类移除
+      await swipe(-140,0);
+      r.left1={tab:V.tab, cls:document.querySelector('#view').className};
+      await wait(320);
+      r.clsAfter=document.querySelector('#view').className;
+      // 2) 再左滑 统计 -> 设置；设置页继续左滑不动
+      await swipe(-140,0);
+      r.left2={tab:V.tab, cls:document.querySelector('#view').className};
+      await swipe(-140,0);
+      r.leftEnd=V.tab;
+      // 3) 右滑 设置 -> 统计 -> 首页；首页继续右滑不动
+      await swipe(140,0);
+      r.right1=V.tab;
+      await swipe(140,0);
+      r.right2={tab:V.tab, cls:document.querySelector('#view').className};
+      await swipe(140,0);
+      r.rightEnd=V.tab;
+      // 4) 竖向为主 / 位移过短 不切换
+      await swipe(-80,120); r.vertical=V.tab;
+      await swipe(-30,0); r.short=V.tab;
+      // 5) 起始点在横向滚动容器内不切换
+      const wrap=document.createElement('div'); wrap.style.cssText='width:180px;overflow-x:auto'; const inner=document.createElement('div'); inner.style.cssText='width:600px;height:30px'; wrap.appendChild(inner);
+      document.querySelector('#view').appendChild(wrap); await wait(20);
+      await swipe(-140,0,inner); r.scrollX=V.tab; wrap.remove();
+      // 6) 子页面（学生档案）内不切换
+      V.sub='students'; window.__YS.render(); await wait(300);
+      await swipe(-140,0); r.sub={tab:V.tab, sub:V.sub};
+      V.sub=null; window.__YS.render(); await wait(300);
+      // 7) 设置页输入框上起手不切换（设置页右滑本应回统计）
+      document.querySelector('.nav-item[data-tab="settings"]').click(); await wait(300);
+      const inp=document.querySelector('#se-name');
+      r.input={from:V.tab, hasInput:!!inp}; await swipe(140,0,inp); r.input.after=V.tab;
+      // 8) 弹窗打开时不切换
+      window.__YS.U.confirm('测试','滑动不应穿透',()=>{}); await wait(320);
+      document.querySelector('.nav-item[data-tab="home"]').click();
+      // 弹窗打开时点击底栏（正常应无此路径）；此处仍以首页定位后测试滑动阻断
+      await wait(100);
+      r.modal={tab:V.tab, open:document.getElementById('modal-root').children.length>0};
+      const blocked = r.modal.open ? (await swipe(-140,0), V.tab) : r.modal.tab;
+      r.modal.after=blocked;
+      window.__YS.U.closeModal(); await wait(320);
+      // 9) 点击底栏仍正常切换
+      document.querySelector('.nav-item[data-tab="stats"]').click(); await wait(300); r.clickStats=V.tab;
+      document.querySelector('.nav-item[data-tab="home"]').click(); await wait(300); r.clickHome=V.tab;
+      return r;
+    })()`);
+    assert(sw40.left1.tab === 'stats' && /tab-in-r/.test(sw40.left1.cls) && !/tab-in-/.test(sw40.clsAfter), '首页左滑切到统计，并从右侧滑入、动画后清理类名 ' + JSON.stringify(sw40.left1) + JSON.stringify(sw40.clsAfter));
+    assert(sw40.left2.tab === 'settings' && /tab-in-r/.test(sw40.left2.cls) && sw40.leftEnd === 'settings', '统计左滑切到设置；已在最后一页继续左滑不动作 ' + JSON.stringify(sw40));
+    assert(sw40.right1 === 'stats' && sw40.right2.tab === 'home' && /tab-in-l/.test(sw40.right2.cls) && sw40.rightEnd === 'home', '右滑逐页返回并从左侧滑入；已在首页继续右滑不动作 ' + JSON.stringify(sw40));
+    assert(sw40.vertical === 'home' && sw40.short === 'home', '竖向为主或横向位移不足（<56px）不触发切换 ' + JSON.stringify({v:sw40.vertical,s:sw40.short}));
+    assert(sw40.scrollX === 'home', '起手点在横向滚动容器内时不抢占滑动（保留容器自身横向滚动）');
+    assert(sw40.sub.tab === 'home' && sw40.sub.sub === 'students', '子页面（学生档案）内滑动不切换底栏页面 ' + JSON.stringify(sw40.sub));
+    assert(sw40.input.hasInput && sw40.input.after === 'settings', '输入框上起手滑动不触发切换 ' + JSON.stringify(sw40.input));
+    assert(sw40.modal.open && sw40.modal.after === 'home', '弹窗打开时滑动不穿透切页 ' + JSON.stringify(sw40.modal));
+    assert(sw40.clickStats === 'stats' && sw40.clickHome === 'home', '点击底栏切换行为保持不变');
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

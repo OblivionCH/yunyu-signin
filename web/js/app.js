@@ -2489,8 +2489,77 @@
   }
   window.__ysHandleBack = handleBack;
 
+  /* 底栏三个主页面：点击底栏或左右滑动切换。dir：1 进入右侧页（从右滑入），-1 进入左侧页 */
+  const TAB_ORDER = ['home', 'stats', 'settings'];
+  let tabSlideTimer = 0;
+  function switchTab(tab, dir) {
+    if (!TAB_ORDER.includes(tab)) return;
+    V.tab = tab; V.sub = null; V.q = ''; V.stuQ = '';
+    render();
+    const view = $('#view');
+    if (view && dir) {
+      clearTimeout(tabSlideTimer);
+      view.classList.remove('tab-in-l', 'tab-in-r');
+      void view.offsetWidth;
+      view.classList.add(dir > 0 ? 'tab-in-r' : 'tab-in-l');
+      tabSlideTimer = setTimeout(() => view.classList.remove('tab-in-l', 'tab-in-r'), 260);
+    }
+    if (V.tab === 'stats' && S.settings.ojAutoSync && OJ.isNative()) scheduleStatsSync();
+  }
+
+  /* 左右滑动切换主页面：只在三个主页面顶层生效；横向滚动区（班级条/表格/题号条）、
+   * 输入框、子页面、横屏视图、阅读器、弹窗内不接管；屏幕左右边缘 20px 留给系统返回手势。 */
+  const SWIPE_MIN = 56;      // 最小横向位移
+  const SWIPE_EDGE = 20;     // 边缘保留
+  const SWIPE_MAX_MS = 700;  // 手势最长耗时
+  let swipe = null;
+  function swipeCanScrollX(target) {
+    let el = target;
+    while (el && el !== document.body && el.id !== 'view') {
+      if (el.scrollWidth > el.clientWidth + 4) {
+        const ox = getComputedStyle(el).overflowX;
+        if (ox === 'auto' || ox === 'scroll') return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+  function swipeBlocked(target) {
+    if (!S.settings.teacherName) return true;
+    if (V.sub || V.landscape || V.reader) return true;
+    const mroot = document.getElementById('modal-root');
+    if (mroot && mroot.children.length) return true;
+    if (target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]')) return true;
+    return false;
+  }
+  const viewEl = document.getElementById('view');
+  if (viewEl) {
+    viewEl.addEventListener('touchstart', e => {
+      swipe = null;
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
+      if (swipeBlocked(e.target) || swipeCanScrollX(e.target)) return;
+      swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+    }, { passive: true });
+    viewEl.addEventListener('touchend', e => {
+      const s = swipe; swipe = null;
+      if (!s) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (Date.now() - s.at > SWIPE_MAX_MS) return;
+      const dx = t.clientX - s.x, dy = t.clientY - s.y;
+      if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      if (swipeBlocked(e.target)) return;
+      const ni = TAB_ORDER.indexOf(V.tab) + (dx < 0 ? 1 : -1);
+      if (ni < 0 || ni >= TAB_ORDER.length) return;
+      switchTab(TAB_ORDER[ni], dx < 0 ? 1 : -1);
+    }, { passive: true });
+    viewEl.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+  }
+
   document.addEventListener('click', e => {
-    const nav = e.target.closest('.nav-item'); if (nav) { V.tab = nav.dataset.tab; V.sub = null; V.q = ''; V.stuQ = ''; render(); if (V.tab === 'stats' && S.settings.ojAutoSync && OJ.isNative()) scheduleStatsSync(); return; }
+    const nav = e.target.closest('.nav-item'); if (nav) { switchTab(nav.dataset.tab); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
     if (badge) { if (window.Updater) window.Updater.check(false); return; }
     /* 设置页开关（脱敏联系方式等）：只翻转自身状态，点「保存设置」时统一读取 */
