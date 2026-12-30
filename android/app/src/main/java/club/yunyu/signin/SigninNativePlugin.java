@@ -35,6 +35,13 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /* 应用内升级：多镜像下载 → SHA-256 校验 → 调起系统安装。
  * 镜像仅换线路，APK 校验值与 GitHub Release version.json 一致。
@@ -46,6 +53,65 @@ public class SigninNativePlugin extends Plugin {
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     /* 下载进度（0~99，未在下载为 -1）：供前端轮询兜底，事件回调不可靠时进度条也能照常走 */
     private static volatile int DL_PERCENT = -1;
+    /* 共享盘 WebDAV 请求专用线程池与客户端：支持 PROPFIND / MKCOL 等系统 HttpURLConnection 不允许的方法 */
+    private static final ExecutorService DAV_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final OkHttpClient DAV_CLIENT = new OkHttpClient();
+
+    /* 通用 WebDAV / HTTP 请求（由网页层组装地址与请求头，原生只负责发请求并回传状态码/响应头/响应体）：
+     * 入参：method（GET/PUT/DELETE/PROPFIND/MKCOL）、url、headers（JSON 对象）、bodyB64（可选）、timeoutMs（默认 15000）
+     * 返回：{ status, headers: { etag, lastModified, contentLength }, bodyB64 } */
+    @PluginMethod
+    public void davRequest(PluginCall call) {
+        final String method = call.getString("method", "GET");
+        final String url = call.getString("url", "");
+        final String bodyB64 = call.getString("bodyB64", "");
+        final int timeoutMs = call.getInt("timeoutMs", 15000);
+        final JSObject headers = call.getObject("headers", new JSObject());
+        if (url == null || url.isEmpty()) { call.reject("缺少请求地址"); return; }
+        DAV_EXECUTOR.execute(() -> {
+            Response resp = null;
+            try {
+                Request.Builder rb = new Request.Builder().url(url);
+                if (headers != null) {
+                    java.util.Iterator<String> it = headers.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        String v = headers.optString(k, null);
+                        if (k != null && v != null) rb.header(k, v);
+                    }
+                }
+                RequestBody body = null;
+                if (bodyB64 != null && !bodyB64.isEmpty()) {
+                    byte[] data = Base64.decode(bodyB64, Base64.DEFAULT);
+                    body = RequestBody.create(MediaType.parse("application/octet-stream"), data);
+                }
+                rb.method(method, body);
+                OkHttpClient cli = DAV_CLIENT.newBuilder()
+                        .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                        .build();
+                resp = cli.newCall(rb.build()).execute();
+                ResponseBody rbody = resp.body();
+                byte[] bytes = rbody != null ? rbody.bytes() : new byte[0];
+                JSObject rh = new JSObject();
+                rh.put("etag", resp.header("ETag") == null ? "" : resp.header("ETag"));
+                rh.put("lastModified", resp.header("Last-Modified") == null ? "" : resp.header("Last-Modified"));
+                rh.put("contentLength", resp.header("Content-Length") == null ? "" : resp.header("Content-Length"));
+                JSObject ret = new JSObject();
+                ret.put("status", resp.code());
+                ret.put("headers", rh);
+                ret.put("bodyB64", bytes.length == 0 ? "" : Base64.encodeToString(bytes, Base64.NO_WRAP));
+                call.resolve(ret);
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                call.reject("网络异常：" + msg, e);
+            } finally {
+                if (resp != null) { try { resp.close(); } catch (Exception ignored) {} }
+            }
+        });
+    }
 
     private static class InstallBlockedException extends Exception {
         InstallBlockedException(String msg) { super(msg); }

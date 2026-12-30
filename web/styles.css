@@ -253,7 +253,9 @@ textarea.input{min-height:70px;resize:vertical}
 .stu-row-del:active{background:var(--red-soft)}
 .stu-name{font-size:15px;font-weight:650;line-height:1.3}
 .stu-meta{font-size:11.5px;color:var(--sub);margin-top:1px}
-.page-head{display:flex;align-items:center;justify-content:space-between;margin:2px 2px 10px}
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 2px 10px}
+.page-head>div{min-width:0;flex:1}
+.page-head>.btn{flex:none;white-space:nowrap}
 .page-head h2{font-size:18px;margin:0;display:flex;align-items:baseline;gap:6px;line-height:1.3}
 .page-head .count{font-size:12px;color:var(--sub);font-weight:500}
 .page-sub{font-size:12px;color:var(--sub);margin-top:2px}
@@ -908,3 +910,22 @@ button.pf-stat-link[data-busy="1"]{opacity:.65}
 .shw-hd .grow{min-width:0;display:flex;flex-direction:column}
 .shw-hd .modal-sub{display:block;white-space:normal;line-height:1.45}
 .shw-acts{display:flex;align-items:center;gap:6px;flex:none}
+
+/* ---------- 共享盘：共享班级列表 / 只读视图 / 班级详情共享卡 ---------- */
+.shl-card{padding:0;overflow:hidden}
+.shl-list{display:flex;flex-direction:column}
+.shl-row{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;border:0;border-bottom:1px solid var(--line-soft);background:#fff;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.shl-row:last-child{border-bottom:0}
+.shl-row:active{background:#f5f8fd}
+.shl-ava{flex:none;width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#fff;background:linear-gradient(135deg,#38bdf8 0%,#2563eb 100%)}
+.shl-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.shl-name{font-size:14px;font-weight:700;color:var(--text);line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shl-sub{font-size:11px;color:var(--sub);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shl-go{flex:none;font-size:12px;color:var(--primary);font-weight:600}
+.shv-page-head{align-items:flex-start;gap:8px;flex-wrap:wrap}
+.shv-tag{flex:none;font-size:10.5px;font-weight:650;color:#1d4ed8;background:#e6f0ff;border-radius:6px;padding:1px 6px;line-height:1.6;align-self:center}
+.shv-top-acts{display:flex;align-items:center;gap:6px;flex:none}
+.shv-top-acts .mini-btn:disabled{opacity:.55}
+.cd-share-file{font-size:10.5px;color:var(--sub);word-break:break-all}
+.cd-share-card .cd-card-bd{padding:10px 11px 11px}
+.cd-share-card .cd-acts{margin-top:8px;display:flex;gap:8px;align-items:center}

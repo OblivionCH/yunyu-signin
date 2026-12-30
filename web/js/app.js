@@ -5,7 +5,8 @@
     statsTab: 'attendance', hwSel: '', probSel: '', probClosed: {}, statsMsg: '', statsMsgOk: true, statsBusy: false, statsPct: 0,
     autoSyncing: false,
     detailCompact: (() => { try { return localStorage.getItem('signin_detail_compact') === '1'; } catch (_) { return false; } })(),
-    landscape: false, landscapeNative: false, reader: null, readerFont: 14 };
+    landscape: false, landscapeNative: false, reader: null, readerFont: 14,
+    sharedFile: '', sharedMsg: '', sharedMsgOk: true, sharedBusy: false, shareBusy: false };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -93,6 +94,8 @@
     const view = $('#view');
     if (V.sub === 'session') view.innerHTML = renderSession(V.sid);
     else if (V.sub === 'students') view.innerHTML = renderStudents();
+    else if (V.sub === 'shared-list') view.innerHTML = renderSharedList();
+    else if (V.sub === 'shared-view') view.innerHTML = renderSharedView();
     else if (V.tab === 'home') view.innerHTML = renderHome();
     else if (V.tab === 'stats') view.innerHTML = renderStats();
     else if (V.tab === 'settings') view.innerHTML = renderSettings();
@@ -101,6 +104,7 @@
   }
   function renderClassBar() {
     const bar = $('#class-bar');
+    if (V.sub === 'shared-list' || V.sub === 'shared-view') { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     if (!S.classes.length) { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
     bar.innerHTML = S.classes.map(c => {
@@ -1143,33 +1147,40 @@
 
   /* 课堂出勤：横向为签到日期，格内为当次签到情况；姓名后显示到课汇总「到课次数/总课次」 */
   const ATT_LABEL = { present: '到课', late: '迟到', early: '早退', leave: '请假', absent: '旷课', exempt: '免考勤', unmarked: '未标记', nodata: '—' };
-  function attendanceRows(c) {
-    const stus = DB.classStudents(c.id);
-    const sessions = S.sessions.filter(s => s.classId === c.id && s.status === 'finished')
-      .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+  /* data 传入共享快照的 {students, sessions, attendance} 时按只读数据计算（不读本机库、不含课堂表现均分） */
+  function attendanceRows(c, data) {
+    const stus = data ? data.students : DB.classStudents(c.id);
+    const sessions = data
+      ? data.sessions.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.startTime || '').localeCompare(String(b.startTime || '')))
+      : S.sessions.filter(s => s.classId === c.id && s.status === 'finished').sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+    const attOf = data
+      ? (sid, stuid) => data.attendance.find(a => a.sessionId === sid && a.studentId === stuid) || null
+      : (sid, stuid) => DB.attOf(sid, stuid);
+    const perfOf = data ? (() => null) : (sid, stuid) => DB.perfOf(sid, stuid);
     const rows = stus.map(st => {
       let present = 0, late = 0, leave = 0, absent = 0, unmarked = 0, sum = 0, n = 0;
       const cells = sessions.map(s => {
-        const inRoster = s.rosterSnapshot.includes(st.id);
-        const a = DB.attOf(s.id, st.id);
+        const inRoster = (s.rosterSnapshot || []).includes(st.id);
+        const a = attOf(s.id, st.id);
         const k = inRoster ? (a?.status || 'unmarked') : 'nodata';
         if (k === 'present') present++; else if (k === 'late' || k === 'early') late++; else if (k === 'leave') leave++;
         else if (k === 'absent') absent++; else if (k === 'unmarked') unmarked++;
-        const p = DB.perfOf(s.id, st.id); if (p && p.score !== '' && p.score != null) { sum += Number(p.score) || 0; n++; }
+        const p = perfOf(s.id, st.id); if (p && p.score !== '' && p.score != null) { sum += Number(p.score) || 0; n++; }
         return { s, k };
       });
       const counted = present + late + leave + absent;
       const attended = present + late;   // 到课 = 到课 + 迟到/早退
-      const streak = (() => { let c2 = 0; for (let i = sessions.length - 1; i >= 0; i--) { if (DB.attOf(sessions[i].id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
+      const streak = (() => { let c2 = 0; for (let i = sessions.length - 1; i >= 0; i--) { if (attOf(sessions[i].id, st.id)?.status === 'absent') c2++; else break; } return c2; })();
       return { st, present, late, leave, absent, unmarked, attended, total: sessions.length, cells, rate: counted ? Math.round((present + late) / counted * 100) : null, avg: n ? (sum / n).toFixed(1) : '-', streak };
     });
     return { stus, sessions, rows };
   }
-  function renderAttendanceTable(sessions, rows) {
+  function renderAttendanceTable(sessions, rows, opts = {}) {
+    const profileAct = opts.profileAct || 'att-stu-profile';
     return `<div class="scroll-x"><table class="matrix-table att-matrix">
-      <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(s.date.slice(5))}</span></th>`).join('')}</tr></thead>
+      <thead><tr><th class="mx-name">姓名</th>${sessions.map(s => `<th title="${U.esc(s.date + ' ' + s.course)}"><span class="att-date">${U.esc(String(s.date || '').slice(5))}</span></th>`).join('')}</tr></thead>
       <tbody>${rows.length ? rows.map(x => `<tr>
-        <td class="mx-name"><div class="att-mx-stu"><button type="button" class="att-mx-name att-mx-btn" data-act="att-stu-profile" data-id="${U.esc(x.st.id)}" title="点击查看 ${U.esc(U.stuName(x.st))} 的档案信息">${U.stuNameHtml(x.st)}</button><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}" title="总计 ${x.total} 次课，到课 ${x.attended} 次">${x.attended}/${x.total}</span></div></td>
+        <td class="mx-name"><div class="att-mx-stu"><button type="button" class="att-mx-name att-mx-btn" data-act="${profileAct}" data-id="${U.esc(x.st.id)}" title="点击查看 ${U.esc(U.stuName(x.st))} 的档案信息">${U.stuNameHtml(x.st)}</button><span class="att-mx-sum${x.total && x.attended / x.total < 0.8 ? ' low' : ''}" title="总计 ${x.total} 次课，到课 ${x.attended} 次">${x.attended}/${x.total}</span></div></td>
         ${x.cells.map(cell => `<td><span class="att-cell st-${cell.k}" title="${U.esc(cell.s.date + ' ' + cell.s.course + ' · ' + (ATT_LABEL[cell.k] || ''))}">${U.esc(ATT_LABEL[cell.k] || '—')}</span></td>`).join('')}
       </tr>`).join('') : `<tr><td colspan="${sessions.length + 1}"><div class="empty">暂无学生</div></td></tr>`}</tbody>
     </table></div>
@@ -1207,6 +1218,191 @@
       ${sessions.length ? renderAttendanceTable(sessions, rows)
       : '<div class="empty">还没有已完成的课次；完成一次点名后，这里会按签到日期生成出勤统计。</div>'}
     </div>`;
+  }
+
+  /* ---------- 共享盘：存入当前班 / 共享班级只读查看（坚果云 WebDAV，凭证内置，老师零配置） ---------- */
+  const sharedCfgReady = () => !!(window.SHARE && SHARE.configured());
+  const kbTxt = n => !n ? '' : (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  function sharedListAt() { try { return Number(localStorage.getItem('signin_shared_list_at')) || 0; } catch (_) { return 0; } }
+  function markSharedListAt(ts) { try { localStorage.setItem('signin_shared_list_at', String(ts || 0)); } catch (_) {} }
+
+  async function refreshSharedList(silent) {
+    if (!sharedCfgReady()) { V.sharedMsg = '未配置共享盘凭证，无法读取共享班级'; V.sharedMsgOk = false; render(); return; }
+    V.sharedBusy = true; V.sharedMsg = '正在读取共享盘目录…'; V.sharedMsgOk = true;
+    if (V.sub === 'shared-list') render();
+    try {
+      const list = await SHARE.refreshList();
+      markSharedListAt(Date.now());
+      V.sharedBusy = false;
+      V.sharedMsg = list.length ? '' : '共享盘里暂时还没有班级数据';
+      V.sharedMsgOk = true;
+      if (V.sub === 'shared-list') render();
+      if (!silent) U.toast(list.length ? `共享盘共 ${list.length} 个班级` : '共享盘里还没有班级数据');
+    } catch (e) {
+      V.sharedBusy = false;
+      const msg = SHARE.errText(e);
+      const cached = S.sharedClasses.length ? ' · 显示本机缓存列表' : '';
+      V.sharedMsg = `读取共享盘失败：${msg}${cached}`;
+      V.sharedMsgOk = false;
+      if (V.sub === 'shared-list') render();
+      U.toast('读取共享盘失败：' + msg);
+    }
+  }
+  function renderSharedList() {
+    if (!sharedCfgReady()) return '<div class="card empty">未配置共享盘凭证，无法查看共享班级。</div>';
+    const list = (window.SHARE && SHARE.list()) || [];
+    const at = sharedListAt();
+    const rows = list.map(rec => {
+      const nm = rec.className || (SHARE.splitFile(rec.file).className) || '未命名班级';
+      const init = (String(nm || '').trim() || '共').slice(0, 1);
+      const sub = [rec.teacherName || (SHARE.splitFile(rec.file).teacherName) || '未署名',
+        rec.lastModified ? '更新于 ' + shortTime(rec.lastModified) : '',
+        kbTxt(rec.size), rec.snapshot ? '已缓存' : ''].filter(Boolean).join(' · ');
+      return `<button type="button" class="shl-row" data-act="shared-open" data-file="${U.esc(rec.file)}">
+          <span class="shl-ava">${U.esc(init)}</span>
+          <span class="shl-main"><b class="shl-name">${U.esc(nm)}</b><span class="shl-sub">${U.esc(sub)}</span></span>
+          <span class="shl-go">查看 ›</span>
+        </button>`;
+    }).join('');
+    return `<div class="page-head">
+        <div><h2>共享班级 <span class="count">${list.length} 个</span></h2>
+          <div class="page-sub">团队共享盘（坚果云）· 只读查看其他老师存入的签到表${at ? ' · 列表刷新于 ' + U.esc(shortTime(at)) : ''}</div></div>
+        <button type="button" class="btn sm" data-act="shared-list-refresh" ${V.sharedBusy ? 'disabled' : ''}>${V.sharedBusy ? '读取中…' : '刷新'}</button>
+      </div>
+      ${V.sharedMsg ? `<div class="banner ${V.sharedMsgOk ? 'info' : ''}">${U.esc(V.sharedMsg)}</div>` : ''}
+      <div class="card shl-card">${rows ? `<div class="shl-list">${rows}</div>`
+        : `<div class="empty">${V.sharedBusy ? '正在读取共享盘目录…' : '共享盘里还没有班级数据；任课老师在班级详情里点「存入共享盘」后，这里就会出现该班。'}</div>`}</div>
+      <p class="stats-note">共享内容仅含签到信息（学生档案与出勤记录），不含课堂表现与 OJ 作业数据；只读查看，如需更新请授课老师在其手机重新存入。</p>`;
+  }
+  function renderSharedView() {
+    if (!sharedCfgReady()) return '<div class="card empty">未配置共享盘凭证</div>';
+    const rec = S.sharedClasses.find(x => x.file === V.sharedFile);
+    if (!rec || !rec.snapshot) return `<div class="card empty"><p>该共享班级尚未读取快照</p><button type="button" class="btn sm" data-act="shared-back">返回列表</button></div>`;
+    const snap = rec.snapshot;
+    const data = { students: snap.students, sessions: snap.sessions, attendance: snap.attendance };
+    const { stus, sessions, rows } = attendanceRows({ id: 'shared' }, data);
+    const avgRate = (() => { const r = rows.filter(x => x.rate != null); return r.length ? Math.round(r.reduce((a, b) => a + b.rate, 0) / r.length) : null; })();
+    const warn = rows.filter(x => x.streak >= 2 || (x.rate != null && x.rate < 80));
+    const className = snap.className || rec.className || '共享班级';
+    const teacherName = snap.teacherName || rec.teacherName || '未署名';
+    return `<div class="page-head shv-page-head">
+        <div><h2>${U.esc(className)} <span class="shv-tag">共享 · 只读</span></h2>
+          <div class="page-sub">授课老师：${U.esc(teacherName)} · 数据更新于 ${U.esc(shortTime(snap.updatedAt))} · 第 ${U.esc(snap.rev || rec.rev || 1)} 次存入${rec.fetchedAt ? ' · 本机获取于 ' + U.esc(shortTime(rec.fetchedAt)) : ''}</div></div>
+        <div class="shv-top-acts">
+          <button type="button" class="mini-btn" data-act="shared-refresh" ${V.sharedBusy ? 'disabled' : ''}>${V.sharedBusy ? '刷新中…' : '刷新'}</button>
+          <button type="button" class="mini-btn" data-act="shared-shot" title="截图保存并唤起微信发送">截图</button>
+          <button type="button" class="mini-btn" data-act="shared-back">返回</button>
+        </div>
+      </div>
+      ${V.sharedMsg ? `<div class="banner ${V.sharedMsgOk ? 'info' : ''}">${U.esc(V.sharedMsg)}</div>` : ''}
+      <div class="card stats-panel">
+        <div class="stats-line">
+          <div class="stat-pill s-ok"><b>${avgRate == null ? '-' : avgRate + '%'}</b><span>平均到课率</span></div>
+          <div class="stat-pill s-leave"><b>${sessions.length}</b><span>已完成课次</span></div>
+          <div class="stat-pill s-none"><b>${stus.length}</b><span>学生</span></div>
+          <div class="stat-pill s-absent"><b>${warn.length}</b><span>需关注</span></div>
+        </div>
+        ${warn.length ? `<div class="stats-section"><h3 class="stats-sec-title">重点关注 <small>${warn.length} 人</small></h3>
+          <div class="att-list">${warn.map(x => `<div class="att-row"><div class="att-main"><div class="sum-line"><span class="sum-name">${U.stuNameHtml(x.st)}</span>${x.rate != null ? `<span class="rate ${x.rate < 80 ? 'low' : ''}">${x.rate}%</span>` : ''}${x.streak >= 2 ? `<span class="badge absent">连续缺勤 ${x.streak} 次</span>` : ''}</div><div class="sum-meta">到课 <b>${x.attended}/${x.total}</b> · 迟到/早退 <b>${x.late}</b> · 请假 <b>${x.leave}</b> · 旷课 <b>${x.absent}</b></div></div></div>`).join('')}</div>
+        </div>` : ''}
+        <div class="stats-section">
+          <div class="stats-sec-head"><h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3></div>
+          ${sessions.length ? renderAttendanceTable(sessions, rows, { profileAct: 'shared-stu-profile' }) : '<div class="empty">这份共享快照里还没有已完成的课次。</div>'}
+        </div>
+        <p class="stats-note">共享内容仅含签到信息；点姓名可查看该生的性别与联系方式（不含课堂表现与 OJ 数据）。</p>
+      </div>`;
+  }
+  function openSharedProfile(stuid) {
+    const rec = S.sharedClasses.find(x => x.file === V.sharedFile);
+    const snap = rec && rec.snapshot;
+    const st = snap && (snap.students || []).find(x => x.id === stuid);
+    if (!st) return;
+    const phoneRaw = String(st.phone || '').trim();
+    const phoneTxt = phoneRaw ? (S.settings.maskPhone ? U.maskPhone(phoneRaw) : phoneRaw) : '未填';
+    const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+    const sub = [snap.className, snap.teacherName].filter(Boolean).join(' · ') || '共享班级';
+    U.modal(`<div class="perf-head">
+        <span class="perf-avatar">${U.esc(initial)}</span>
+        <div class="perf-title">
+          <h3>${U.stuNameHtml(st)}</h3>
+          <div class="perf-meta">${U.esc(sub)} · 共享只读</div>
+        </div>
+      </div>
+      <div class="perf-info">
+        <div class="perf-info-base">
+          <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
+          <span><i>联系方式</i><b>${U.esc(phoneTxt)}</b></span>
+        </div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button></div>`, m => {
+      m.querySelector('[data-close]').onclick = U.closeModal;
+    });
+  }
+  async function openSharedFile(file) {
+    if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+    if (V.sharedBusy) return;
+    V.sharedBusy = true; U.toast('正在读取共享班级…');
+    try {
+      const r = await SHARE.open(file);
+      V.sharedBusy = false;
+      V.sharedFile = file;
+      V.sharedMsg = r.stale ? `读取共享盘失败：${SHARE.errText(r.error)} · 显示本机缓存（获取于 ${shortTime(r.rec.fetchedAt)}）` : '';
+      V.sharedMsgOk = !r.stale;
+      V.sub = 'shared-view';
+      render();
+    } catch (e) {
+      V.sharedBusy = false;
+      U.toast('读取失败：' + SHARE.errText(e));
+      if (V.sub === 'shared-list') render();
+    }
+  }
+  async function refreshSharedView() {
+    if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+    if (V.sharedBusy) return;
+    V.sharedBusy = true; V.sharedMsg = '正在刷新共享班级…'; V.sharedMsgOk = true;
+    if (V.sub === 'shared-view') render();
+    try {
+      await SHARE.refreshList();
+      markSharedListAt(Date.now());
+      const r = await SHARE.open(V.sharedFile);
+      V.sharedBusy = false;
+      V.sharedMsg = r.stale ? `读取共享盘失败：${SHARE.errText(r.error)} · 继续显示本机缓存（获取于 ${shortTime(r.rec.fetchedAt)}）`
+        : (r.fromCache ? '' : '已更新为最新数据');
+      V.sharedMsgOk = !r.stale;
+      if (r.fromCache && !r.stale) U.toast('已是最新数据');
+      else if (!r.stale) U.toast('已更新为最新数据');
+      if (V.sub === 'shared-view') render();
+    } catch (e) {
+      V.sharedBusy = false;
+      V.sharedMsg = `刷新失败：${SHARE.errText(e)}` + (S.sharedClasses.some(x => x.file === V.sharedFile && x.snapshot) ? ' · 继续显示本机缓存' : '');
+      V.sharedMsgOk = false;
+      if (V.sub === 'shared-view') render();
+    }
+  }
+  async function doShareStore(classId) {
+    if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+    if (V.shareBusy) return;
+    if (!classId) { U.toast('请先选择班级'); return; }
+    const inModal = !!document.querySelector('.modal .cd-hd');
+    V.shareBusy = true;
+    if (inModal) openClassDetail(); else render();
+    let ok = false, msg = '';
+    try { await SHARE.store(classId); ok = true; }
+    catch (e) { msg = SHARE.errText(e); }
+    V.shareBusy = false;
+    if (ok) U.toast('已存入共享盘 ' + U.nowTime());
+    else U.toast('存入共享盘失败：' + msg);
+    if (inModal) openClassDetail(); else render();
+  }
+  async function doShareStoreAll() {
+    if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+    if (V.shareBusy) return;
+    if (!SHARE.pendingCount()) { U.toast('没有待存入的班级'); return; }
+    V.shareBusy = true; render();
+    const r = await SHARE.storeDirty();
+    V.shareBusy = false; render();
+    if (r.fail) U.toast(`已存入 ${r.ok} 个班级，${r.fail} 个失败：${r.lastError}`);
+    else U.toast(`已存入 ${r.ok} 个班级到共享盘`);
   }
 
   function renderStatsHomework(c, mode) {
@@ -1644,6 +1840,7 @@
     const link = no ? OJ.urlOf.class(no) : '';
     const initial = (String(c.name || '').trim() || '班').slice(0, 1);
     const synced = bind && bind.lastSyncAt ? shortTime(bind.lastSyncAt) : '';
+    const shInfo = (window.SHARE && SHARE.configured()) ? SHARE.info(c.id) : null;
     const logTime = ts => {
       const d = new Date(ts), t = U.today();
       const ds = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -1668,6 +1865,18 @@
       </div>
       ${V.ojMsg ? `<div class="banner cd-banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
       ${no && diffs ? `<div class="cd-diffs-row"><button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button></div>` : ''}
+      ${shInfo ? `<div class="cd-card cd-share-card">
+        <div class="cd-card-hd"><span class="cd-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS.share}</svg></span><b>共享盘</b><span class="badge ${shInfo.stored && !shInfo.dirty ? 'present' : (shInfo.lastError ? 'absent' : '')}">${shInfo.stored ? (shInfo.lastError ? '存入失败' : (shInfo.dirty ? '有未存入的修改' : '已存入')) : '未存入'}</span></div>
+        <div class="cd-card-bd">
+          ${shInfo.lastError ? `<div class="banner cd-banner">${U.esc(shInfo.lastError)}</div>` : ''}
+          <p class="cd-desc">${shInfo.stored
+            ? `上次存入 ${U.esc(shortTime(shInfo.savedAt))}${shInfo.dirty ? ' · 之后本机数据有修改，需再次存入才会同步给其他老师' : ' · 其他老师可在「共享班级」只读查看本班签到表'}${shInfo.file ? `<br><span class="cd-share-file">文件：${U.esc(shInfo.file)}</span>` : ''}`
+            : '存入后其他老师可在「共享班级」只读查看本班签到表（学生档案与出勤记录）；本机数据仍保存在自己手机。'}</p>
+          <div class="cd-acts">
+            <button type="button" class="btn cd-sync-btn" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存入共享盘'}</button>
+          </div>
+        </div>
+      </div>` : ''}
       <div class="cd-card cd-logs-card">
         <details class="set-fold cd-fold"><summary><span>最近同步记录</span><small>${logs.length ? logs.length + ' 条' : '暂无记录'}</small><i class="chev"></i></summary>
           <div class="cd-logs">${logs.length ? logs.map(l => `<div class="cd-log">
@@ -1764,6 +1973,7 @@
       for (const x of S.ojMembers.filter(x => String(x.classNo) === no)) await DB.del('ojMembers', x.key);
     }
     for (const x of S.ojClasses.filter(x => x.localClassId === id)) await DB.del('ojClasses', x.id);
+    if (S.shareState.some(x => x.classId === id)) await DB.del('shareState', id);
     await DB.del('classes', id);
     if (S.ui.activeClassId === id) {
       const next = S.classes[0];
@@ -1948,7 +2158,8 @@
     db: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
     users: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5.5"/><path d="M18 15c2 .8 3 2.2 3 4"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
-    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'
+    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
+    share: '<path d="M12 16V7"/><path d="M8 11l4-4 4 4"/><path d="M20 16.5a4.5 4.5 0 0 1-2.5 4.5h-11A4.5 4.5 0 0 1 4 16.5a4.5 4.5 0 0 1 3.4-4.4"/><path d="M12 16v-5"/>'
   };
   function setCard(id, icon, tone, title, extra, body) {
     return `<div class="card set-card" ${id ? `id="${id}"` : ''}>
@@ -2028,6 +2239,38 @@
         <button class="link-btn" data-act="open-students">打开 ›</button>
       </div>`)}
     <div class="set-group">数据与软件</div>
+    ${(() => {
+      if (!(window.SHARE && SHARE.configured())) {
+        return setCard('share-card', 'share', 'teal', '共享盘', '', `
+          <div class="srow"><div class="srow-main"><div class="srow-t">未配置共享盘凭证</div><div class="srow-s">当前安装包未内置共享盘配置，共享功能不可用；单机点名与统计不受影响，请联系维护者获取新版本</div></div></div>`);
+      }
+      const shInfo = c ? SHARE.info(c.id) : null;
+      const pending = SHARE.pendingCount();
+      const pendingDesc = pending
+        ? `${pending} 个班级有未存入的修改`
+        : (S.classes.length ? '所有已存入班级均为最新' : '还没有班级');
+      return setCard('share-card', 'share', 'teal', '共享盘', '', `
+        <div class="srow">
+          <div class="srow-main"><div class="srow-t">共享盘已连接</div><div class="srow-s">坚果云共享目录 · 老师共用、无需登录；存入后其他老师在「共享班级」只读查看签到表</div></div>
+          <span class="badge present">已配置</span>
+        </div>
+        ${c ? `<div class="srow">
+          <div class="srow-main"><div class="srow-t">存入当前班级</div><div class="srow-s">${U.esc(c.name || '班级')}${shInfo ? (shInfo.stored ? ` · 上次存入 ${U.esc(shortTime(shInfo.savedAt))}${shInfo.dirty ? ' · 有未存入的修改' : ''}` : ' · 尚未存入') : ''}${shInfo && shInfo.lastError ? ` · 上次失败：${U.esc(shInfo.lastError)}` : ''}</div></div>
+          <button class="btn secondary sm" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存入共享盘'}</button>
+        </div>` : ''}
+        <div class="srow">
+          <div class="srow-main"><div class="srow-t">待存入班级</div><div class="srow-s">${U.esc(pendingDesc)}</div></div>
+          <button class="btn secondary sm" data-act="share-store-all" ${pending && !V.shareBusy ? '' : 'disabled'}>${V.shareBusy ? '存入中…' : '全部存入'}</button>
+        </div>
+        <div class="srow">
+          <div class="srow-main"><div class="srow-t">共享班级</div><div class="srow-s">只读查看团队共享盘里其他老师存入的签到表${S.sharedClasses.length ? ' · 本机已缓存 ' + S.sharedClasses.length + ' 个' : ''}</div></div>
+          <button class="link-btn" data-act="open-shared">打开 ›</button>
+        </div>
+        <div class="srow">
+          <div class="srow-main"><div class="srow-t">清空共享缓存</div><div class="srow-s">只删除本机缓存的共享班级，不影响共享盘上的文件</div></div>
+          <button class="link-btn" data-act="share-clear-cache">清空</button>
+        </div>`);
+    })()}
     ${setCard('', 'shield', '', '备份与恢复', '', `
       <div class="srow">
         <div class="srow-main"><div class="srow-t">导出全量备份</div><div class="srow-s">上次备份：${s.lastBackupAt || '从未备份'} · 换机或升级前请先导出</div></div>
@@ -2583,6 +2826,32 @@
       else if (a === 'stu-hw') { openStudentHwDetail(id); }
       else if (a === 'att-stu-profile') { openStudentProfile(id); }
       else if (a === 'att-profiles') { openProfilesSummary(); }
+      else if (a === 'open-shared') {
+        if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+        V.sub = 'shared-list'; V.sharedMsg = ''; V.sharedMsgOk = true; V.sharedBusy = false;
+        render();
+        await refreshSharedList(false);
+      }
+      else if (a === 'shared-list-refresh') { await refreshSharedList(true); }
+      else if (a === 'shared-open') { await openSharedFile(el.dataset.file || ''); }
+      else if (a === 'shared-back') { V.sub = 'shared-list'; V.sharedMsg = ''; V.sharedBusy = false; render(); }
+      else if (a === 'shared-refresh') { await refreshSharedView(); }
+      else if (a === 'shared-shot') {
+        const rec = S.sharedClasses.find(x => x.file === V.sharedFile);
+        if (!rec || !rec.snapshot) { U.toast('请先打开共享班级'); return; }
+        try {
+          const shot = await EX.attendanceShot(null, { snap: rec.snapshot });
+          await saveShotAndWechat(shot);
+        } catch (e) { U.toast('截图失败：' + (e.message || e)); }
+      }
+      else if (a === 'shared-stu-profile') { openSharedProfile(id); }
+      else if (a === 'share-store') { await doShareStore(id || (DB.activeClass() || {}).id); }
+      else if (a === 'share-store-all') { await doShareStoreAll(); }
+      else if (a === 'share-clear-cache') {
+        U.confirm('清空共享缓存', '将删除本机缓存的共享班级数据（不影响共享盘上的文件），下次打开共享班级需重新从共享盘读取。确定继续？', async () => {
+          try { await SHARE.clearCache(); U.toast('共享缓存已清空'); render(); } catch (e) { U.toast('清空失败：' + SHARE.errText(e)); }
+        }, '确认清空');
+      }
       else if (a === 'detail-meta-toggle') {
         V.detailCompact = !V.detailCompact;
         try { localStorage.setItem('signin_detail_compact', V.detailCompact ? '1' : '0'); } catch (_) {}

@@ -6,3 +6,6 @@ dist/
 .tools/
 tools/fixtures/
 .shots/
+
+share.secret.json
+web/share.config.js

@@ -54,6 +54,9 @@ jobs:
           SIGNIN_STORE_PASSWORD: ${{ secrets.SIGNIN_STORE_PASSWORD }}
           SIGNIN_KEY_ALIAS: ${{ secrets.SIGNIN_KEY_ALIAS }}
           SIGNIN_KEY_PASSWORD: ${{ secrets.SIGNIN_KEY_PASSWORD }}
+          SHARE_DAV_USER: ${{ secrets.SHARE_DAV_USER }}
+          SHARE_DAV_PASS: ${{ secrets.SHARE_DAV_PASS }}
+          SHARE_KEY: ${{ secrets.SHARE_KEY }}
         run: |
           chmod +x tools/build-apk.sh
           bash tools/build-apk.sh

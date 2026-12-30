@@ -1,10 +1,12 @@
 window.DB = (() => {
   const NAME = 'yunyu_signin_v1';
-  const VERSION = 4;
+  const VERSION = 5;
   const STORES = ['meta', 'classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
-    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats', 'ojReaderCache'];
+    'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats', 'ojReaderCache',
+    'sharedClasses', 'shareState'];
   const KEYPATH = { meta: 'key', classes: 'id', students: 'id', sessions: 'id', attendance: 'key', performance: 'key', audit: 'id',
-    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojUserStats: 'key', ojReaderCache: 'key' };
+    ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojUserStats: 'key', ojReaderCache: 'key',
+    sharedClasses: 'file', shareState: 'classId' };
   const DATA_STORES = ['classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
     'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats'];
   const DEFAULT_SETTINGS = {
@@ -31,6 +33,7 @@ window.DB = (() => {
     settings: Object.assign({}, DEFAULT_SETTINGS),
     classes: [], students: [], sessions: [], attendance: [], performance: [], audit: [],
     ojClasses: [], ojMembers: [], ojHomeworks: [], ojRanks: [], ojRankHistory: [], ojSyncLogs: [], ojUserStats: [], ojReaderCache: [],
+    sharedClasses: [], shareState: [],
     ui: { activeClassId: '', ojHwId: '' }
   };
 
@@ -71,6 +74,7 @@ window.DB = (() => {
       if (i >= 0) list[i] = obj; else list.push(obj);
     }
     await reqP(tx(store, 'readwrite').put(obj));
+    touchShare(store, obj, null);
   }
   async function del(store, key) {
     const list = state[store];
@@ -80,6 +84,20 @@ window.DB = (() => {
       if (i >= 0) list.splice(i, 1);
     }
     await reqP(tx(store, 'readwrite').delete(key));
+    touchShare(store, null, key);
+  }
+  /* 本地班级数据变动时通知共享模块记录「有未存入的修改」（仅提示，不自动写盘） */
+  function touchShare(store, obj, delKey) {
+    try {
+      if (window.SHARE && typeof window.SHARE.markDirty === 'function') {
+        if (obj) window.SHARE.markDirty(store, obj, null);
+        else if (delKey != null) window.SHARE.markDirty(store, null, delKey);
+      }
+    } catch (_) {}
+  }
+  async function metaOf(key) {
+    const row = await reqP(tx('meta').get(key));
+    return row ? row.value : null;
   }
   async function saveSettings() { await put('meta', { key: 'settings', value: state.settings }); }
   async function saveUi() { await put('meta', { key: 'ui', value: state.ui }); }
@@ -90,6 +108,7 @@ window.DB = (() => {
     for (const s of STORES) await reqP(tx(s, 'readwrite').clear());
     DATA_STORES.forEach(s => { state[s] = []; });
     state.ojReaderCache = [];
+    state.sharedClasses = []; state.shareState = [];
     state.settings = Object.assign({}, DEFAULT_SETTINGS);
     state.ui = { activeClassId: '', ojHwId: '' };
     await saveSettings(); await saveUi();
@@ -119,6 +138,6 @@ window.DB = (() => {
   const attOf = (sid, stuid) => state.attendance.find(a => a.key === sid + ':' + stuid) || null;
   const perfOf = (sid, stuid) => state.performance.find(p => p.key === sid + ':' + stuid) || null;
   const sessionOf = sid => state.sessions.find(s => s.id === sid);
-  return { state, DEFAULT_SETTINGS, load, put, del, saveSettings, saveUi, log, clearAll, importSnapshot, snapshot,
+  return { state, DEFAULT_SETTINGS, load, put, del, saveSettings, saveUi, log, clearAll, importSnapshot, snapshot, metaOf,
            activeClass, classStudents, sessionAttendance, attOf, perfOf, sessionOf };
 })();

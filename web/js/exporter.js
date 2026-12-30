@@ -732,17 +732,25 @@ window.EX = (() => {
   /* ---------- 出勤统计截图（学生 × 签到日期，保存并唤起微信发送） ---------- */
   async function attendanceShot(classId, opts) {
     if (opts && opts.landscape) return attendanceShotWide(classId);
-    const c = DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass());
+    /* opts.snap：共享盘的班级快照（只读出勤统计）也能按同一版式生成截图 */
+    const snap = opts && opts.snap;
+    const c = snap ? { id: 'shared', name: snap.className || '班级' } : (DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass()));
     if (!c) throw new Error('请先选择班级');
-    const stus = DB.classStudents(c.id);
-    const sessions = DB.state.sessions.filter(s => s.classId === c.id && s.status === 'finished')
-      .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+    const shotTeacher = snap ? (snap.teacherName || '') : teacher();
+    const stus = snap ? (snap.students || []) : DB.classStudents(c.id);
+    const sessions = snap
+      ? (snap.sessions || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.startTime || '').localeCompare(String(b.startTime || '')))
+      : DB.state.sessions.filter(s => s.classId === c.id && s.status === 'finished')
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
     if (!sessions.length) throw new Error('还没有已完成的课次');
+    const attOf = snap
+      ? (sid, stuid) => (snap.attendance || []).find(a => a.sessionId === sid && a.studentId === stuid) || null
+      : (sid, stuid) => DB.attOf(sid, stuid);
     const rows = stus.map(st => {
       let att = 0;
       const cells = sessions.map(s => {
-        const inRoster = s.rosterSnapshot.includes(st.id);
-        const a = DB.attOf(s.id, st.id);
+        const inRoster = (s.rosterSnapshot || []).includes(st.id);
+        const a = attOf(s.id, st.id);
         const k = inRoster ? (a && a.status ? a.status : 'unmarked') : 'nodata';
         if (k === 'present' || k === 'late' || k === 'early') att++;
         return k;
@@ -806,7 +814,7 @@ window.EX = (() => {
     const avgAtt = rows.length ? Math.round(totalAtt / (n * rows.length) * 100) : 0;
     ctx.fillStyle = 'rgba(255,255,255,.78)';
     ctx.font = SHOT_FONT(400, 20);
-    ctx.fillText(shotFit(ctx, `已完成 ${n} 次课 · 到课率 ${avgAtt}% · 授课教师：${teacher()}`, CARD_W - 56), CARD_X + 28, PAD + 150);
+    ctx.fillText(shotFit(ctx, `已完成 ${n} 次课 · 到课率 ${avgAtt}% · 授课教师：${shotTeacher}`, CARD_W - 56), CARD_X + 28, PAD + 150);
 
     // 说明行
     ctx.textAlign = 'left';
@@ -887,15 +895,15 @@ window.EX = (() => {
     ctx.strokeStyle = '#E6ECF6'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(CARD_X + 20, footTop); ctx.lineTo(CARD_X + CARD_W - 20, footTop); ctx.stroke();
     ctx.font = SHOT_FONT(500, 20); ctx.fillStyle = '#4B5B76'; ctx.textAlign = 'left';
-    ctx.fillText(shotFit(ctx, `授课教师：${teacher()}`, 300), CARD_X + 22, footTop + 28);
+    ctx.fillText(shotFit(ctx, `授课教师：${shotTeacher}`, 300), CARD_X + 22, footTop + 28);
     ctx.font = SHOT_FONT(400, 19); ctx.fillStyle = '#7B879B'; ctx.textAlign = 'right';
     ctx.fillText(`生成时间：${U.today()} ${U.nowTime()}`, CARD_X + CARD_W - 22, footTop + 28);
     ctx.textAlign = 'center'; ctx.fillStyle = '#A3AEC0'; ctx.font = SHOT_FONT(400, 17);
-    ctx.fillText('云屿签到 · 本图由应用本地生成，数据仅保存在本机', CARD_X + CARD_W / 2, footTop + 62);
+    ctx.fillText(shotFit(ctx, snap ? '云屿签到 · 本图由应用本地生成 · 数据来源：共享盘快照' : '云屿签到 · 本图由应用本地生成，数据仅保存在本机', CARD_W - 48), CARD_X + CARD_W / 2, footTop + 62);
 
     return {
       dataUrl: cv.toDataURL('image/png'),
-      filename: `${U.today()}_${safe(teacher())}_${safe(c.name || '班级')}_出勤统计.png`,
+      filename: `${U.today()}_${safe(shotTeacher)}_${safe(c.name || '班级')}_出勤统计.png`,
       width: W, height: H, sessionCount: n, studentCount: rows.length
     };
   }

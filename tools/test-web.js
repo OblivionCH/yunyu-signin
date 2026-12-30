@@ -14,6 +14,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json' };
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
+  /* 回归测试不读取真实共享盘配置：统一返回空配置，需要测试共享盘时在页面内注入 SHARE_CONFIG 与 mock SHARE.http */
+  if (p === '/share.config.js') {
+    res.writeHead(200, { 'Content-Type': MIME['.js'] });
+    res.end('window.SHARE_CONFIG = null;\n');
+    return;
+  }
   if (p.startsWith('/__fixture/')) {
     const fp = path.join(FIX, path.basename(p));
     if (!fs.existsSync(fp)) { res.writeHead(404); res.end('404'); return; }
@@ -1702,8 +1708,8 @@ const server = http.createServer((req, res) => {
       cards:document.querySelectorAll('.set-card').length, updater:!!document.querySelector('#updater-body'),
       ojAcc:!!document.querySelector('#oj-acc-card'), cache:!!document.querySelector('#oj-cache-card'),
       hasUpdate:document.querySelector('#set-hero-ver')?.classList.contains('has-update')};`);
-    assert(s35.hero && s35.groups === 3 && s35.cards === 6 && s35.icons === 6 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
-      '设置页重排为分组 + 图标徽章卡片布局（检查更新并入「关于与更新」），保留原有功能入口 ' + JSON.stringify(s35));
+    assert(s35.hero && s35.groups === 3 && s35.cards === 7 && s35.icons === 7 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
+      '设置页重排为分组 + 图标徽章卡片布局（检查更新并入「关于与更新」、新增「共享盘」卡），保留原有功能入口 ' + JSON.stringify(s35));
     const s35c = await ev(`return {mode:!!document.querySelector('#se-mode'), more:!!document.querySelector('#se-more'),
       subjectInMore:!!document.querySelector('#se-more #se-subject'), sw:!!document.querySelector('#se-mask.sw'),
       nameRow:!!document.querySelector('#se-name')?.closest('.srow'), adv:!!document.querySelector('#oj-adv'),
@@ -2440,6 +2446,416 @@ const server = http.createServer((req, res) => {
       S.ui.ojClassNo = ac ? String(ac.ojClassNo||'') : '';
       await DB.saveUi();
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.statsTab='attendance';
+      window.__YS.render();
+      return true;
+    })()`);
+    await sleep(160);
+
+    console.log('43. 共享盘数据层：本地加密 / WebDAV 存入改名 / dirty 追踪 / 失败归类 / ETag 只读缓存 / 备份排除');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      window.__prevActive43 = S.ui.activeClassId;
+      const old43 = S.classes.find(x=>x.id==='cls_t43');
+      if (old43) {
+        for (const st of S.students.filter(x=>x.classId==='cls_t43')) await DB.del('students', st.id);
+        for (const se of S.sessions.filter(x=>x.classId==='cls_t43')) await DB.del('sessions', se.id);
+        for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t43'))) await DB.del('attendance', a.key);
+        for (const pf of S.performance.filter(x=>String(x.sessionId).startsWith('ses_t43'))) await DB.del('performance', pf.key);
+        if (S.shareState.some(x=>x.classId==='cls_t43')) await DB.del('shareState','cls_t43');
+        await DB.del('classes','cls_t43');
+      }
+      await DB.put('classes', { id:'cls_t43', name:'测试共享班', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t43a', classId:'cls_t43', name:'学生戊', gender:'男', phone:'13800138021', ojAccount:'wc430a', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t43b', classId:'cls_t43', name:'学生己', gender:'女', phone:'13800138022', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t43c', classId:'cls_t43', name:'退学生', gender:'男', phone:'13900139000', status:'退学', createdAt:Date.now() });
+      await DB.put('sessions', { id:'ses_t43a', classId:'cls_t43', date:'2026-11-01', course:'共享测试课A', startTime:'09:00', status:'finished', finishedAt:1790000000000, rosterSnapshot:['stu_t43a','stu_t43b'], createdAt:Date.now() });
+      await DB.put('sessions', { id:'ses_t43b', classId:'cls_t43', date:'2026-11-03', course:'共享测试课B', startTime:'09:00', status:'finished', finishedAt:1790000100000, rosterSnapshot:['stu_t43a','stu_t43b'], createdAt:Date.now() });
+      await DB.put('sessions', { id:'ses_t43c', classId:'cls_t43', date:'2026-11-05', course:'进行中课', startTime:'09:00', status:'in_progress', rosterSnapshot:['stu_t43a','stu_t43b'], createdAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t43a:stu_t43a', sessionId:'ses_t43a', studentId:'stu_t43a', status:'present', markType:'normal', markedAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t43a:stu_t43b', sessionId:'ses_t43a', studentId:'stu_t43b', status:'late', markType:'late', markedAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'absent', markType:'normal', markedAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t43b:stu_t43b', sessionId:'ses_t43b', studentId:'stu_t43b', status:'present', markType:'normal', markedAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t43c:stu_t43a', sessionId:'ses_t43c', studentId:'stu_t43a', status:'present', markType:'normal', markedAt:Date.now() });
+      await DB.put('performance', { key:'ses_t43a:stu_t43a', sessionId:'ses_t43a', studentId:'stu_t43a', tags:['积极发言'], score:'95', comment:'秘密评语' });
+      S.ui.activeClassId='cls_t43'; await DB.saveUi();
+      /* 共享盘配置与内存 WebDAV mock（不访问真实坚果云） */
+      window.__shareCfg43 = { dav:'https://dav.jianguoyun.com/dav/yunyu-signin/', user:'tester@example.com', pass:'test-pass-abc' };
+      window.SHARE_CONFIG = Object.assign({}, window.__shareCfg43);
+      window.__origShareHttp = window.SHARE.http;
+      window.__dav = { dir:false, files:{}, calls:[], fail:null, seq:0 };
+      const enc43 = new TextEncoder();
+      const b64b = bytes => { let s=''; for (let i=0;i<bytes.length;i++) s+=String.fromCharCode(bytes[i]); return btoa(s); };
+      const unb64 = b64 => { const s=atob(b64||''); const u=new Uint8Array(s.length); for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; };
+      const hrefFor = f => '/dav/yunyu-signin/' + encodeURIComponent(f);
+      window.__davB64 = b64b; window.__davUnb64 = unb64;
+      window.SHARE.http = async o => {
+        window.__dav.calls.push({ method:o.method, url:o.url, headers:Object.assign({},o.headers), bodyLen:o.bodyB64?o.bodyB64.length:0 });
+        const f = window.__dav.fail;
+        if (f && f.method === o.method) { if (f.status === 0) throw new Error('timeout'); return { status:f.status, headers:{}, bodyB64:'' }; }
+        const m = o.method;
+        if (m === 'MKCOL') { const ex = window.__dav.dir; window.__dav.dir = true; return { status: ex?405:201, headers:{}, bodyB64:'' }; }
+        if (m === 'PROPFIND') {
+          if (!window.__dav.dir) return { status:404, headers:{}, bodyB64:'' };
+          const rows = Object.keys(window.__dav.files).map(name => { const r = window.__dav.files[name]; return '<d:response><d:href>'+hrefFor(name)+'</d:href><d:propstat><d:prop><d:getcontentlength>'+r.bytes.length+'</d:getcontentlength><d:getetag>'+r.etag+'</d:getetag><d:getlastmodified>'+r.lastModified+'</d:getlastmodified><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>'; }).join('');
+          const body = '<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/yunyu-signin/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>'+rows+'</d:multistatus>';
+          return { status:207, headers:{}, bodyB64: b64b(enc43.encode(body)) };
+        }
+        const file = decodeURIComponent(o.url.split('/').pop());
+        if (m === 'PUT') { const bytes = unb64(o.bodyB64); const ver = ++window.__dav.seq; window.__dav.files[file] = { bytes, etag:'etag_'+ver, lastModified:new Date(window.__dav.now || Date.now()).toUTCString() }; return { status:201, headers:{ etag:'etag_'+ver }, bodyB64:'' }; }
+        if (m === 'GET') { const rec = window.__dav.files[file]; if (!rec) return { status:404, headers:{}, bodyB64:'' }; return { status:200, headers:{ etag:rec.etag }, bodyB64: b64b(rec.bytes) }; }
+        if (m === 'DELETE') { if (!window.__dav.files[file]) return { status:404, headers:{}, bodyB64:'' }; delete window.__dav.files[file]; return { status:204, headers:{}, bodyB64:'' }; }
+        return { status:500, headers:{}, bodyB64:'' };
+      };
+      window.__mkShared43 = async (name, snap, ageMs) => {
+        const env = await window.SHARE.crypto.encrypt(snap);
+        const bytes = new TextEncoder().encode(JSON.stringify(env));
+        const ver = ++window.__dav.seq;
+        window.__dav.files[name] = { bytes, etag:'etag_'+ver, lastModified:new Date(Date.now()-(ageMs||0)).toUTCString() };
+        return ver;
+      };
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(160);
+    const sh43a = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB;
+      const cfgOk = SH.configured();
+      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState')}; db.close(); res(o); }; });
+      const env = await SH.crypto.encrypt({ kind:'class', hello:'世界', n:1 });
+      const round = await SH.crypto.decrypt(env);
+      let tamper='', wrongKey='';
+      try { await SH.crypto.decrypt(Object.assign({}, env, { ct: env.ct.slice(0,-4)+'AAAA' })); } catch (e) { tamper = e.code + '|' + e.message; }
+      const goodPass = window.SHARE_CONFIG.pass;
+      window.SHARE_CONFIG = Object.assign({}, window.SHARE_CONFIG, { pass: 'another-pass' });
+      try { await SH.crypto.decrypt(env); } catch (e) { wrongKey = e.code; }
+      window.SHARE_CONFIG = Object.assign({}, window.__shareCfg43);
+      const snap = SH.buildSnapshot('cls_t43', 1);
+      return { cfgOk, dbInfo, envKeys:Object.keys(env).sort().join(','), envV:env.v, envAlg:env.alg, ivLen:atob(env.iv).length, ctLen:atob(env.ct).length, round, tamper, wrongKey,
+        snapKind:snap.kind, snapStudents:snap.students.map(s=>s.name), snapSessions:snap.sessions.map(s=>s.id), snapAtt:snap.attendance.length,
+        snapHasPerf:'performance' in snap, snapTxt:JSON.stringify(snap), fileNow:SH.fileNameFor('cls_t43') }; })()`);
+    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 5 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState, '共享盘已配置；IndexedDB 升级到 v5 并新增 sharedClasses / shareState ' + JSON.stringify(sh43a.dbInfo));
+    assert(sh43a.envKeys === 'alg,ct,iv,v' && sh43a.envV === 1 && sh43a.envAlg === 'A256GCM' && sh43a.ivLen === 12 && sh43a.ctLen > 10 && sh43a.round.hello === '世界' && sh43a.round.n === 1, 'AES-GCM 封套 {v,alg,iv,ct} 加解密往返一致（12 字节随机 IV）');
+    assert(sh43a.tamper.includes('DECRYPT') && sh43a.wrongKey === 'DECRYPT', '密文被篡改或密钥不匹配时解密失败并抛出 DECRYPT ' + JSON.stringify({tamper:sh43a.tamper, wrongKey:sh43a.wrongKey}));
+    assert(sh43a.snapKind === 'class' && sh43a.snapStudents.join(',') === '学生戊,学生己' && sh43a.snapSessions.join(',') === 'ses_t43a,ses_t43b' && sh43a.snapAtt === 4 && !sh43a.snapHasPerf && !sh43a.snapTxt.includes('秘密评语') && !sh43a.snapTxt.includes('积极发言'), '快照仅含在读学生 + 已结束课次 + 对应签到，不含退学生 / 进行中课次 / 课堂表现 ' + JSON.stringify({stu:sh43a.snapStudents, ses:sh43a.snapSessions, att:sh43a.snapAtt}));
+    assert(sh43a.fileNow === '测试共享班_张明.dat', '共享文件名 = 班级名_老师名.dat ' + sh43a.fileNow);
+
+    const st43a = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB, S=DB.state;
+      window.__dav.calls=[]; window.__dav.seq=0;
+      const rec1 = await SH.store('cls_t43');
+      const calls1 = window.__dav.calls.map(c=>c.method);
+      const putCall = window.__dav.calls.find(c=>c.method==='PUT');
+      const file = SH.fileNameFor('cls_t43');
+      const recBytes = window.__dav.files[file].bytes;
+      const rawTxt = new TextDecoder().decode(recBytes);
+      const env = JSON.parse(rawTxt);
+      const snap = await SH.crypto.decrypt(env);
+      const cls = S.classes.find(x=>x.id==='cls_t43');
+      const stRec = S.shareState.find(x=>x.classId==='cls_t43');
+      const info1 = SH.info('cls_t43');
+      window.__dav.calls=[];
+      await SH.store('cls_t43');
+      const calls2 = window.__dav.calls.map(c=>c.method);
+      const snap2env = JSON.parse(new TextDecoder().decode(window.__dav.files[file].bytes));
+      const snap2 = await SH.crypto.decrypt(snap2env);
+      return { recRev:rec1.rev, calls1, putAuth:putCall.headers.Authorization, putCt:putCall.headers['Content-Type'], putEnc:putCall.url.endsWith(encodeURIComponent(file)),
+        rawHasPlain:rawTxt.includes('学生戊') || rawTxt.includes('共享测试课A'), envV:env.v, snapClassName:snap.className, snapTeacher:snap.teacherName, snapStu:snap.students.length, snapAtt:snap.attendance.length,
+        shareKey:cls.shareKey, shareFile:cls.shareFile, recSaved:!!stRec.savedAt, recDirty:stRec.dirty, recRev:stRec.rev, infoStored:info1.stored, infoDirty:info1.dirty,
+        calls2, rev2:snap2.rev, savedAtMs:stRec.savedAt }; })()`);
+    assert(st43a.calls1.join(',') === 'MKCOL,PUT' && st43a.recRev === 1, '首次存入：MKCOL 建目录（405 已存在忽略）→ PUT 密文，快照 rev=1 ' + JSON.stringify({calls:st43a.calls1, rev:st43a.recRev}));
+    assert(st43a.putAuth === 'Basic ' + Buffer.from('tester@example.com:test-pass-abc').toString('base64') && st43a.putCt === 'application/octet-stream' && st43a.putEnc, 'PUT 带 Basic 认证头与 octet-stream 类型，中文文件名按段 URL 编码 ' + JSON.stringify({ct:st43a.putCt, enc:st43a.putEnc}));
+    assert(st43a.envV === 1 && !st43a.rawHasPlain && st43a.snapClassName === '测试共享班' && st43a.snapTeacher === '张明' && st43a.snapStu === 2 && st43a.snapAtt === 4, '共享盘上保存的是密文（不含明文姓名 / 课名），解密后与本地快照一致');
+    assert(st43a.shareKey && st43a.shareKey.length === 10 && st43a.shareFile === '测试共享班_张明.dat' && st43a.recSaved && !st43a.recDirty && st43a.infoStored && !st43a.infoDirty, '存入成功后记录 shareKey / shareFile / savedAt，dirty 清除 ' + JSON.stringify({key:st43a.shareKey, file:st43a.shareFile}));
+    assert(st43a.calls2.join(',') === 'PUT' && st43a.rev2 === 2, '再次存入不再 MKCOL，直接覆盖 PUT，rev 递增 ' + JSON.stringify({calls:st43a.calls2, rev:st43a.rev2}));
+
+    /* dirty 追踪：改签到 / 改学生 / 改课次 → 标记有未存入修改；改表现不触发；存入后清除 */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB;
+      await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'present', markType:'normal', markedAt:Date.now() });
+      return true;
+    })()`);
+    await wait(`window.SHARE.info('cls_t43').dirty === true`, '修改签到后标记 dirty', 20);
+    const d43b = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB;
+      const dirty1 = SH.info('cls_t43').dirty;
+      await DB.put('performance', { key:'ses_t43b:stu_t43b', sessionId:'ses_t43b', studentId:'stu_t43b', tags:['走神'], score:'60', comment:'仅表现' });
+      const afterPerf = SH.info('cls_t43').dirty;
+      const st1 = DB.state.shareState.find(x=>x.classId==='cls_t43');
+      await SH.store('cls_t43');
+      const st2 = DB.state.shareState.find(x=>x.classId==='cls_t43');
+      return { dirty1, afterPerf, beforeSaved:st1.savedAt, afterDirty:st2.dirty, afterSaved:st2.savedAt, pending:SH.pendingCount() }; })()`);
+    assert(d43b.dirty1 && d43b.afterPerf && !d43b.afterDirty && d43b.afterSaved >= d43b.beforeSaved && d43b.pending === 0, '本地修改标记「有未存入的修改」，改课堂表现不触发，存入后 dirty 清除、savedAt 更新 ' + JSON.stringify(d43b));
+
+    /* 失败归类：500 / 401 / 超时 → dirty 保留 + lastError；恢复后重试成功 */
+    const f43 = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB;
+      await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'late', markType:'late', markedAt:Date.now() });
+      const out = {};
+      window.__dav.fail = { method:'PUT', status:500 };
+      try { await SH.store('cls_t43'); } catch (e) { out.e500 = e.code + '|' + e.message; }
+      let rec = DB.state.shareState.find(x=>x.classId==='cls_t43');
+      out.dirty500 = rec.dirty; out.err500 = rec.lastError;
+      window.__dav.fail = { method:'PUT', status:401 };
+      try { await SH.store('cls_t43'); } catch (e) { out.e401 = e.code + '|' + e.message; }
+      window.__dav.fail = { method:'PUT', status:0 };
+      try { await SH.store('cls_t43'); } catch (e) { out.eNet = e.code + '|' + e.message; }
+      rec = DB.state.shareState.find(x=>x.classId==='cls_t43');
+      out.dirtyNet = rec.dirty; out.errNet = rec.lastError;
+      window.__dav.fail = { method:'PUT', status:500 };
+      try { await SH.storeDirty(); } catch (e) {}
+      window.__dav.fail = null;
+      const dirtyList = SH.dirtyClasses().map(c=>c.id);
+      const r = await SH.storeDirty();
+      rec = DB.state.shareState.find(x=>x.classId==='cls_t43');
+      out.dirtyList = dirtyList; out.allTotal = r.total; out.allOk = r.ok; out.allFail = r.fail; out.finalDirty = rec.dirty; out.finalErr = rec.lastError;
+      return out; })()`);
+    assert(f43.e500.includes('SERVER') && f43.e500.includes('共享盘服务异常（500）') && f43.dirty500 && f43.err500.includes('共享盘服务异常（500）'), 'PUT 500：提示共享盘服务异常，保留 dirty 与失败原因 ' + JSON.stringify({e:f43.e500, err:f43.err500}));
+    assert(f43.e401.includes('AUTH') && f43.e401.includes('账号或应用密码错误'), 'PUT 401：归类为账号或应用密码错误 ' + f43.e401);
+    assert(f43.eNet.includes('NET') && f43.dirtyNet && f43.errNet.includes('网络异常'), 'PUT 超时/断网：归类为网络异常并保留 dirty ' + JSON.stringify({e:f43.eNet, err:f43.errNet}));
+    assert(f43.dirtyList.join(',') === 'cls_t43' && f43.allTotal === 1 && f43.allOk === 1 && f43.allFail === 0 && !f43.finalDirty && f43.finalErr === '', '「全部存入」串行补推待存入班级，成功后清 dirty 与 lastError ' + JSON.stringify(f43));
+
+    /* 改名：班级改名后存入 → PUT 新文件名 + DELETE 旧文件；再改回原名恢复 */
+    const rn43 = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB;
+      const c = DB.state.classes.find(x=>x.id==='cls_t43');
+      c.name='测试共享班改'; await DB.put('classes', c);
+      const infoDirty = SH.info('cls_t43');
+      window.__dav.calls=[];
+      await SH.store('cls_t43');
+      const calls = window.__dav.calls.map(x=>x.method + ':' + decodeURIComponent(x.url.split('/').pop()));
+      const filesAfter1 = Object.keys(window.__dav.files);
+      c.name='测试共享班'; await DB.put('classes', c);
+      window.__dav.calls=[];
+      await SH.store('cls_t43');
+      const calls2 = window.__dav.calls.map(x=>x.method + ':' + decodeURIComponent(x.url.split('/').pop()));
+      return { renamed:infoDirty.renamed, dirty:infoDirty.dirty, calls, filesAfter1, calls2, files:Object.keys(window.__dav.files), shareFile:DB.state.classes.find(x=>x.id==='cls_t43').shareFile, recDirty:DB.state.shareState.find(x=>x.classId==='cls_t43').dirty }; })()`);
+    assert(rn43.renamed && rn43.dirty && rn43.calls.join(',') === 'PUT:测试共享班改_张明.dat,DELETE:测试共享班_张明.dat' && rn43.filesAfter1.join(',') === '测试共享班改_张明.dat', '班级改名后存入：先 PUT 新文件名，成功后 DELETE 旧文件 ' + JSON.stringify(rn43.calls));
+    assert(rn43.calls2.join(',') === 'PUT:测试共享班_张明.dat,DELETE:测试共享班改_张明.dat' && rn43.files.join(',') === '测试共享班_张明.dat' && rn43.shareFile === '测试共享班_张明.dat' && !rn43.recDirty, '再次改回原班名：旧文件被清理，只保留当前文件 ' + JSON.stringify({files:rn43.files, calls:rn43.calls2}));
+
+    /* PROPFIND 解析 + 列表 + ETag 缓存 / 变更重下 / 失败回退缓存 */
+    const list43 = await ev(`return (async()=>{
+      const SH=window.SHARE, DB=window.__YS.DB;
+      const xml = '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' +
+        '<d:response><d:href>/dav/yunyu-signin/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>' +
+        '<d:response><d:href>/dav/yunyu-signin/%e9%ab%98%e4%ba%8c_%e6%9d%8e%e8%80%81%e5%b8%88.dat</d:href><d:propstat><d:prop><d:getcontentlength>123</d:getcontentlength><d:getetag>"abc"</d:getetag><d:getlastmodified>Wed, 30 Dec 2026 10:00:00 GMT</d:getlastmodified><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>' +
+        '<d:response><d:href>/dav/yunyu-signin/readme.txt</d:href><d:propstat><d:prop><d:getcontentlength>5</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>' +
+        '<d:response><d:href>/dav/yunyu-signin/%e5%ad%90%e7%9b%ae%e5%bd%95/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>' +
+        '</d:multistatus>';
+      const parsed = SH.parsePropfind(xml);
+      window.__dav.calls=[];
+      const list = await SH.refreshList();
+      const pfCall = window.__dav.calls.find(c=>c.method==='PROPFIND');
+      const file = '测试共享班_张明.dat';
+      window.__dav.calls=[];
+      const o1 = await SH.open(file);
+      const gets1 = window.__dav.calls.filter(c=>c.method==='GET').length;
+      window.__dav.calls=[];
+      const o2 = await SH.open(file);
+      const gets2 = window.__dav.calls.filter(c=>c.method==='GET').length;
+      /* 远端更新（etag 变化 + 新快照 rev 9） */
+      const snapOld = o2.rec.snapshot;
+      const snapNew = Object.assign({}, snapOld, { rev:9, updatedAt:Date.now(), attendance:snapOld.attendance.map(a => Object.assign({}, a, { status:'present' })) });
+      await window.__mkShared43(file, snapNew);
+      window.__dav.calls=[];
+      await SH.refreshList();
+      const o3 = await SH.open(file);
+      const gets3 = window.__dav.calls.filter(c=>c.method==='GET').length;
+      /* GET 失败回退缓存 */
+      const snapNew2 = Object.assign({}, snapNew, { rev:10 });
+      await window.__mkShared43(file, snapNew2);
+      await SH.refreshList();
+      window.__dav.fail = { method:'GET', status:500 };
+      const o4 = await SH.open(file);
+      window.__dav.fail = null;
+      return { parsed, listLen:list.length, listFile:list[0].file, listCls:list[0].className, listTeacher:list[0].teacherName, pfDepth:pfCall.headers.Depth, pfAuth:!!pfCall.headers.Authorization,
+        o1Cache:o1.fromCache, o1Rev:o1.rec.snapshot.rev, gets1, o2Cache:o2.fromCache, gets2, o3Cache:o3.fromCache, o3Rev:o3.rec.snapshot.rev, gets3, o4Stale:o4.stale, o4Err:SH.errText(o4.error), o4Rev:o4.rec.snapshot.rev }; })()`);
+    assert(list43.parsed.length === 1 && list43.parsed[0].file === '高二_李老师.dat' && list43.parsed[0].etag === 'abc' && list43.parsed[0].size === 123 && list43.parsed[0].lastModified > 0, 'PROPFIND 解析：中文文件名 percent-encoded 解码、过滤目录与非 .dat、去引号 etag ' + JSON.stringify(list43.parsed));
+    assert(list43.listLen === 1 && list43.listFile === '测试共享班_张明.dat' && list43.listCls === '测试共享班' && list43.listTeacher === '张明' && list43.pfDepth === '1' && list43.pfAuth, '列目录带 Depth:1 与认证头，列表含班名/老师/更新时间/大小 ' + JSON.stringify({list:list43.listFile, cls:list43.listCls, teacher:list43.listTeacher}));
+    assert(!list43.o1Cache && list43.o1Rev >= 1 && list43.gets1 === 1 && list43.o2Cache && list43.gets2 === 0, '首次打开 GET 拉取解密并缓存，ETag 未变再次打开不重下 ' + JSON.stringify({gets1:list43.gets1, gets2:list43.gets2, rev:list43.o1Rev}));
+    assert(!list43.o3Cache && list43.o3Rev === 9 && list43.gets3 === 1, '远端 ETag 变化后重新 GET 并取到新快照 ' + JSON.stringify({rev:list43.o3Rev, gets:list43.gets3}));
+    assert(list43.o4Stale && list43.o4Rev === 9 && list43.o4Err.includes('共享盘服务异常（500）'), 'GET 失败时回退本机缓存快照并带上失败原因 ' + JSON.stringify({stale:list43.o4Stale, rev:list43.o4Rev, err:list43.o4Err}));
+
+    const bk43 = await ev(`return (async()=>{
+      const DB=window.__YS.DB, SH=window.SHARE, S=DB.state;
+      /* 恢复 cls_t43 当前内容到共享盘（后续 UI 组继续用） */
+      await SH.store('cls_t43');
+      const snap = DB.snapshot();
+      const txt = JSON.stringify(snap);
+      return { keys:Object.keys(snap), hasShared:'sharedClasses' in snap, hasState:'shareState' in snap, hasPass:txt.includes('test-pass-abc'), hasUser:txt.includes('tester@example.com'), hasKey:txt.includes('shareState'),
+        clsHasShare:!!(snap.classes.find(x=>x.id==='cls_t43')||{}).shareFile }; })()`);
+    assert(!bk43.hasShared && !bk43.hasState && !bk43.hasPass && !bk43.hasUser && !bk43.hasKey && bk43.clsHasShare, '备份快照不包含 sharedClasses / shareState / 账号 / 密码 / 加密密钥；班级记录保留 shareKey/shareFile ' + JSON.stringify({hasPass:bk43.hasPass, hasUser:bk43.hasUser}));
+
+    console.log('44. 共享盘交互：班级详情存入 / 失败提示 / 设置页全部存入 / 共享班级只读视图 / 档案弹窗 / 截图 / 未配置提示');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, Y=window.__YS;
+      await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'absent', markType:'normal', markedAt:Date.now() });
+      Y.V.tab='home'; Y.V.sub=null; Y.V.statsTab='attendance'; Y.render();
+      return true;
+    })()`);
+    await wait(`window.SHARE.info('cls_t43').dirty === true`, '班级详情打开前已标记未存入修改', 20);
+    await ev(`document.querySelector('#class-bar .chip.active').click(); return true;`);
+    await sleep(120);
+    const cd44a = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); const btn=sc&&sc.querySelector('[data-act="share-store"]'); return {has:!!sc, txt:sc?sc.textContent.replace(/\\s+/g,' '):'', badge:sc?sc.querySelector('badge')?sc.querySelector('badge').textContent:'':'' , badgeTxt:sc?[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(','):'', btnTxt:btn?btn.textContent.trim():'', btnDisabled:btn?btn.disabled:true, noSyncCard:!m.textContent.includes('OJ 同步'), modalTitle:m.querySelector('h3').textContent};`);
+    assert(cd44a.has && cd44a.badgeTxt.includes('有未存入的修改') && cd44a.btnTxt === '存入共享盘' && !cd44a.btnDisabled && cd44a.txt.includes('测试共享班_张明.dat') && cd44a.noSyncCard, '班级详情新增「共享盘」卡：显示有未存入的修改、文件名与「存入共享盘」按钮（OJ 同步卡保持删除） ' + JSON.stringify({badge:cd44a.badgeTxt, btn:cd44a.btnTxt}));
+    if (process.env.SHOT) await takeShot('class-detail-share-card');
+    await ev(`window.__dav.calls=[]; document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
+    await wait(`!window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty && document.querySelector('.modal .cd-share-card') && document.querySelector('.modal .cd-share-card .badge')?.textContent.includes('已存入') && !document.querySelector('.modal .cd-share-card [data-act="share-store"]').disabled`, '班级详情点存入共享盘完成', 50);
+    const cd44b = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); return {calls:window.__dav.calls.map(c=>c.method), txt:sc.textContent.replace(/\\s+/g,' '), toast:document.querySelector('#toast-root').textContent, badge:[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(',')};`);
+    assert(cd44b.calls.join(',') === 'PUT' && cd44b.badge.includes('已存入') && cd44b.txt.includes('上次存入') && cd44b.toast.includes('已存入共享盘'), '点「存入共享盘」只 PUT 密文并就地刷新卡片：显示上次存入时间与已存入 ' + JSON.stringify({calls:cd44b.calls, badge:cd44b.badge, toast:cd44b.toast}));
+
+    /* 失败提示 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB; await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'present', markType:'normal', markedAt:Date.now() }); return true; })()`);
+    await sleep(80);
+    await ev(`window.__dav.fail={method:'PUT',status:500}; window.__YS.U.closeModal(); document.querySelector('#class-bar .chip.active').click(); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('存入共享盘失败：共享盘服务异常（500）') && document.querySelector('.modal .cd-share-card .banner') && !document.querySelector('.modal .cd-share-card [data-act="share-store"]').disabled`, '存入失败提示与失败态', 50);
+    const cd44c = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); return {badge:[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(','), banner:sc.querySelector('.banner')?.textContent||'', btn:sc.querySelector('[data-act="share-store"]').textContent.trim(), dirty:window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty};`);
+    assert(cd44c.badge.includes('存入失败') && cd44c.banner.includes('共享盘服务异常（500）') && cd44c.btn === '存入共享盘' && cd44c.dirty, '存入失败：卡片显示失败原因与状态，保留待存入标记，按钮可重试 ' + JSON.stringify(cd44c));
+    if (process.env.SHOT) await takeShot('class-detail-share-error');
+    await ev(`window.__dav.fail=null; document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .cd-share-card .badge')?.textContent.includes('已存入') && !window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty && !document.querySelector('.modal .cd-share-card .banner')`, '失败后重试成功', 50);
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(80);
+
+    /* 设置页共享盘卡 + 全部存入 */
+    await ev(`window.__YS.V.tab='settings'; window.__YS.V.sub=null; window.__YS.render(); return true;`);
+    await sleep(120);
+    const set44 = await ev(`const card=document.querySelector('#share-card'); const t=card?card.textContent.replace(/\\s+/g,' '):''; return {has:!!card, txt:t, badge:card?[...card.querySelectorAll('.badge')].map(b=>b.textContent).join(','):'', storeBtn:!!card?.querySelector('[data-act="share-store"]'), allBtn:!!card?.querySelector('[data-act="share-store-all"]'), allDisabled:card?.querySelector('[data-act="share-store-all"]')?.disabled, openShared:!!card?.querySelector('[data-act="open-shared"]'), clearCache:!!card?.querySelector('[data-act="share-clear-cache"]')};`);
+    assert(set44.has && set44.txt.includes('共享盘已连接') && set44.badge.includes('已配置') && set44.storeBtn && set44.allBtn && set44.allDisabled && set44.openShared && set44.clearCache, '设置页「共享盘」卡：已连接状态、存入当前班级、全部存入、共享班级入口、清空缓存 ' + JSON.stringify({badge:set44.badge, allDisabled:set44.allDisabled}));
+    await ev(`return (async()=>{ const DB=window.__YS.DB; await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'late', markType:'late', markedAt:Date.now() }); return true; })()`);
+    await sleep(90);
+    await ev(`window.__YS.render(); return true;`);
+    await sleep(80);
+    const pend44 = await ev(`const card=document.querySelector('#share-card'); const b=card.querySelector('[data-act="share-store-all"]'); return {txt:card.textContent.replace(/\\s+/g,' '), disabled:b.disabled, btn:b.textContent.trim()};`);
+    assert(pend44.txt.includes('1 个班级有未存入的修改') && !pend44.disabled && pend44.btn === '全部存入', '有待存入班级时提示数量并启用「全部存入」 ' + JSON.stringify({disabled:pend44.disabled, btn:pend44.btn}));
+    if (process.env.SHOT) { await ev(`document.querySelector('#share-card').scrollIntoView({block:'center'}); return true;`); await sleep(120); await takeShot('settings-share-card'); }
+    await ev(`window.__dav.calls=[]; document.querySelector('#share-card [data-act="share-store-all"]').click(); return true;`);
+    await wait(`document.querySelector('#toast-root').textContent.includes('已存入 1 个班级到共享盘') && document.querySelector('#share-card') && document.querySelector('#share-card [data-act="share-store-all"]').disabled`, '全部存入完成', 50);
+    const all44 = await ev(`const card=document.querySelector('#share-card'); return {calls:window.__dav.calls.map(c=>c.method), txt:card.textContent.replace(/\\s+/g,' '), toast:document.querySelector('#toast-root').textContent, pending:window.SHARE.pendingCount()};`);
+    assert(all44.calls.join(',') === 'PUT' && all44.txt.includes('所有已存入班级均为最新') && all44.pending === 0 && all44.toast.includes('已存入 1 个班级到共享盘'), '「全部存入」串行存入待存入班级并刷新状态 ' + JSON.stringify({calls:all44.calls, toast:all44.toast}));
+
+    /* 另一位老师存入的班级（mock 直接写盘） */
+    const other44 = await ev(`return (async()=>{
+      window.__otherSnap44 = { schema:1, kind:'class', classKey:'otherkey123', className:'高二2班', teacherName:'李老师', subject:'物理', updatedAt:1790000000000, rev:3,
+        students:[{ id:'stu_other1', name:'共享甲', gender:'男', phone:'13800138021', ojAccount:'', note:'' }, { id:'stu_other2', name:'共享乙', gender:'女', phone:'13800138022', ojAccount:'', note:'' }],
+        sessions:[{ id:'ses_other1', date:'2026-11-10', startTime:'09:00', course:'物理课', status:'finished', rosterSnapshot:['stu_other1','stu_other2'] }],
+        attendance:[{ sessionId:'ses_other1', studentId:'stu_other1', status:'present' }, { sessionId:'ses_other1', studentId:'stu_other2', status:'absent' }] };
+      await window.__mkShared43('高二2班_李老师.dat', window.__otherSnap44, 3600000);
+      return true; })()`);
+    await sleep(20);
+    await ev(`window.__dav.calls=[]; document.querySelector('#share-card [data-act="open-shared"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.shl-row').length === 2`, '共享班级列表 2 项', 50);
+    const list44 = await ev(`const rows=[...document.querySelectorAll('.shl-row')]; const calls=window.__dav.calls.slice(); const pf=calls.find(c=>c.method==='PROPFIND'); return {head:document.querySelector('.page-head').textContent.replace(/\\s+/g,' '), files:rows.map(r=>r.dataset.file), names:rows.map(r=>r.querySelector('.shl-name').textContent), subs:rows.map(r=>r.querySelector('.shl-sub').textContent), acts:rows.map(r=>r.dataset.act), pf:!!pf, pfDepth:pf&&pf.headers.Depth, classes:[...document.querySelectorAll('.shl-row')].length};`);
+    assert(list44.files.join(',') === '测试共享班_张明.dat,高二2班_李老师.dat' && list44.names.join(',') === '测试共享班,高二2班' && list44.subs[1].includes('李老师') && list44.acts.every(a=>a==='shared-open') && list44.pf && list44.pfDepth === '1', '共享班级列表按更新时间倒序列出共享盘全部班级（班名 / 老师 / 时间），PROPFIND Depth:1 ' + JSON.stringify({files:list44.files, names:list44.names, sub1:list44.subs[1]}));
+    if (process.env.SHOT) await takeShot('shared-list');
+    await ev(`document.querySelector('.shl-row[data-file="高二2班_李老师.dat"]').click(); return true;`);
+    await wait(`document.querySelector('.shv-page-head') && document.querySelector('.att-matrix tbody tr')`, '打开共享班级只读视图', 60);
+    await sleep(120);
+    const view44 = await ev(`const head=document.querySelector('.shv-page-head'); const panel=document.querySelector('.stats-panel'); const rows=[...document.querySelectorAll('.att-matrix tbody tr')]; const pills=[...document.querySelectorAll('.stats-line .stat-pill')].map(p=>p.querySelector('b').textContent+'|'+p.querySelector('span').textContent); const txt=document.querySelector('#view').textContent; const r=rows[0]; return {headTxt:head.textContent.replace(/\\s+/g,' '), pills, rows:rows.length, rowNames:rows.map(x=>x.querySelector('.att-mx-name').textContent+'|'+x.querySelector('.att-mx-sum').textContent), cells:[...rows[0].querySelectorAll('.att-cell')].map(x=>x.textContent), cells2:[...rows[1].querySelectorAll('.att-cell')].map(x=>x.textContent), nameAct:r.querySelector('.att-mx-name').dataset.act,
+        noEdit: !document.querySelector('[data-act="share-store"]') && !document.querySelector('[data-act="att-profiles"]') && !document.querySelector('[data-act="open-class-detail"]') && !document.querySelector('[data-act="new-student"]'),
+        noTabs: !document.querySelector('.seg-tabs') && !txt.includes('课堂作业') && !txt.includes('做题详情'), hasActs: !!document.querySelector('[data-act="shared-refresh"]') && !!document.querySelector('[data-act="shared-shot"]') && !!document.querySelector('[data-act="shared-back"]'), note: panel.querySelector('.stats-note')?.textContent||'' };`);
+    assert(view44.headTxt.includes('高二2班') && view44.headTxt.includes('共享 · 只读') && view44.headTxt.includes('授课老师：李老师') && view44.pills.join(',') === '50%|平均到课率,1|已完成课次,2|学生,1|需关注', '共享班级只读视图：头部显示班名 / 共享只读 / 授课老师 / 数据更新时间，统计指标按快照计算 ' + JSON.stringify({pills:view44.pills, head:view44.headTxt.slice(0,80)}));
+    assert(view44.rows === 2 && view44.rowNames.join(',') === '共享甲|1/1,共享乙|0/1' && view44.cells.join(',') === '到课' && view44.cells2.join(',') === '旷课' && view44.nameAct === 'shared-stu-profile', '只读出勤统计表按快照渲染学生行与签到状态（可看出勤 1/1、0/1） ' + JSON.stringify({rows:view44.rowNames, cells:view44.cells}));
+    assert(view44.noEdit && view44.noTabs && view44.hasActs && view44.note.includes('共享内容仅含签到信息'), '只读视图无编辑 / 同步 / 汇总入口，无课堂作业与做题详情页签；保留刷新 / 截图 / 返回 ' + JSON.stringify({noEdit:view44.noEdit, noTabs:view44.noTabs}));
+    if (process.env.SHOT) await takeShot('shared-view');
+
+    /* 点姓名 → 仅档案项弹窗（无上课表现、无 OJ 统计、无编辑） */
+    await ev(`document.querySelector('.att-matrix .att-mx-name[data-act="shared-stu-profile"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head')`, '共享只读档案弹窗', 30);
+    const prof44 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const txt=m.textContent; return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, base:pi.querySelector('.perf-info-base').textContent.replace(/\\s+/g,''), hasPerfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(txt), hasEdit:!!m.querySelector('[data-prof-edit]'), hasStats:!!m.querySelector('.pi-stat') || !!m.querySelector('.perf-info-stats'), close:!!m.querySelector('[data-close]')};`);
+    const phoneExpect = await ev(`const S=window.__YS.DB.state.settings; return S.maskPhone ? '138****8021' : '13800138021';`);
+    assert(prof44.title === '共享甲' && prof44.meta.includes('高二2班') && prof44.meta.includes('李老师') && prof44.meta.includes('共享只读') && prof44.base.includes('性别男') && prof44.base.includes(phoneExpect) && prof44.close, '只读视图点姓名：弹出该生档案（姓名 / 班级·老师 / 性别 / 联系方式） ' + JSON.stringify({title:prof44.title, meta:prof44.meta, base:prof44.base}));
+    assert(!prof44.hasPerfCard && !prof44.hasPerf && !prof44.hasEdit && !prof44.hasStats, '共享档案弹窗不含上课表现 / OJ 统计 / 编辑入口');
+    if (process.env.SHOT) await takeShot('shared-profile');
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(80);
+
+    /* 共享视图截图：复用出勤统计版式，保存相册 + 唤起微信 */
+    await ev(`window.__saved44=null; window.__shared44=null; window.__dl=[]; window.Capacitor.Plugins=window.Capacitor.Plugins||{}; window.Capacitor.Plugins.SigninNative={ saveImage: async(o)=>{ window.__saved44=o; return {location:'相册'}; }, shareImage: async(o)=>{ window.__shared44=o; return {ok:true, app:'wechat'}; } }; document.querySelector('[data-act="shared-shot"]').click(); return true;`);
+    await wait(`!!window.__shared44`, '共享班级截图保存并唤起微信', 60);
+    const shot44 = await ev(`const r=await window.__YS.EX.attendanceShot(null,{snap:window.__otherSnap44}); return {save:window.__saved44&&window.__saved44.name, target:window.__shared44&&window.__shared44.target, dl:window.__dl.length, toast:document.querySelector('#toast-root').textContent, w:r.width, h:r.height, fn:r.filename, prefix:r.dataUrl.slice(0,22), sc:r.sessionCount, st:r.studentCount};`);
+    assert(shot44.save && shot44.save.includes('高二2班') && shot44.save.endsWith('_出勤统计.png') && shot44.target === 'wechat' && shot44.dl === 0 && shot44.toast.includes('截图已保存到相册'), '共享班级截图先保存相册再以 target=wechat 唤起微信分享 ' + JSON.stringify({save:shot44.save, target:shot44.target, toast:shot44.toast}));
+    assert(shot44.prefix === 'data:image/png;base64,' && shot44.w === 750 && shot44.h > 300 && shot44.fn.includes('高二2班') && shot44.sc === 1 && shot44.st === 2, '共享截图按出勤统计版式生成 PNG（含班名、1 次课、2 名学生） ' + JSON.stringify({w:shot44.w, h:shot44.h, fn:shot44.fn}));
+    await ev(`delete window.Capacitor.Plugins.SigninNative; return true;`);
+
+    /* ETag 缓存命中 / 远端更新 / GET 失败回退缓存 / 列表离线缓存 */
+    const cache44 = await ev(`return (async()=>{
+      const out = {}; const g = () => window.__dav.calls.filter(c=>c.method==='GET').length;
+      out.getsBefore = g();
+      document.querySelector('[data-act="shared-back"]').click();
+      return true; })()`);
+    await sleep(100);
+    await ev(`window.__dav.calls=[]; document.querySelector('.shl-row[data-file="高二2班_李老师.dat"]').click(); return true;`);
+    await wait(`document.querySelector('.shv-page-head') && document.querySelectorAll('.att-matrix tbody tr').length === 2`, '再次打开共享班级（缓存命中）', 40);
+    const c44a = await ev(`return {gets:window.__dav.calls.filter(c=>c.method==='GET').length, banner:(document.querySelector('#view .banner')||{}).textContent||''};`);
+    assert(c44a.gets === 0 && !c44a.banner, 'ETag 未变化时再次打开直接用本机缓存，不重新 GET ' + JSON.stringify(c44a));
+    /* 远端更新新快照 → 刷新后重新 GET 并更新视图 */
+    await ev(`return (async()=>{
+      const snap = Object.assign({}, window.__otherSnap44, { rev:4, updatedAt:Date.now(), attendance: window.__otherSnap44.attendance.map(a=>a.sessionId==='ses_other1'&&a.studentId==='stu_other2'?Object.assign({},a,{status:'present'}):a) });
+      window.__otherSnap44b = snap;
+      await window.__mkShared43('高二2班_李老师.dat', snap, 0);
+      window.__dav.calls=[];
+      document.querySelector('[data-act="shared-refresh"]').click();
+      return true; })()`);
+    await wait(`document.querySelector('#view .banner') && document.querySelector('#view .banner').textContent.includes('已更新为最新数据') && [...document.querySelectorAll('.att-matrix tbody tr')][1].querySelector('.att-cell').textContent === '到课'`, '共享视图刷新取到远端新数据', 60);
+    const c44b = await ev(`return {gets:window.__dav.calls.filter(c=>c.method==='GET').length, cells2:[...document.querySelectorAll('.att-matrix tbody tr')[1].querySelectorAll('.att-cell')].map(x=>x.textContent), head:document.querySelector('.shv-page-head').textContent.replace(/\\s+/g,' '), toast:document.querySelector('#toast-root').textContent};`);
+    assert(c44b.gets === 1 && c44b.cells2.join(',') === '到课' && c44b.head.includes('第 4 次存入') && c44b.toast.includes('已更新为最新数据'), '点「刷新」重新列目录并在 ETag 变化时 GET 新快照，就地更新统计与数据时间 ' + JSON.stringify({gets:c44b.gets, cells:c44b.cells2}));
+    /* GET 失败回退缓存 */
+    await ev(`return (async()=>{
+      const snap = Object.assign({}, window.__otherSnap44b, { rev:5, students:[].concat(window.__otherSnap44b.students, [{ id:'stu_other3', name:'共享丙', gender:'男', phone:'13800138023', ojAccount:'', note:'' }]) });
+      window.__otherSnap44c = snap;
+      await window.__mkShared43('高二2班_李老师.dat', snap, 0);
+      window.__dav.fail = { method:'GET', status:500 };
+      document.querySelector('[data-act="shared-refresh"]').click();
+      return true; })()`);
+    await wait(`document.querySelector('#view .banner') && document.querySelector('#view .banner').textContent.includes('读取共享盘失败') && document.querySelector('#view .banner').textContent.includes('继续显示本机缓存')`, '刷新 GET 失败回退缓存', 60);
+    const c44c = await ev(`return {rows:document.querySelectorAll('.att-matrix tbody tr').length, banner:document.querySelector('#view .banner').textContent, revTxt:document.querySelector('.shv-page-head').textContent.replace(/\\s+/g,' ')};`);
+    assert(c44c.rows === 2 && c44c.banner.includes('共享盘服务异常（500）') && c44c.banner.includes('继续显示本机缓存'), '刷新时 GET 失败：继续显示本机缓存（2 名学生）并提示失败原因与缓存时间 ' + JSON.stringify({rows:c44c.rows, banner:c44c.banner}));
+    await ev(`window.__dav.fail=null; document.querySelector('[data-act="shared-refresh"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.att-matrix tbody tr').length === 3 && document.querySelector('.shv-page-head').textContent.includes('第 5 次存入')`, '网络恢复后刷新取到最新快照', 60);
+    /* 列表离线缓存 */
+    await ev(`document.querySelector('[data-act="shared-back"]').click(); return true;`);
+    await sleep(120);
+    await ev(`window.__dav.fail={method:'PROPFIND',status:500}; document.querySelector('[data-act="shared-list-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#view .banner') && document.querySelector('#view .banner').textContent.includes('读取共享盘失败') && document.querySelector('#view .banner').textContent.includes('显示本机缓存列表')`, '列目录失败显示缓存列表', 60);
+    const c44d = await ev(`return {rows:document.querySelectorAll('.shl-row').length, banner:document.querySelector('#view .banner').textContent, btn:document.querySelector('[data-act="shared-list-refresh"]').textContent.trim(), disabled:document.querySelector('[data-act="shared-list-refresh"]').disabled};`);
+    assert(c44d.rows === 2 && c44d.banner.includes('共享盘服务异常（500）') && c44d.banner.includes('显示本机缓存列表') && c44d.btn === '刷新' && !c44d.disabled, '列目录失败：显示本机缓存的共享班级列表并提示原因，按钮恢复可点 ' + JSON.stringify({rows:c44d.rows, banner:c44d.banner}));
+    await ev(`window.__dav.fail=null; document.querySelector('[data-act="shared-list-refresh"]').click(); return true;`);
+    await wait(`document.querySelector('#view .banner') === null && document.querySelectorAll('.shl-row').length === 2`, '恢复后刷新列表成功', 50);
+
+    /* 未配置凭证：设置页提示、无入口；班级详情不显示共享卡 */
+    await ev(`window.SHARE_CONFIG = null; window.__YS.V.sub = null; window.__YS.V.tab='settings'; window.__YS.render(); return true;`);
+    await sleep(120);
+    const nc44 = await ev(`const card=document.querySelector('#share-card'); return {txt:card?card.textContent.replace(/\\s+/g,' '):'', store:!!card?.querySelector('[data-act="share-store"]'), all:!!card?.querySelector('[data-act="share-store-all"]'), open:!!card?.querySelector('[data-act="open-shared"]'), clear:!!card?.querySelector('[data-act="share-clear-cache"]')};`);
+    assert(nc44.txt.includes('未配置共享盘凭证') && !nc44.store && !nc44.all && !nc44.open && !nc44.clear, '未配置凭证：设置页共享盘卡仅显示提示，不提供存入 / 全部存入 / 共享班级 / 清缓存入口 ' + JSON.stringify({txt:nc44.txt.slice(0,60)}));
+    await ev(`window.__YS.V.tab='home'; window.__YS.render(); document.querySelector('#class-bar .chip.active').click(); return true;`);
+    await sleep(120);
+    const nc44b = await ev(`const m=document.querySelector('.modal'); return {share:!!m.querySelector('.cd-share-card'), detail:!!m.querySelector('.cd-hd'), hw:!!m.querySelector('.cd-fold')};`);
+    assert(nc44b.detail && nc44b.hw && !nc44b.share, '未配置凭证时班级详情不显示共享盘卡，其余内容正常 ' + JSON.stringify(nc44b));
+    await ev(`window.__YS.U.closeModal(); window.SHARE_CONFIG = Object.assign({}, window.__cfg44Restore || window.__shareCfg43); return true;`);
+
+    /* 清理测试数据 + 恢复状态 */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      if (window.__origShareHttp) window.SHARE.http = window.__origShareHttp;
+      for (const st of S.students.filter(x=>x.classId==='cls_t43')) await DB.del('students', st.id);
+      for (const se of S.sessions.filter(x=>x.classId==='cls_t43')) await DB.del('sessions', se.id);
+      for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t43'))) await DB.del('attendance', a.key);
+      for (const pf of S.performance.filter(x=>String(x.sessionId).startsWith('ses_t43'))) await DB.del('performance', pf.key);
+      for (const lg of S.audit.filter(x=>String(x.detail||'').includes('测试共享班'))) await DB.del('audit', lg.id);
+      if (S.shareState.some(x=>x.classId==='cls_t43')) await DB.del('shareState','cls_t43');
+      await DB.del('classes','cls_t43');
+      for (const r of S.sharedClasses.slice()) await DB.del('sharedClasses', r.file);
+      for (const key of ['shareDir','shareListAt']) { try { if (DB.metaOf) { const cur = await DB.metaOf(key); if (cur) await DB.put('meta', { key, value: key==='shareDir' ? { ready:0 } : 0 }); } } catch(_) {} }
+      S.ui.activeClassId = (window.__prevActive43 && S.classes.some(c=>c.id===window.__prevActive43)) ? window.__prevActive43 : (S.classes[0]?S.classes[0].id:'');
+      const ac = S.classes.find(c=>c.id===S.ui.activeClassId);
+      S.ui.ojClassNo = ac ? String(ac.ojClassNo||'') : '';
+      await DB.saveUi();
+      window.SHARE_CONFIG = null;
+      window.__dav = null;
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sharedFile=''; window.__YS.V.sharedMsg='';
+      try { localStorage.removeItem('signin_shared_list_at'); } catch(_) {}
       window.__YS.render();
       return true;
     })()`);

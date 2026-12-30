@@ -3,9 +3,10 @@
 面向信息学/学科课堂老师的 **Android 单机版课堂签到与学情记录工具**。
 
 - 应用名：云屿签到 ｜ 包名：`club.yunyu.signin`
-- 当前版本：**v2.12.0**（versionCode 23）
-- 形态：Capacitor 7 + 无框架 H5 + 本机 IndexedDB，数据只存在老师自己的手机上
+- 当前版本：**v2.15.12**（versionCode 54）
+- 形态：Capacitor 7 + 无框架 H5 + 本机 IndexedDB，业务数据以本机为唯一可写源
 - OJ 联动：按班级号读取 `st.cpolar.cn`（Liuser's OJ）的班级名单、作业与完成情况，**只读，不写回网站**
+- 团队共享盘：通过坚果云 WebDAV 手动存入 / 只读查看加密的整班签到快照，老师无需登录坚果云
 
 ---
 
@@ -64,6 +65,16 @@
 - 绑定班级号后可拉取学生名单、全部作业与完成情况；名单合并遵循「本机手改姓名优先，未手改跟随网站」，姓名差异可逐项选择「保留本机 / 采用网站」。
 - 站点基址与链接模板可在设置页「OJ 账号」卡的高级项中修改。
 
+### 团队共享盘（坚果云 WebDAV）
+
+- 所有老师 App 共用同一坚果云账号与目录 `https://dav.jianguoyun.com/dav/yunyu-signin/`，凭证在构建时注入 `web/share.config.js`，**老师不登录坚果云**；写入只在老师主动点击时发生，不自动后台同步。
+- 班级详情弹窗「共享盘」卡：显示状态（未存入 / 已存入 / 有未存入的修改 / 存入失败）、上次存入时间、文件名与「存入共享盘」按钮；本地改签到 / 学生 / 课次自动标记待存入（改课堂表现不触发），存入成功清除标记，失败提示原因并保留可重试；班级或老师改名后再次存入自动 PUT 新文件并删除旧文件。
+- 存入内容为**整班 AES-GCM 256 加密快照**（`{v:1,alg:'A256GCM',iv,ct}`，密钥由配置密钥或应用密码经 HKDF 派生），文件名 `<班级名>_<老师名>.dat`；快照只含在读学生、已结束课次与对应签到，**不含课堂表现与 OJ 作业数据**。
+- 设置页「数据与软件」分组「共享盘」卡：显示连接状态，提供「存入当前班级」「全部存入」（串行补推全部待存入班并汇总提示）、「打开共享班级」「清空共享缓存」；未内置凭证时只显示提示，单机功能不受影响。
+- 「共享班级」列表：PROPFIND 列目录，按更新时间倒序显示班名 / 老师 / 时间 / 大小，列目录失败时回退本机缓存列表；点开按 ETag 比对，未变直接读缓存，变化才重新下载解密，下载失败回退旧快照并标注缓存时间。
+- 只读视图：复用出勤统计表显示统计指标、重点关注、出勤统计与姓名档案弹窗（仅姓名 / 班级·老师 / 性别 / 联系方式，按脱敏开关处理），支持「刷新」与「截图」（`_出勤统计.png` 保存相册 + 唤起微信，页脚标注数据来源：共享盘快照）；隐藏所有编辑 / 同步 / 汇总入口与课堂作业、做题详情页签。
+- 传输经原生 `SigninNative.davRequest`（OkHttp，支持 `PROPFIND / MKCOL / PUT / GET / DELETE`），错误按凭证错误 / 404 / 配额限流 / 服务异常 / 网络异常分类提示；`sharedClasses / shareState` 两个缓存 store 不进备份导出。
+
 ### 导出与备份
 
 - Excel（`.xlsx`，带「授课教师」页眉与署名文件名，支持日期范围与联系方式脱敏）：
@@ -88,10 +99,11 @@
 | --- | --- |
 | 壳与打包 | Capacitor 7（`@capacitor/android` / `cli` / `core`），`webDir: web` |
 | 前端 | 原生 HTML / CSS / JavaScript（无框架、无构建步骤），Canvas 生成截图 |
-| 本地数据 | IndexedDB `yunyu_signin_v1`（v3，14 个 store，含题面与代码缓存 `ojReaderCache`）；少量偏好与 OJ 账号凭证存 `localStorage`；OJ 密码存 Android Keystore 加密的 `SharedPreferences` |
+| 本地数据 | IndexedDB `yunyu_signin_v1`（v5，17 个 store，含题面与代码缓存 `ojReaderCache`、共享缓存 `sharedClasses / shareState`）；少量偏好与 OJ 账号凭证存 `localStorage`；OJ 密码存 Android Keystore 加密的 `SharedPreferences` |
 | Excel | SheetJS（`web/vendor/xlsx.full.min.js`） |
-| 原生插件 | `SigninNativePlugin`（版本、安全区、屏幕方向锁、截图保存/分享、APK 下载安装）、`OjBridgePlugin` + `OjWebViewActivity`（OJ 页面抓取、登录、可见原页打开） |
-| 构建 | Android SDK 35 / minSdk 23 / JDK 21，Gradle `assembleRelease` |
+| 加密与共享 | WebCrypto AES-GCM 256 + HKDF-SHA256；坚果云 WebDAV（`SigninNative.davRequest`，OkHttp 3.14.9） |
+| 原生插件 | `SigninNativePlugin`（版本、安全区、屏幕方向锁、截图保存/分享、APK 下载安装、WebDAV 请求）、`OjBridgePlugin` + `OjWebViewActivity`（OJ 页面抓取、登录、可见原页打开） |
+| 构建 | Android SDK 35 / minSdk 23 / JDK 21，Gradle `assembleRelease`；`tools/gen-share-config.mjs` 从本机机密或 CI Secrets 注入共享盘凭证 |
 | 测试 | Node 脚本 `tools/test-web.js`，经 CDP 驱动本机 Chrome 做端到端回归 |
 
 ---
@@ -104,6 +116,7 @@ yunyu-signin/
 │  ├─ index.html
 │  ├─ styles.css                # 全局样式（CSS 变量 + 分区注释）
 │  ├─ updater.config.js         # 应用版本号、GitHub 仓库与内置镜像列表
+│  ├─ share.config.js           # 构建时生成的共享盘凭证（gitignore，不提交）
 │  ├─ img/app-icon.png
 │  ├─ vendor/xlsx.full.min.js
 │  └─ js/
@@ -112,6 +125,7 @@ yunyu-signin/
 │     ├─ oj-parser.js           # OJ 页面 DOM 解析器（班级/作业/题目/排行榜/我的班级/题面/提交记录与代码）
 │     ├─ oj.js                  # OJ 联动：账号凭证、抓取、名单合并、作业快照、统计报告
 │     ├─ exporter.js            # Excel 报表、备份恢复、六张 Canvas 截图
+│     ├─ share.js               # 坚果云 WebDAV：加密快照、存入、列目录、只读缓存
 │     ├─ updater.js             # 检查更新、镜像测速、下载安装
 │     └─ app.js                 # 页面渲染与全部交互
 ├─ android/                     # Capacitor Android 工程（含原生插件）
@@ -121,9 +135,10 @@ yunyu-signin/
 │     ├─ OjBridgePlugin.java
 │     └─ OjWebViewActivity.java
 ├─ tools/
-│  ├─ test-web.js               # 网页端端到端回归测试（42 组）
+│  ├─ test-web.js               # 网页端端到端回归测试（44 组）
+│  ├─ gen-share-config.mjs      # 由本机机密或 CI Secrets 生成 web/share.config.js
 │  ├─ fixtures/                 # OJ 真实页面 HTML 夹具（本地保留，未入库）
-│  ├─ build-apk.sh              # cap sync + gradle assembleRelease
+│  ├─ build-apk.sh              # 生成共享盘凭证 + cap sync + gradle assembleRelease
 │  ├─ bump-version.mjs          # 一键同步版本号并写入发版说明
 │  ├─ release.mjs               # 生成 version.json 与 Release 说明
 │  ├─ publish-mchub.mjs         # 上架到本机云屿软件中心并刷新 jsDelivr 缓存
@@ -154,6 +169,8 @@ SHOT=1 npm run test:web
 # 同步前端到 Android 工程并构建签名 Release APK（输出 dist/yunyu-signin.apk）
 bash tools/build-apk.sh
 ```
+
+共享盘凭证由 `tools/gen-share-config.mjs` 生成：优先读环境变量 `SHARE_DAV_USER` / `SHARE_DAV_PASS` / `SHARE_KEY` / `SHARE_DAV_URL`，否则读本机 `share.secret.json`（均已 gitignore）。缺少凭据时生成 `window.SHARE_CONFIG = null;`，共享功能自动禁用，不影响单机点名与统计。CI 在 GitHub Repository Secrets 中保存 `SHARE_DAV_USER` / `SHARE_DAV_PASS` 并注入构建；回收权限只需在坚果云后台撤销该应用密码并重新发版。
 
 签名信息按优先级读取环境变量（`SIGNIN_STORE_FILE` / `SIGNIN_STORE_PASSWORD` / `SIGNIN_KEY_ALIAS` / `SIGNIN_KEY_PASSWORD`）或本机仓库根目录 `.tools/signing.env`（不入库）。签名证书 SHA-256：
 
@@ -187,12 +204,13 @@ bash tools/build-apk.sh
 
 - 所有班级、学生、签到、课堂表现、OJ 快照数据都保存在本机 IndexedDB；无后台服务器，不上传任何数据。
 - OJ 账号密码经 Android Keystore AES-GCM 加密仅存本机，不写进 WebView `localStorage`、不写进 APK、不参与任何备份或导出；只用于登录页回填，不自动提交登录，验证码与 Cerberus 验证仍由老师人工完成；Cookie 凭证与加密密码可随账号删除一并清除。
+- 共享盘 WebDAV 账号 / 应用密码构建时内置于 APK（团队共用、老师不登录坚果云），不进入 IndexedDB 备份或导出；盘上文件均为 AES-GCM 密文，名字可见班名 / 老师；权限回收由坚果云后台撤销应用密码完成。共享缓存 `sharedClasses / shareState` 只存本机，不进备份。
 - OJ 数据仅只读抓取；软件内修改学生姓名只影响本机副本，不回写网站。
 - 联系方式默认脱敏显示，导出时可选择是否脱敏。
 
 ## 已知限制
 
-- OJ 相关功能（登录、拉取班级/作业/完成情况）只在 APK 内可用；浏览器打开网页版仅用于查看已有本机数据与界面调试。
+- OJ 相关功能（登录、拉取班级/作业/完成情况）与团队共享盘（WebDAV 读写）只在 APK 内可用；浏览器打开网页版仅用于查看已有本机数据与界面调试，共享盘会提示需在 APK 内使用。
 - 网站域名变化时需在「设置 → 高级：站点与链接模板」中更新基址；OJ 页面结构变化时需同步调整 `web/js/oj-parser.js`。
 - 应用内安装依赖系统「允许安装未知应用」权限；部分厂商系统还可能要求关闭安全拦截或允许自安装。
-- 单机数据不自动同步，换机或清理数据前请先导出 `.yunyusignin` 备份。
+- 单机数据不自动同步，换机或清理数据前请先导出 `.yunyusignin` 备份；团队共享盘也只在老师主动点「存入共享盘」时写入，换机 / 清数据不会自动恢复共享盘上的文件。
