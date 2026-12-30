@@ -890,3 +890,4 @@ button.att-mx-name.att-mx-btn:active{opacity:.65}
 .pf-stat span{font-size:10px;color:var(--sub);line-height:1.3;white-space:nowrap}
 .shw-hd .grow{min-width:0;display:flex;flex-direction:column}
 .shw-hd .modal-sub{display:block;white-space:normal;line-height:1.45}
+.shw-acts{display:flex;align-items:center;gap:6px;flex:none}

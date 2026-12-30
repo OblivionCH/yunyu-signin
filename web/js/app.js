@@ -803,18 +803,21 @@
     });
   }
 
-  /* 出勤统计「汇总」：全体学生档案弹窗（与点姓名显示相同档案项），右上角可截图保存并分享到微信 */
+  /* 出勤统计「汇总」：全体学生档案弹窗（与点姓名显示相同档案项）。
+   * 右上角：「更新」与网站交互一次（读取 OJ 班级名单，刷新全班学生的全站通过题数与名单）、
+   * 「截图」保存相册并分享到微信 */
   function openProfilesSummary() {
     const c = DB.activeClass();
     if (!c) return;
-    const stus = DB.classStudents(c.id);
-    let report = null;
-    if (c.ojClassNo) { try { report = OJ.homeworkReport(String(c.ojClassNo), c.id); } catch (_) { report = null; } }
-    const cards = stus.map(st => {
-      const o = report ? report.overall.find(x => x.student.id === st.id) : null;
-      const info = stuPerfInfo(st, report ? (o || null) : undefined);
-      const initial = (String(st.name || '').trim() || '学').slice(0, 1);
-      return `<div class="pf-card" data-id="${U.esc(st.id)}">
+    const buildCards = () => {
+      const list = DB.classStudents(c.id);
+      let report = null;
+      if (c.ojClassNo) { try { report = OJ.homeworkReport(String(c.ojClassNo), c.id); } catch (_) { report = null; } }
+      const cards = list.map(st => {
+        const o = report ? report.overall.find(x => x.student.id === st.id) : null;
+        const info = stuPerfInfo(st, report ? (o || null) : undefined);
+        const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+        return `<div class="pf-card" data-id="${U.esc(st.id)}">
         <div class="pf-card-hd">
           <span class="pf-av">${U.esc(initial)}</span>
           <div class="pf-card-t">
@@ -832,19 +835,65 @@
           <div class="pf-stat"><b>${paValue(info.paSeed)}</b><span>全站通过题数</span></div>
         </div>
       </div>`;
-    }).join('');
+      }).join('');
+      return { stus: list, html: cards || '<div class="empty">暂无学生</div>' };
+    };
+    const first = buildCards();
+    const stus = first.stus;
+    const canUpd = !!c.ojClassNo && stus.length > 0;
     U.modal(`<div class="modal-hd shw-hd">
         <div class="grow">
           <h3>学生档案汇总</h3>
-          <div class="modal-sub">${U.esc(c.name || '班级')} · ${stus.length} 人 · 与签到页点姓名显示相同档案项（不含上课表现）</div>
+          <div class="modal-sub">${U.esc(c.name || '班级')} · <span data-prof-count>${stus.length}</span> 人 · 与签到页点姓名显示相同档案项（不含上课表现）</div>
         </div>
-        ${stus.length ? '<button type="button" class="modal-shot-btn" data-shot-profiles title="截图保存并唤起微信分享">截图</button>' : ''}
+        ${stus.length ? `<div class="shw-acts">${canUpd ? '<button type="button" class="modal-shot-btn" data-upd-profiles title="从 OJ 班级名单重新读取全班学生的汇总信息（1 次联网）">更新</button>' : ''}<button type="button" class="modal-shot-btn" data-shot-profiles title="截图保存并唤起微信分享">截图</button></div>` : ''}
       </div>
-      <div class="pf-sum-list">${cards || '<div class="empty">暂无学生</div>'}</div>
+      <div class="pf-sum-list">${first.html}</div>
       <div class="modal-foot"><button type="button" class="btn" data-close>关闭</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
       bindShotButton(m.querySelector('[data-shot-profiles]'), () => EX.profilesShot(c.id));
+      bindSummaryUpdate(m, c, buildCards);
     });
+  }
+
+  /* 汇总弹窗「更新」：只与网站交互一次——读取 OJ 班级名单（1 次请求），applyMembers 把名单里
+   * 每名学生的「全站 AC」写入全站通过题数并同步姓名 / 新增成员；完成后就地重绘卡片，不关闭弹窗 */
+  function bindSummaryUpdate(m, c, buildCards) {
+    const btn = m.querySelector('[data-upd-profiles]');
+    if (!btn) return;
+    btn.onclick = async () => {
+      if (btn.disabled) return;
+      if (!OJ.isNative()) { U.toast('当前是浏览器预览，实际更新需在 APK 内登录 OJ 后使用'); return; }
+      const no = String(c.ojClassNo || '').trim();
+      if (!no || !/^\d+$/.test(no)) { U.toast('当前班级未关联 OJ 班号，无法更新'); return; }
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = '更新中…';
+      let ok = false;
+      try {
+        const r = await OJ.syncClass(no, { localClassId: c.id, membersOnly: true });
+        if (!m.isConnected) return;
+        if (!r || !r.ok) { U.toast('更新失败：' + ((r && r.reason) || '读取 OJ 班级名单失败')); return; }
+        const now = buildCards();
+        const box = m.querySelector('.pf-sum-list');
+        if (box) box.innerHTML = now.html;
+        const cnt = m.querySelector('[data-prof-count]');
+        if (cnt) cnt.textContent = String(now.stus.length);
+        const ms = r.memberStat || {};
+        U.toast(`已更新 ${now.stus.length} 名学生的汇总信息（全站通过题数按 OJ 班级名单刷新）`
+          + (ms.added ? `，新增 ${ms.added} 人` : '')
+          + (ms.siteNameUpdated ? `，按网站更新姓名 ${ms.siteNameUpdated} 人` : ''));
+        ok = true;
+      } catch (e) {
+        if (!m.isConnected) return;
+        if (e && e.code === 'NEED_LOGIN') {
+          U.toast('需先在 OJ 登录页完成验证，之后回到这里再点「更新」');
+          try { await OJ.openLogin(); } catch (_) {}
+        } else U.toast('更新失败：' + ((e && e.message) || e));
+      } finally {
+        if (m.isConnected) { btn.disabled = false; btn.textContent = label; }
+      }
+      if (ok) { try { render(); } catch (_) {} }
+    };
   }
 
   /* 全选：把所有未标记的学生记为到课（已标记请假/旷课/迟到等异常状态的不变） */

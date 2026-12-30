@@ -2300,6 +2300,122 @@ const server = http.createServer((req, res) => {
     })()`);
     await sleep(160);
 
+    console.log('42. 学生档案汇总「更新」按钮：一次联网刷新全班汇总信息');
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      window.__prevActive42 = S.ui.activeClassId;
+      const old42c = S.classes.find(x=>x.id==='cls_t42');
+      if (old42c) {
+        for (const st of S.students.filter(x=>x.classId==='cls_t42')) await DB.del('students', st.id);
+        for (const se of S.sessions.filter(x=>x.classId==='cls_t42')) await DB.del('sessions', se.id);
+        for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t42'))) await DB.del('attendance', a.key);
+        for (const h of S.ojHomeworks.filter(x=>x.classNo==='420')) await DB.del('ojHomeworks', h.id);
+        for (const r of S.ojRanks.filter(x=>x.classNo==='420')) await DB.del('ojRanks', r.key);
+        for (const mb of S.ojMembers.filter(x=>x.classNo==='420')) await DB.del('ojMembers', mb.key);
+        if (S.ojClasses.some(x=>x.id==='420')) await DB.del('ojClasses','420');
+        await DB.del('classes','cls_t42');
+      }
+      for (const k of ['wc420a','wc420b','wc420c']) if (S.ojUserStats.some(x=>x.key===k)) await DB.del('ojUserStats', k);
+      await DB.put('classes', { id:'cls_t42', name:'测试更新班', ojClassNo:'420', createdAt:Date.now() });
+      await DB.put('ojClasses', { id:'420', alias:'测试更新班', className:'测试更新班', localClassId:'cls_t42', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t42a', classId:'cls_t42', name:'学生丙', gender:'男', phone:'13800138011', ojAccount:'wc420a', ojUserId:'4201', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t42b', classId:'cls_t42', name:'学生丁', gender:'女', phone:'13800138012', ojAccount:'wc420b', ojUserId:'4202', status:'在读', createdAt:Date.now() });
+      await DB.put('students', { id:'stu_t42c', classId:'cls_t42', name:'无账号生', status:'在读', createdAt:Date.now() });
+      await DB.put('ojMembers', { key:'420:wc420a', classNo:'420', memberKey:'420:wc420a', ojUsername:'wc420a', userId:'4201', name:'学生丙', ac:'111', syncedAt:1800000000000 });
+      await DB.put('ojMembers', { key:'420:wc420b', classNo:'420', memberKey:'420:wc420b', ojUsername:'wc420b', userId:'4202', name:'学生丁', ac:'22', syncedAt:1800000000000 });
+      await DB.put('ojHomeworks', { id:'4201', hwId:'4201', classNo:'420', name:'11.20 测试作业', startTime:'2026-11-20 10:00:00', endTime:'2026-11-27 10:00:00', desc:'', problems:[{index:'1',label:'A',short:'A',title:'更新测试题',probId:'1'}], problemsFetchedAt:1800000000000, ranksSyncedAt:1800000000000, ranksCheckedAt:1800000000000, ranksSig:'t42a' });
+      await DB.put('ojRanks', { key:'4201:wc420a', hwId:'4201', classNo:'420', rank:'1', name:'学生丙', account:'wc420a', score:100, solved:1, problems:{'1':'100'}, columns:[{key:'1',label:'A.更新测试题'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojRanks', { key:'4201:wc420b', hwId:'4201', classNo:'420', rank:'2', name:'学生丁', account:'wc420b', score:0, solved:0, problems:{'1':''}, columns:[{key:'1',label:'A.更新测试题'}], capturedAt:1800000000000, complete:true });
+      await DB.put('ojUserStats', { key:'wc420a', account:'wc420a', userId:'4201', passed:111, passedAt:1800000000000, fetchedAt:1800000000000, source:'roster', ver:2, ok:true });
+      await DB.put('ojUserStats', { key:'wc420b', account:'wc420b', userId:'4202', passed:22, passedAt:1800000000000, fetchedAt:1800000000000, source:'roster', ver:2, ok:true });
+      await DB.put('sessions', { id:'ses_t42', classId:'cls_t42', date:'2026-11-20', course:'更新测试课', startTime:'09:00', status:'finished', finishedAt:Date.now(), rosterSnapshot:['stu_t42a','stu_t42b','stu_t42c'], createdAt:Date.now() });
+      await DB.put('attendance', { key:'ses_t42:stu_t42a', sessionId:'ses_t42', studentId:'stu_t42a', status:'present', markType:'normal', markedAt:Date.now() });
+      S.ui.activeClassId='cls_t42'; S.ui.ojClassNo='420'; await DB.saveUi();
+      window.__clsFetches42=[]; window.__userStatFetches=0;
+      window.__classResp42=[{name:'学生丙',ojUsername:'wc420a',userId:'4201',ac:'200'},{name:'学生丁',ojUsername:'wc420b',userId:'4202',ac:'66'},{name:'新同学',ojUsername:'wc420c',userId:'4203',ac:'5'}];
+      const br=window.__YS.OJ.bridge();
+      window.__t42Br=br; window.__t42OldFetch=br.fetch.bind(br);
+      br.fetch=async o=>{
+        if (o && o.mode==='class') { window.__clsFetches42.push({url:o.url, mode:o.mode}); if (window.__classResp42==='fail') return {ok:false, reason:'模拟读取班级名单失败'}; return {ok:true, mode:'class', className:'测试更新班', classNo:'420', students: window.__classResp42.map(x=>Object.assign({},x))}; }
+        if (o && o.mode==='user_profile') { window.__userStatFetches++; return {ok:false, reason:'测试不应联网'}; }
+        return window.__t42OldFetch(o);
+      };
+      window.__YS.V.tab='stats'; window.__YS.V.statsTab='attendance'; window.__YS.V.sub=null; window.__YS.V.landscape=false;
+      window.__YS.render();
+      return true;
+    })()`);
+    await sleep(220);
+    await ev(`document.querySelector('[data-act="att-profiles"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.modal .pf-card').length===3`, '汇总弹窗（更新前）', 30);
+    const u42a = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.shw-hd'); const upd=m.querySelector('[data-upd-profiles]'); const shot=m.querySelector('[data-shot-profiles]'); const hr=hd?hd.getBoundingClientRect():null, ur=upd?upd.getBoundingClientRect():null, sr=shot?shot.getBoundingClientRect():null; const cards=[...m.querySelectorAll('.pf-card')]; return {updTxt:upd&&upd.textContent.trim(), shotTxt:shot&&shot.textContent.trim(), inHd: !!(upd&&shot&&upd.closest('.shw-hd')&&shot.closest('.shw-hd')), sameWrap: !!(upd&&shot&&upd.parentElement===shot.parentElement&&upd.parentElement.classList.contains('shw-acts')), sameRow: !!(ur&&sr) && Math.abs((ur.top+ur.bottom)/2-(sr.top+sr.bottom)/2)<=3, updLeftOfShot: !!(ur&&sr) && ur.right<=sr.left+1, shotTopRight: !!(sr&&hr) && sr.right>=hr.right-2 && sr.right<=hr.right+1 && sr.top>=hr.top-1 && Math.abs((sr.top+sr.bottom)/2-(hr.top+hr.bottom)/2)<=3, stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), fetches:window.__clsFetches42.length};`);
+    assert(u42a.updTxt === '更新' && u42a.shotTxt === '截图' && u42a.inHd && u42a.sameWrap && u42a.sameRow && u42a.updLeftOfShot && u42a.shotTopRight,
+      '汇总弹窗右上角「截图」旁有「更新」按钮（同一行，更新在截图左侧，截图仍在最右角） ' + JSON.stringify({upd:u42a.updTxt, shot:u42a.shotTxt, sameWrap:u42a.sameWrap, sameRow:u42a.sameRow, updLeftOfShot:u42a.updLeftOfShot, shotTopRight:u42a.shotTopRight}));
+    assert(u42a.stats[0].join(',') === '1/1|完成作业,1/1|完成题目,111|全站通过题数' && u42a.stats[1].join(',') === '0/1|完成作业,0/1|完成题目,22|全站通过题数' && u42a.fetches === 0,
+      '打开汇总不联网，卡片显示更新前的缓存值（学生丙 111 / 学生丁 22） ' + JSON.stringify({a:u42a.stats[0], b:u42a.stats[1]}));
+    if (process.env.SHOT) await takeShot('profiles-summary-update-btn');
+
+    await ev(`document.querySelector('.modal [data-upd-profiles]').click(); return true;`);
+    await wait(`document.querySelectorAll('.modal .pf-card').length===4 && document.querySelector('.modal [data-upd-profiles]') && !document.querySelector('.modal [data-upd-profiles]').disabled`, '点「更新」后全班汇总刷新', 60);
+    const u42b = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const btn=m.querySelector('[data-upd-profiles]'); return {cards:cards.length, names:cards.map(c=>c.querySelector('.pf-name').textContent), accs:cards.map(c=>c.querySelector('.pf-acc').textContent), stats:cards.map(c=>[...c.querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent+'|'+x.querySelector('span').textContent)), count:(m.querySelector('[data-prof-count]')||{}).textContent, sub:m.querySelector('.modal-sub').textContent, title:m.querySelector('h3').textContent, btnTxt:btn&&btn.textContent.trim(), btnDisabled:btn&&btn.disabled, toast:document.querySelector('#toast-root').textContent, fetches:window.__clsFetches42.slice(), profileFetches:window.__userStatFetches, statsA:(window.__YS.OJ.userStatsOf('wc420a')||{}).passed, srcA:(window.__YS.OJ.userStatsOf('wc420a')||{}).source, statsB:(window.__YS.OJ.userStatsOf('wc420b')||{}).passed, statsC:(window.__YS.OJ.userStatsOf('wc420c')||{}).passed};`);
+    assert(u42b.fetches.length === 1 && u42b.fetches[0].mode === 'class' && u42b.fetches[0].url.includes('420') && u42b.profileFetches === 0,
+      '点「更新」只与网站交互一次（1 次班级名单请求，不逐个读学生个人主页） ' + JSON.stringify({fetches:u42b.fetches, profileFetches:u42b.profileFetches}));
+    assert(u42b.cards === 4 && u42b.names.join(',') === '学生丙,学生丁,无账号生,新同学' && u42b.accs[3] === 'OJ:wc420c' && u42b.count === '4' && u42b.sub.includes('4 人') && u42b.title === '学生档案汇总',
+      '更新后汇总弹窗就地重绘：名单新增学生自动进入卡片，人数同步为 4 ' + JSON.stringify({names:u42b.names, count:u42b.count}));
+    assert(u42b.stats[0].join(',') === '1/1|完成作业,1/1|完成题目,200|全站通过题数' && u42b.stats[1].join(',') === '0/1|完成作业,0/1|完成题目,66|全站通过题数' && u42b.stats[2].join(',') === '—|完成作业,—|完成题目,—|全站通过题数' && u42b.stats[3].join(',') === '0/1|完成作业,0/1|完成题目,5|全站通过题数',
+      '更新后全站通过题数按班级名单刷新（丙 111→200、丁 22→66、新同学 5），完成作业/题目统计保留 ' + JSON.stringify(u42b.stats));
+    assert(u42b.statsA === 200 && u42b.srcA === 'roster' && u42b.statsB === 66 && u42b.statsC === 5,
+      '名单「全站 AC」已写入全站通过题数缓存（source=roster） ' + JSON.stringify({a:u42b.statsA, b:u42b.statsB, c:u42b.statsC}));
+    assert(u42b.btnTxt === '更新' && u42b.btnDisabled === false && u42b.toast.includes('已更新') && u42b.toast.includes('4 名学生') && u42b.toast.includes('新增 1 人'),
+      '更新完成后按钮恢复可点，并提示已更新人数与新增人数 ' + JSON.stringify({btn:u42b.btnTxt, toast:u42b.toast}));
+    if (process.env.SHOT) {
+      await takeShot('profiles-summary-updated');
+      const d3 = await ev(`return window.__YS.EX.profilesShot('cls_t42').then(r=>r.dataUrl)`);
+      fs.writeFileSync(path.join(ROOT, '.shots', 'profiles-shot-updated.png'), Buffer.from(d3.split(',')[1], 'base64'));
+    }
+
+    await ev(`window.__classResp42='fail'; document.querySelector('.modal [data-upd-profiles]').click(); return true;`);
+    await wait(`!document.querySelector('.modal [data-upd-profiles]').disabled && document.querySelector('#toast-root').textContent.includes('更新失败')`, '更新失败提示', 60);
+    const u42c = await ev(`const m=document.querySelector('.modal'); const cards=[...m.querySelectorAll('.pf-card')]; const btn=m.querySelector('[data-upd-profiles]'); return {cards:cards.length, aStat:cards[0]?[...cards[0].querySelectorAll('.pf-stat')].map(x=>x.querySelector('b').textContent).join('|'):'', btnTxt:btn.textContent.trim(), btnDisabled:btn.disabled, toast:document.querySelector('#toast-root').textContent, fetches:window.__clsFetches42.length};`);
+    assert(u42c.cards === 4 && u42c.aStat === '1/1|1/1|200' && u42c.btnTxt === '更新' && !u42c.btnDisabled && u42c.toast.includes('更新失败：模拟读取班级名单失败') && u42c.fetches === 2,
+      '更新失败时给出失败原因、保留原有汇总数据，按钮恢复可点 ' + JSON.stringify({btn:u42c.btnTxt, toast:u42c.toast, aStat:u42c.aStat}));
+
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(110);
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB; const cc=DB.state.classes.find(x=>x.id==='cls_t42'); const keep=cc.ojClassNo; cc.ojClassNo=''; await DB.put('classes', cc);
+      window.__YS.render(); return keep;
+    })()`);
+    await sleep(200);
+    await ev(`document.querySelector('[data-act="att-profiles"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.modal .pf-card').length===4`, '未绑定 OJ 班号时的汇总弹窗', 30);
+    const u42d = await ev(`const m=document.querySelector('.modal'); return {upd:!!m.querySelector('[data-upd-profiles]'), shot:!!m.querySelector('[data-shot-profiles]')};`);
+    assert(!u42d.upd && u42d.shot, '班级未关联 OJ 班号时不显示「更新」按钮（截图仍可用） ' + JSON.stringify(u42d));
+    await ev(`window.__YS.U.closeModal(); return true;`);
+    await sleep(100);
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      const cc=S.classes.find(x=>x.id==='cls_t42'); if (cc) { cc.ojClassNo='420'; await DB.put('classes', cc); }
+      if (window.__t42Br && window.__t42OldFetch) window.__t42Br.fetch=window.__t42OldFetch;
+      for (const st of S.students.filter(x=>x.classId==='cls_t42')) await DB.del('students', st.id);
+      for (const se of S.sessions.filter(x=>x.classId==='cls_t42')) await DB.del('sessions', se.id);
+      for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t42'))) await DB.del('attendance', a.key);
+      for (const h of S.ojHomeworks.filter(x=>x.classNo==='420')) await DB.del('ojHomeworks', h.id);
+      for (const r of S.ojRanks.filter(x=>x.classNo==='420')) await DB.del('ojRanks', r.key);
+      for (const mb of S.ojMembers.filter(x=>x.classNo==='420')) await DB.del('ojMembers', mb.key);
+      for (const lg of S.ojSyncLogs.filter(x=>x.classNo==='420')) await DB.del('ojSyncLogs', lg.id);
+      if (S.ojClasses.some(x=>x.id==='420')) await DB.del('ojClasses','420');
+      for (const k of ['wc420a','wc420b','wc420c']) if (S.ojUserStats.some(x=>x.key===k)) await DB.del('ojUserStats', k);
+      await DB.del('classes','cls_t42');
+      S.ui.activeClassId = (window.__prevActive42 && S.classes.some(c=>c.id===window.__prevActive42)) ? window.__prevActive42 : (S.classes[0]?S.classes[0].id:'');
+      const ac = S.classes.find(c=>c.id===S.ui.activeClassId);
+      S.ui.ojClassNo = ac ? String(ac.ojClassNo||'') : '';
+      await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.statsTab='attendance';
+      window.__YS.render();
+      return true;
+    })()`);
+    await sleep(160);
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();
