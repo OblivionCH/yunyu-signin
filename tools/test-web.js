@@ -4499,6 +4499,11 @@ const server = http.createServer((req, res) => {
       out.openCount = document.querySelectorAll('.course-card.open').length;
       out.groups = Array.from(document.querySelectorAll('.stage-group-head')).map(g => g.querySelector('.sg-name').textContent.trim() + '/' + g.querySelector('.sg-count').textContent.trim()).join(';');
       out.lists = Array.from(document.querySelectorAll('.course-list')).map(l => l.querySelectorAll('.course-card').length).join(',');
+      /* 列表容器与屏幕左右只留窄缝（页面 16px 内缩 + 容器外扩 10px → 约 6px），内容与标题基本共线 */
+      out.gutters = Array.from(document.querySelectorAll('.course-list')).map(l => { const r = l.getBoundingClientRect(); return Math.round(r.left) + '/' + Math.round(window.innerWidth - r.right); }).join(',');
+      out.rowLeft = (() => { const c = document.querySelector('.course-card .cc-row'); const r = c.getBoundingClientRect(); const pad = parseFloat(getComputedStyle(c).paddingLeft) || 0; return Math.round(r.left + pad); })();
+      out.hLeft = Math.round(document.querySelector('.course-h').getBoundingClientRect().left);
+      out.listW = Math.round(document.querySelector('.course-list').getBoundingClientRect().width);
       out.classChips = Array.from(document.querySelectorAll('.class-chip')).map(b => b.textContent.trim().replace(/\\s+/g, ' ')).join('|');
       out.tools = Array.from(document.querySelectorAll('.course-tools button')).map(b => b.textContent.trim()).join(',');
       out.bottomNew = !!document.querySelector('.course-new-btn');
@@ -4549,6 +4554,9 @@ const server = http.createServer((req, res) => {
     assert(cp57.groups === '第1阶段 C++/4 门课程;第2阶段 算法/1 门课程', '阶段分组与课程数正常 ' + cp57.groups);
     assert(cp57.lists === '4,1' && cp57.all.every(c => c.parent === 'course-list' && c.marginBottom === 0) && cp57.all[0].borderTop === 0 && cp57.all[1].borderTop === 1 && cp57.all[4].borderTop === 0,
       '同一阶段课程合并进一个整体列表容器：行间 1px 分隔线、无独立卡片间距 ' + JSON.stringify({ lists: cp57.lists, parents: cp57.all.map(c => c.parent), borders: cp57.all.map(c => c.borderTop) }));
+    const gut57 = cp57.gutters.split(',').map(x => x.split('/').map(Number));
+    assert(gut57.length === 2 && gut57.every(g => g[0] === g[1] && g[0] >= 2 && g[0] <= 8) && cp57.rowLeft - cp57.hLeft >= 0 && cp57.rowLeft - cp57.hLeft <= 5,
+      '列表容器四周只留窄缝（左右约 6px 对称），行内文字与页面标题基本共线 ' + JSON.stringify({ gutters: cp57.gutters, rowLeft: cp57.rowLeft, hLeft: cp57.hLeft, listW: cp57.listW }));
     assert(cp57.classChips.indexOf('全部班型') === 0 && cp57.classChips.includes('春季班 2') && cp57.classChips.includes('暑假班 1') && cp57.classChips.includes('寒假班 1') && !cp57.classChips.includes('秋季班'),
       '班型筛选行只列出当前范围出现过的班型与数量 ' + cp57.classChips);
     assert(cp57.tools === '＋ 新建课程,刷新,保存,分享' && !cp57.bottomNew, '「＋ 新建课程」搬到顶部工具栏，底部不再占位 ' + cp57.tools);

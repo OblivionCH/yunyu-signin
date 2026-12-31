@@ -1006,7 +1006,9 @@ button.pf-stat-link[data-busy="1"]{opacity:.65}
 /* ============================================================
    10) 课程计划（底栏「课程」）
    ============================================================ */
-.course-page{padding:2px 16px 18px}
+/* 页面自身不再左右内缩（外层 .view 已留 14px）：标题 / 工具栏 / 筛选条跟着 .view 走，
+   列表容器再向外扩 8px，两侧只留 6px 窄缝，整体接近通栏列表 */
+.course-page{padding:2px 0 18px}
 .course-top{display:flex;flex-direction:column;gap:8px;margin:8px 0 10px}
 .course-top-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .course-h{font-size:19px;font-weight:750;letter-spacing:.2px}
@@ -1046,13 +1048,14 @@ button.pf-stat-link[data-busy="1"]{opacity:.65}
 .sg-name{font-size:13px;font-weight:700;color:#334155;letter-spacing:.2px}
 .sg-name::before{content:"";display:inline-block;width:3px;height:11px;border-radius:2px;background:var(--primary);margin-right:6px;vertical-align:-1px}
 .sg-count{font-size:11.5px;color:var(--sub)}
-/* 一个阶段一个整体列表容器：白底圆角容器内用细分隔线分行，不再是独立胶囊卡片 */
-.course-list{background:var(--card);border:1px solid #e6edf8;border-radius:14px;box-shadow:var(--shadow-sm);overflow:hidden;margin-bottom:10px}
+/* 一个阶段一个整体列表容器：白底容器内用细分隔线分行，不再是独立胶囊卡片；
+   横向只留约 6px 窄缝（外层 .view 14px 内缩，容器再向外扩 8px），列表像通栏列表一样铺满屏幕 */
+.course-list{background:var(--card);border:1px solid #e6edf8;border-radius:12px;box-shadow:var(--shadow-sm);overflow:hidden;margin:0 -8px}
 .course-card{background:transparent;padding:0;margin:0}
 .course-card+.course-card{border-top:1px solid #edf2f9}
 .course-card.open{background:linear-gradient(180deg,#f5f9ff 0%,#ffffff 180px)}
-.cc-head{display:flex;align-items:center;gap:2px;padding-right:8px}
-.cc-row{flex:1;min-width:0;display:flex;align-items:center;gap:7px;min-height:50px;padding:0 0 0 13px;text-align:left}
+.cc-head{display:flex;align-items:center;gap:2px;padding-right:12px}
+.cc-row{flex:1;min-width:0;display:flex;align-items:center;gap:7px;min-height:50px;padding:0 0 0 12px;text-align:left}
 .course-card.open .cc-row{min-height:46px}
 .cc-badge{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:20px;padding:0 5px;border-radius:6px;font-size:11px;font-weight:800;letter-spacing:.2px;line-height:1}
 .cc-badge.se-spring{background:#e3f6ec;color:#0f8a52}
@@ -1068,7 +1071,7 @@ button.pf-stat-link[data-busy="1"]{opacity:.65}
 .cc-ico{width:28px;height:28px;border-radius:8px;color:var(--sub);font-size:14px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.7);border:1px solid #e2eaf7}
 .cc-ico:active{background:var(--primary-soft);color:var(--primary)}
 /* 展开内容区 */
-.cc-body{padding:0 13px 12px;animation:cc-body-in .18s ease-out}
+.cc-body{padding:0 12px 12px;animation:cc-body-in .18s ease-out}
 @keyframes cc-body-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .cc-note{margin:0;padding:8px 11px;border-left:3px solid #9dbefc;border-radius:0 10px 10px 0;background:#f5f8fd;font-size:12.5px;line-height:1.6;color:#3d4a5e;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}
 .cc-note.empty{color:#a3afc0;border-left-color:#d5dfee;background:#f8fafd}
