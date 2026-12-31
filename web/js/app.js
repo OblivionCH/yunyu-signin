@@ -216,6 +216,7 @@
         <h3 class="sign-title">课堂签到</h3>
         <div class="sign-meta">${U.esc(classMetaText(c, stus))} <i class="chev"></i></div>
       </button>
+      ${stus.length ? `<div class="sign-top-actions"><button type="button" class="mini-btn sec-act-btn" data-act="att-profiles" title="弹窗查看全部学生档案，可截图保存并分享到微信">汇总</button></div>` : ''}
     </div>`;
   }
   function homeBanner() {
@@ -817,12 +818,13 @@
     const hasAcc = !!st.ojAccount;
     return { phoneTxt, hwStat, hwNote, hasAcc, paSeed: hasAcc ? OJ.userStatsOf(st.ojAccount) : null };
   }
-  function perfInfoHtml(st, info) {
+  function perfInfoHtml(st, info, opts) {
     const hasAcc = info.hasAcc;
     return `<div class="perf-info">
         <div class="perf-info-base">
           <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
-          <span><i>联系方式</i><b>${U.esc(info.phoneTxt)}</b></span>
+          <span><i>电话</i><b>${U.esc(info.phoneTxt)}</b></span>
+          ${opts && opts.edit ? '<button type="button" class="pi-edit-btn" data-quick-edit title="快速编辑性别与电话" aria-label="快速编辑性别与电话">编辑</button>' : ''}
         </div>
         ${hasAcc ? `<div class="perf-info-stats">
             <div class="pi-stat"><b>${info.hwStat ? info.hwStat.hw : '—'}</b><span>完成作业</span></div>
@@ -918,7 +920,7 @@
         </div>
         <button type="button" class="perf-more" data-perf-status-btn title="修改签到标记" aria-label="修改签到标记">⋯</button>
       </div>
-      ${perfInfoHtml(st, info)}
+      ${perfInfoHtml(st, info, { edit: true })}
       <div class="perf-status-box hidden" data-status-box>
         <div class="psb-head"><span class="label">修改签到标记</span><span class="muted small">点选立即生效</span></div>
         <div class="opt-list perf-opt-grid">${statusOpts.map(([k, l]) => `<button type="button" class="opt st-opt st-${k} ${curStatus === k ? 'active' : ''}" data-perf-st="${k}"><i class="st-dot"></i><span>${l}</span></button>`).join('')}</div>
@@ -934,6 +936,8 @@
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`,     m => {
       const box = m.querySelector('[data-status-box]');
       bindPerfInfo(m, st, info);
+      const qeBtn = m.querySelector('[data-quick-edit]');
+      if (qeBtn) qeBtn.onclick = () => openQuickProfile(st, () => { render(); openStudentPerf(sid, stuid); });
       m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
       m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
       m.querySelectorAll('[data-perf-st]').forEach(b => b.onclick = () => {
@@ -1235,56 +1239,92 @@
       };
     });
   }
-  function studentForm(stu) {
-    const s = stu || {};
-    const gender = s.gender || '';
-    const status = s.status || '在读';
-    const dd = (id, field, val, opts) => {
-      const cur = opts.find(o => o[0] === val) || opts[0];
-      return `<div class="sf-dd" data-field="${field}">
+  /* 自定义下拉（学生档案表单 / 快速编辑共用）：原生 select 在 APK 里样式不统一，统一用按钮 + 选项列表 */
+  const GENDER_OPTS = [['', '未填'], ['男', '男'], ['女', '女']];
+  function sfDdHtml(id, field, val, opts) {
+    const cur = opts.find(o => o[0] === val) || opts[0];
+    return `<div class="sf-dd" data-field="${field}">
         <input type="hidden" id="${id}" value="${U.esc(val)}">
         <button type="button" class="sf-dd-btn" aria-haspopup="listbox"><span class="sf-dd-val">${U.esc(cur[1])}</span><i class="sf-dd-arrow"></i></button>
         <div class="sf-dd-menu" role="listbox">${opts.map(o => `<button type="button" class="sf-dd-opt${o[0] === val ? ' active' : ''}" data-val="${U.esc(o[0])}">${U.esc(o[1])}</button>`).join('')}</div>
       </div>`;
-    };
+  }
+  function bindSfDds(m) {
+    const dds = [...m.querySelectorAll('.sf-dd')];
+    const closeDds = () => dds.forEach(x => x.classList.remove('open'));
+    dds.forEach(d => {
+      const btn = d.querySelector('.sf-dd-btn');
+      const input = d.querySelector('input');
+      btn.onclick = e => {
+        e.stopPropagation();
+        const wasOpen = d.classList.contains('open');
+        closeDds();
+        if (!wasOpen) d.classList.add('open');
+      };
+      d.querySelectorAll('.sf-dd-opt').forEach(o => {
+        o.onclick = e => {
+          e.stopPropagation();
+          input.value = o.dataset.val;
+          d.querySelector('.sf-dd-val').textContent = o.textContent;
+          d.querySelectorAll('.sf-dd-opt').forEach(x => x.classList.toggle('active', x === o));
+          d.classList.remove('open');
+        };
+      });
+    });
+    m.addEventListener('click', closeDds);
+    return closeDds;
+  }
+
+  /* 快速编辑（性别 / 电话）：从上课表现弹窗档案信息行的「编辑」进入，保存后回到原弹窗 */
+  function openQuickProfile(stu, onDone) {
+    const st = S.students.find(x => x.id === stu.id) || stu;
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
+    U.modal(`<div class="modal-hd">
+        <div class="grow"><h3>编辑学生信息</h3><div class="modal-sub">${U.esc(U.stuName(st))}${acct ? ' · ' + U.esc(acct) : ''}</div></div>
+      </div>
+      <div class="sf-card">
+        <div class="sf-field"><label class="label">性别</label>${sfDdHtml('qf-gender', 'gender', st.gender || '', GENDER_OPTS)}</div>
+        <div class="sf-field"><label class="label">电话</label><input class="input" id="qf-phone" type="tel" inputmode="tel" value="${U.esc(st.phone || '')}" placeholder="手机号"></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
+      m.querySelector('[data-close]').onclick = U.closeModal;
+      bindSfDds(m);
+      m.querySelector('[data-ok]').onclick = async () => {
+        const rec = Object.assign({}, st, { gender: m.querySelector('#qf-gender').value, phone: m.querySelector('#qf-phone').value.trim() });
+        await DB.put('students', rec);
+        DB.log('编辑学生', `${U.stuName(rec)}（更新性别 / 电话）`);
+        U.toast('已保存');
+        if (onDone) onDone(); else { U.closeModal(); render(); }
+      };
+    });
+  }
+
+  function studentForm(stu) {
+    const s = stu || {};
+    const gender = s.gender || '';
+    const status = s.status || '在读';
     U.modal(`<div class="modal-hd">
         <span class="modal-avatar">${stu ? U.esc((U.stuName(stu) || '编').slice(0, 1)) : '新'}</span>
         <div class="grow"><h3>${stu ? '编辑学生档案' : '新增学生'}</h3><div class="modal-sub">${stu ? U.esc(U.stuName(stu)) + (s.ojAccount ? ' · OJ:' + U.esc(s.ojAccount) : '') : '填写姓名或 OJ 账号即可保存'}</div></div>
+        ${stu && stu.id ? '<button type="button" class="btn danger sm sf-del-btn" data-del-student>删除</button>' : ''}
       </div>
       <div class="sf-card">
         <div class="sf-field"><label class="label">姓名</label><input class="input" id="f-name" value="${U.esc(s.name || '')}" placeholder="可留空，用 OJ 账号识别"></div>
-        <div class="sf-field"><label class="label">性别</label>${dd('f-gender', 'gender', gender, [['', '未填'], ['男', '男'], ['女', '女']])}</div>
-        <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(s.guardian || '')}" placeholder="家长姓名"></div>
-        <div class="sf-field"><label class="label">联系方式</label><input class="input" id="f-phone" type="tel" inputmode="tel" value="${U.esc(s.phone || '')}" placeholder="手机号"></div>
+        <div class="sf-field"><label class="label">性别</label>${sfDdHtml('f-gender', 'gender', gender, GENDER_OPTS)}</div>
+        <div class="sf-field"><label class="label">电话</label><input class="input" id="f-phone" type="tel" inputmode="tel" value="${U.esc(s.phone || '')}" placeholder="手机号"></div>
         <div class="sf-field"><label class="label">OJ 账号</label><input class="input" id="f-oj" value="${U.esc(s.ojAccount || '')}" placeholder="OJ 用户名"></div>
-        <div class="sf-field"><label class="label">学籍状态</label>${dd('f-status', 'status', status, [['在读', '在读'], ['休学', '休学'], ['转班', '转班'], ['退学', '退学']])}</div>
       </div>
+      <details class="sf-more">
+        <summary>更多信息</summary>
+        <div class="sf-card sf-card-more">
+          <div class="sf-field"><label class="label">监护人</label><input class="input" id="f-guardian" value="${U.esc(s.guardian || '')}" placeholder="家长姓名"></div>
+          <div class="sf-field"><label class="label">学籍状态</label>${sfDdHtml('f-status', 'status', status, [['在读', '在读'], ['休学', '休学'], ['转班', '转班'], ['退学', '退学']])}</div>
+        </div>
+      </details>
       ${s.ojAccount ? '<p class="sf-note">姓名可以留空。软件内修改姓名只保存在本机，重新拉取名单时会保留本机姓名；OJ 网站未开放写接口，不会回写网站。</p>' : ''}
-      ${stu && stu.id ? '<button type="button" class="btn danger sm block delete-stu-btn" data-del-student>删除该学生</button>' : ''}
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
-      const dds = [...m.querySelectorAll('.sf-dd')];
-      const closeDds = () => dds.forEach(x => x.classList.remove('open'));
-      dds.forEach(d => {
-        const btn = d.querySelector('.sf-dd-btn');
-        const input = d.querySelector('input');
-        btn.onclick = e => {
-          e.stopPropagation();
-          const wasOpen = d.classList.contains('open');
-          closeDds();
-          if (!wasOpen) d.classList.add('open');
-        };
-        d.querySelectorAll('.sf-dd-opt').forEach(o => {
-          o.onclick = e => {
-            e.stopPropagation();
-            input.value = o.dataset.val;
-            d.querySelector('.sf-dd-val').textContent = o.textContent;
-            d.querySelectorAll('.sf-dd-opt').forEach(x => x.classList.toggle('active', x === o));
-            d.classList.remove('open');
-          };
-        });
-      });
-      m.addEventListener('click', closeDds);
+      bindSfDds(m);
       const delBtn = m.querySelector('[data-del-student]');
       if (delBtn) delBtn.onclick = () => confirmDeleteStudent(stu, true);
       m.querySelector('[data-ok]').onclick = async () => {
@@ -1530,7 +1570,7 @@
           <div class="stats-sec-head"><h3 class="stats-sec-title att-mx-title">出勤统计 <small>${sessions.length} 次课 · ${stus.length} 人</small></h3></div>
           ${sessions.length ? renderAttendanceTable(sessions, rows, { profileAct: 'shared-stu-profile' }) : '<div class="empty">这份共享快照里还没有已完成的课次。</div>'}
         </div>
-        <p class="stats-note">共享内容仅含签到信息；点姓名可查看该生的性别与联系方式（不含课堂表现与 OJ 数据）。</p>
+        <p class="stats-note">共享内容仅含签到信息；点姓名可查看该生的性别与电话（不含课堂表现与 OJ 数据）。</p>
       </div>`;
   }
   function openSharedProfile(stuid) {
@@ -1552,7 +1592,7 @@
       <div class="perf-info">
         <div class="perf-info-base">
           <span><i>性别</i><b>${U.esc(st.gender || '未填')}</b></span>
-          <span><i>联系方式</i><b>${U.esc(phoneTxt)}</b></span>
+          <span><i>电话</i><b>${U.esc(phoneTxt)}</b></span>
         </div>
       </div>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button></div>`, m => {

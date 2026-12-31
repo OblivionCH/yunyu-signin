@@ -4,7 +4,7 @@
  * GitHub Actions 自动签名构建、生成 version.json 并发布 Release。
  */
 window.UPDATER_CONFIG = {
-  appVersion: '2.15.17',
+  appVersion: '2.15.18',
   githubRepo: 'OblivionCH/yunyu-signin',
   /* 占位符：{repo} {version} {tag} {file}；应用内会先测速再挑最快的可用镜像 */
   mirrors: [

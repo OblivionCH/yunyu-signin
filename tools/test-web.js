@@ -171,7 +171,7 @@ const server = http.createServer((req, res) => {
     for (const [name, phone, oj] of [['张三','13800001111','stu_a'],['李四','13800002222','stu_b'],['王五','13800003333','stu_c'],['赵六','13800004444','stu_d']]) {
       await ev(`document.querySelector('[data-act="new-student"]').click();`);
       await wait('document.querySelector("#f-name")', '学生弹窗');
-      assert(await ev(`return ['f-name','f-gender','f-guardian','f-phone','f-oj','f-status'].every(id=>!!document.getElementById(id)) && !['f-no','f-age','f-grade','f-school','f-gphone','f-note'].some(id=>document.getElementById(id))`), '学生档案表单精简为 姓名 / 性别 / 监护人 / 联系方式 / OJ 账号 / 学籍状态 6 项');
+      assert(await ev(`return ['f-name','f-gender','f-guardian','f-phone','f-oj','f-status'].every(id=>!!document.getElementById(id)) && !['f-no','f-age','f-grade','f-school','f-gphone','f-note'].some(id=>document.getElementById(id))`), '学生档案表单精简为 姓名 / 性别 / 电话 / OJ 账号 + 折叠内 监护人 / 学籍状态');
       await ev(`document.querySelector('#f-name').value='${name}';
         document.querySelector('#f-phone').value='${phone}';
         document.querySelector('#f-oj').value='${oj}';
@@ -185,7 +185,7 @@ const server = http.createServer((req, res) => {
     await takeShot('students');
     await ev(`document.querySelector('[data-act="edit-student"]').click(); return true;`);
     await wait('document.querySelector("#f-name") && document.querySelector(".sf-dd")', '编辑学生档案弹窗');
-    const sf = await ev(`const m=document.querySelector('.modal'); const fields=[...m.querySelectorAll('.sf-field')]; const rows=fields.map(f=>f.getBoundingClientRect().top); const dds=[...m.querySelectorAll('.sf-dd')]; return {
+    const sf = await ev(`const m=document.querySelector('.modal'); const hd=m.querySelector('.modal-hd'); const del=m.querySelector('[data-del-student]'); const dr=del?del.getBoundingClientRect():null, hr=hd?hd.getBoundingClientRect():null; const fields=[...m.querySelectorAll('.sf-card:not(.sf-card-more) .sf-field')]; const rows=fields.map(f=>f.getBoundingClientRect().top); const dds=[...m.querySelectorAll('.sf-dd')]; const more=m.querySelector('details.sf-more'); const mf=[...m.querySelectorAll('.sf-card-more .sf-field')]; return {
       labels: fields.map(f=>f.querySelector('.label').textContent.trim()), rows, ddCount: dds.length,
       gTag: m.querySelector('#f-gender').tagName, sTag: m.querySelector('#f-status').tagName,
       gVal: m.querySelector('#f-gender').value, sVal: m.querySelector('#f-status').value,
@@ -195,14 +195,23 @@ const server = http.createServer((req, res) => {
       bgImg: getComputedStyle(dds[0].querySelector('.sf-dd-btn')).backgroundImage,
       menuDisp: getComputedStyle(dds[0].querySelector('.sf-dd-menu')).display,
       noSelect: !m.querySelector('select'),
-      guardian: m.querySelector('#f-guardian').value, del: !!m.querySelector('[data-del-student]'), card: !!m.querySelector('.sf-card') };`);
-    assert(sf.labels.join(',') === '姓名,性别,监护人,联系方式,OJ 账号,学籍状态' && Math.abs(sf.rows[0]-sf.rows[1]) < 2 && Math.abs(sf.rows[2]-sf.rows[3]) < 2 && Math.abs(sf.rows[4]-sf.rows[5]) < 2 && sf.rows[0] < sf.rows[2] && sf.rows[2] < sf.rows[4], '档案表单三行两列：姓名+性别 / 监护人+联系方式 / OJ 账号+学籍状态');
+      guardian: m.querySelector('#f-guardian').value, del: !!del, delTxt: del?del.textContent.trim():'', delInHd: !!(del&&del.closest('.modal-hd')), delRight: !!(dr&&hr)&&dr.right>=hr.right-2&&Math.abs((dr.top+dr.bottom)/2-(hr.top+hr.bottom)/2)<=4,
+      card: !!m.querySelector('.sf-card'),
+      moreOpen: more?more.open:null, moreTxt: more?more.querySelector('summary').textContent.trim():'', moreLabels: mf.map(f=>f.querySelector('.label').textContent.trim()).join(','),
+      moreVis: more?(more.querySelector('.sf-card-more').checkVisibility?more.querySelector('.sf-card-more').checkVisibility():more.querySelector('.sf-card-more').offsetParent!==null):null,
+      bottomDel: !!m.querySelector('.sf-note + .delete-stu-btn') || [...m.querySelectorAll('.modal-foot')].some(f=>f.textContent.includes('删除')) || !!m.querySelector('.btn.block[data-del-student]') };`);
+    assert(sf.labels.join(',') === '姓名,性别,电话,OJ 账号' && Math.abs(sf.rows[0]-sf.rows[1]) < 2 && Math.abs(sf.rows[2]-sf.rows[3]) < 2 && sf.rows[0] < sf.rows[2], '档案表单主区两行两列：姓名+性别 / 电话+OJ 账号');
     assert(sf.ddCount === 2 && sf.noSelect && sf.gTag === 'INPUT' && sf.sTag === 'INPUT' && sf.gOpts === '未填,男,女' && sf.sOpts === '在读,休学,转班,退学' && sf.gVal === '' && sf.sVal === '在读' && sf.gText === '未填' && sf.sText === '在读' && sf.guardian === '家长张' && sf.del && sf.card, '性别与学籍状态为自定义下拉，编辑弹窗默认回显');
+    assert(sf.moreOpen === false && sf.moreTxt === '更多信息' && sf.moreLabels === '监护人,学籍状态' && sf.moreVis === false, '监护人与学籍状态收进默认折叠的「更多信息」里（不占主区空间） ' + JSON.stringify({open:sf.moreOpen, labels:sf.moreLabels, vis:sf.moreVis}));
+    assert(sf.delTxt === '删除' && sf.delInHd && sf.delRight && !sf.bottomDel, '「删除」按钮改名并移到「编辑学生档案」标题右侧，底部不再放删除按钮 ' + JSON.stringify({txt:sf.delTxt, inHd:sf.delInHd, right:sf.delRight, bottom:sf.bottomDel}));
     assert(sf.bgImg === 'none' && sf.menuDisp === 'none', '下拉框不使用图片背景，菜单默认收起（避免选项被图片撑大）');
+    await takeShot('student-form');
     await ev(`const m=document.querySelector('.modal'); m.querySelectorAll('.sf-dd')[0].querySelector('.sf-dd-btn').click(); return true;`);
     const ddOpen = await ev(`const d=document.querySelector('.sf-dd.open'); return {open:!!d, disp:d?getComputedStyle(d.querySelector('.sf-dd-menu')).display:'', opts:d?d.querySelectorAll('.sf-dd-opt').length:0, h:d?Math.round(d.querySelector('.sf-dd-menu').getBoundingClientRect().height):0};`);
     assert(ddOpen.open && ddOpen.disp === 'block' && ddOpen.opts === 3 && ddOpen.h > 0 && ddOpen.h < 220, '点击下拉框展开选项列表（紧凑列表，不占屏）');
-    await takeShot('student-form');
+    await ev(`const m=document.querySelector('.modal'); m.querySelector('details.sf-more').open = true; return true;`);
+    await sleep(80);
+    assert(await ev(`const el=document.querySelector('.modal .sf-card-more'); return el.checkVisibility ? el.checkVisibility() : el.offsetParent!==null;`), '展开「更多信息」后显示监护人 / 学籍状态');
     await ev(`const m=document.querySelector('.modal'); const dds=m.querySelectorAll('.sf-dd'); dds[0].querySelector('.sf-dd-opt[data-val="男"]').click(); dds[1].querySelector('.sf-dd-btn').click(); [...dds[1].querySelectorAll('.sf-dd-opt')].find(x=>x.dataset.val==='休学').click(); return true;`);
     assert(await ev(`return document.querySelector('#f-gender').value==='男' && document.querySelector('#f-status').value==='休学' && document.querySelectorAll('.sf-dd')[0].querySelector('.sf-dd-val').textContent==='男' && document.querySelectorAll('.sf-dd')[1].querySelector('.sf-dd-val').textContent==='休学' && !document.querySelector('.sf-dd.open')`), '点选下拉选项后更新值与显示并自动收起');
     await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
@@ -218,7 +227,12 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(120);
     assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
-    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-top-actions') && !document.querySelector('.sign-card [data-act="open-students"]')`), '课堂签到卡只保留标题与说明行（班号 / 人数 / 名单同步），无重新拉取与学生档案按钮');
+    assert(await ev(`const st=document.querySelector('.sign-card .sign-top'); const acts=st.querySelectorAll('.sign-top-actions button'); return !document.querySelector('.class-head') && st.textContent.includes('班号 306') && st.textContent.includes('4 人') && !document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-card [data-act="open-students"]') && acts.length === 1 && acts[0].dataset.act === 'att-profiles' && acts[0].textContent.trim() === '汇总'`), '课堂签到卡保留标题与说明行（班号 / 人数 / 名单同步），标题右侧有「汇总」按钮；无重新拉取与学生档案按钮');
+    await ev(`document.querySelector('.sign-top [data-act="att-profiles"]').click(); return true;`);
+    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('学生档案汇总')`, '课堂签到「汇总」打开学生档案汇总', 30);
+    assert(await ev(`const m=document.querySelector('.modal'); return m.querySelectorAll('.pf-card').length === 4 && !!m.querySelector('[data-shot-profiles]');`), '课堂签到标题右侧「汇总」与出勤统计「汇总」功能一致（学生档案汇总弹窗，可截图分享）');
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(100);
     const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
     assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
     const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), footBtns:[...foot.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
@@ -1165,7 +1179,17 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag].active') && document.querySelector('.modal [data-score]')?.value === '88'`, '完成后点学生卡片弹出上课表现');
     const pf = await ev(`const m=document.querySelector('.modal'); return {name:m.querySelector('.perf-title h3')?.textContent || '', more:!!m.querySelector('.perf-more'), badge:m.querySelector('.perf-sbadge')?.textContent.trim(), comment:m.querySelector('[data-comment]').value};`);
     assert(pf.name.includes('甲同学') && pf.badge === '到课' && pf.comment === '积极发言' && pf.more, '点学生卡片弹出该学生的上课表现与当前签到状态');
-    assert(await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi?pi.textContent:''; return !!pi && t.includes('性别') && t.includes('联系方式') && t.includes('暂无作业统计')`), '上课表现弹窗显示性别、联系方式；无本班班号/作业数据时给出作业统计提示');
+    assert(await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi?pi.textContent:''; const ed=pi?pi.querySelector('.pi-edit-btn[data-quick-edit]'):null; const br=pi?pi.querySelector('.perf-info-base').getBoundingClientRect():null; const er=ed?ed.getBoundingClientRect():null; return !!pi && t.includes('性别') && t.includes('电话') && !t.includes('联系方式') && t.includes('暂无作业统计') && !!ed && ed.textContent.trim()==='编辑' && !!er && !!br && er.right <= br.right+1 && er.right >= br.right-14`), '上课表现弹窗档案信息行显示性别、电话，行右侧有「编辑」按钮；无本班班号/作业数据时给出作业统计提示');
+    /* 快速编辑：档案信息行「编辑」→ 弹窗改性别 / 电话 → 保存回到表现弹窗 */
+    await ev(`document.querySelector('.modal .perf-info [data-quick-edit]').click(); return true;`);
+    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('编辑学生信息') && !!document.querySelector('#qf-phone')`, '快速编辑弹窗');
+    const qe24 = await ev(`const m=document.querySelector('.modal'); const f=[...m.querySelectorAll('.sf-field')]; const dd=m.querySelector('.sf-dd'); return {labels:f.map(x=>x.querySelector('.label').textContent.trim()), phone:m.querySelector('#qf-phone').value, gTxt:dd?dd.querySelector('.sf-dd-val').textContent:'', gOpts:dd?[...dd.querySelectorAll('.sf-dd-opt')].map(o=>o.textContent).join(','):'', noPerf:!m.querySelector('.perf-card'), foot:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim())};`);
+    assert(qe24.labels.join(',') === '性别,电话' && qe24.gTxt === '未填' && qe24.gOpts === '未填,男,女' && qe24.phone === '' && qe24.noPerf && qe24.foot.join(',') === '取消,保存', '表现弹窗档案行「编辑」打开快速编辑弹窗：仅性别与电话两项 ' + JSON.stringify(qe24));
+    await takeShot('quick-profile');
+    await ev(`const m=document.querySelector('.modal'); m.querySelector('.sf-dd .sf-dd-btn').click(); m.querySelector('.sf-dd .sf-dd-opt[data-val="女"]').click(); m.querySelector('#qf-phone').value='13900001111'; m.querySelector('[data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.state.students.some(s=>s.classId==='cls_ui_rev'&&s.gender==='女'&&s.phone==='13900001111') && !!document.querySelector('.modal .perf-card')`, '快速编辑保存并回到表现弹窗', 40);
+    const qe24b = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); return {txt:pi?pi.textContent.replace(/\\s+/g,' '):'', hasPerf:!!m.querySelector('.perf-card'), score:m.querySelector('[data-score]')?.value, name:m.querySelector('.perf-title h3')?.textContent||'', log:window.__YS.DB.state.audit.some(a=>a.action==='编辑学生'&&String(a.detail||'').includes('更新性别 / 电话'))};`);
+    assert(qe24b.txt.includes('女') && (qe24b.txt.includes('13900001111') || qe24b.txt.includes('139****1111')) && !qe24b.txt.includes('联系方式') && qe24b.hasPerf && qe24b.score === '88' && qe24b.name.includes('甲同学') && qe24b.log, '保存后回到表现弹窗：性别 / 电话已更新、表现内容保留，操作写入日志 ' + JSON.stringify(qe24b));
     await takeShot('student-perf-redesign');
     await ev(`document.querySelector('.modal .perf-more').click(); return true;`);
     await sleep(120);
@@ -1236,8 +1260,8 @@ const server = http.createServer((req, res) => {
     console.log('27. 签到卡按钮精简 / 修改签到状态弹窗 / 编辑档案内删除学生');
     await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
     await sleep(150);
-    const tb27 = await ev(`return {hasStudents:!!document.querySelector('.sign-top [data-act="open-students"]'), hasPull:!!document.querySelector('.sign-card [data-act="pull-class"]'), hasActions:!!document.querySelector('.sign-top-actions'), topText:document.querySelector('.sign-top')?.textContent || ''};`);
-    assert(!tb27.hasStudents && !tb27.hasPull && !tb27.hasActions && !tb27.topText.includes('学生档案') && !tb27.topText.includes('重新拉取'), '签到卡右上角不再有按钮（重新拉取与学生档案均已去掉，重新拉取在班级详情人数卡）');
+    const tb27 = await ev(`const acts=[...document.querySelectorAll('.sign-top-actions button')]; return {hasStudents:!!document.querySelector('.sign-top [data-act="open-students"]'), hasPull:!!document.querySelector('.sign-card [data-act="pull-class"]'), acts:acts.map(b=>b.textContent.trim()+':'+b.dataset.act).join(','), topText:document.querySelector('.sign-top')?.textContent || ''};`);
+    assert(!tb27.hasStudents && !tb27.hasPull && tb27.acts === '汇总:att-profiles' && !tb27.topText.includes('学生档案') && !tb27.topText.includes('重新拉取'), '签到卡右上角只有「汇总」按钮（重新拉取与学生档案均已去掉，重新拉取在班级详情人数卡） ' + JSON.stringify(tb27.acts));
     await ev(`return (async()=>{ const DB=window.__YS.DB; const cid=DB.activeClass().id; await DB.put('students',{id:'stu_del_test',classId:cid,name:'待删同学',ojAccount:'delme',createdAt:Date.now()});
       const ses=DB.state.sessions.filter(s=>s.classId===cid).sort((a,b)=>(b.date+b.startTime||'').localeCompare(a.date+a.startTime||''))[0];
       if (ses && !ses.rosterSnapshot.includes('stu_del_test')) { ses.rosterSnapshot.push('stu_del_test'); await DB.put('sessions', ses); }
@@ -1250,7 +1274,7 @@ const server = http.createServer((req, res) => {
     await takeShot('status-menu-redesign');
     await ev(`document.querySelector('.modal [data-act="edit-profile"]').click(); return true;`);
     await wait(`document.querySelector('#f-name') && document.querySelector('.modal [data-del-student]')`, '编辑学生档案弹窗');
-    assert(await ev(`return document.querySelector('.modal').textContent.includes('编辑学生档案') && document.querySelector('#f-name').value === '待删同学'`), '从状态弹窗进入「编辑学生档案」，档案弹窗内提供「删除该学生」');
+    assert(await ev(`return document.querySelector('.modal').textContent.includes('编辑学生档案') && document.querySelector('#f-name').value === '待删同学' && document.querySelector('.modal-hd [data-del-student]')?.textContent.trim() === '删除'`), '从状态弹窗进入「编辑学生档案」，标题右侧提供「删除」按钮');
     await ev(`document.querySelector('.modal [data-del-student]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-yes]') && document.querySelector('.modal').textContent.includes('删除该学生')`, '删除学生确认弹窗');
     await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
@@ -1857,7 +1881,7 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('.modal .perf-info')`, '点学生卡片打开表现弹窗', 40);
     await wait(`document.querySelector('.modal [data-pa]')?.textContent === '1'`, '表现弹窗直接显示班级名单「全站 AC」值', 40);
     const p37 = await ev(`const pi=document.querySelector('.modal .perf-info'); const t=pi.textContent; const cell=pi.querySelector('[data-pa-cell]'); return {txt:t, note:pi.querySelector('[data-pa-note]')?pi.querySelector('[data-pa-note]').textContent:null, noteRow:!!pi.querySelector('.perf-info-note'), title:cell?cell.title:'', fetches:window.__userStatFetches, stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent}))};`);
-    assert(p37.txt.includes('性别') && p37.txt.includes('男') && p37.txt.includes('13800138000') && !p37.txt.includes('暂无作业统计'), '表现弹窗显示性别与联系方式，并读取到本班作业统计 ' + JSON.stringify(p37));
+    assert(p37.txt.includes('性别') && p37.txt.includes('男') && p37.txt.includes('13800138000') && !p37.txt.includes('暂无作业统计'), '表现弹窗显示性别与电话，并读取到本班作业统计 ' + JSON.stringify(p37));
     assert(p37.stats.length === 3 && /^(\d+\/\d+|—)$/.test(p37.stats[0].v) && /^(\d+\/\d+|—)$/.test(p37.stats[1].v) && p37.stats[2].v === '1'
       && p37.stats.map(x => x.l).join(',') === '完成作业,完成题目,全站通过题数', '三项统计：作业完成 / 完成题目来自已同步作业，全站通过题数来自班级名单（1） ' + JSON.stringify(p37.stats));
     assert(!p37.noteRow && p37.note === null && p37.title.includes('全站通过题数来自班级名单（全站 AC 列）') && p37.title.includes('点击从 OJ 个人主页刷新'),
@@ -2254,7 +2278,7 @@ const server = http.createServer((req, res) => {
     await sleep(130);
     const p41 = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const ed=m.querySelector('[data-prof-edit]'); const hd=m.querySelector('.perf-head'); const er=ed?ed.getBoundingClientRect():null, hr=hd?hd.getBoundingClientRect():null; const cell=pi.querySelector('[data-pa-cell]'); return {title:m.querySelector('h3').textContent, meta:m.querySelector('.perf-meta').textContent, txt:pi.textContent.replace(/\\s+/g,' '), stats:[...pi.querySelectorAll('.pi-stat')].map(x=>({v:x.querySelector('b').textContent,l:x.querySelector('span').textContent})), noteRow:!!pi.querySelector('.perf-info-note')||!!pi.querySelector('[data-pa-note]'), paTitle:cell?cell.title:'', paSrc:cell?cell.dataset.paSrc:'', perfCard:!!m.querySelector('.perf-card'), hasPerf:/上课表现|保存表现|表现分|评语/.test(m.textContent), fetch:window.__userStatFetches, edit:!!ed, editTxt:ed?ed.textContent.trim():'', editInHead:!!(ed&&ed.closest('.perf-head')), editRight:!!(er&&hr) ? er.right >= hr.right-1 && Math.abs((er.top+er.bottom)/2-(hr.top+hr.bottom)/2)<=4 : false, oldLink:!!m.querySelector('.perf-profile-link')};`);
     assert(p41.title === '学生甲' && p41.meta.includes('测试档案班') && p41.meta.includes('OJ:wc410a') && p41.txt.includes('男') && p41.txt.includes('13800138001'),
-      '点出勤表姓名显示该生档案（姓名 / 班级 / OJ 账号 / 性别 / 联系方式与签到页同值） ' + JSON.stringify({title:p41.title, meta:p41.meta}));
+      '点出勤表姓名显示该生档案（姓名 / 班级 / OJ 账号 / 性别 / 电话与签到页同值） ' + JSON.stringify({title:p41.title, meta:p41.meta}));
     assert(p41.stats.map(x=>x.l).join(',') === '完成作业,完成题目,全站通过题数' && p41.stats[0].v === '1/2' && p41.stats[1].v === '2/3' && p41.stats[2].v === '123' && !p41.noteRow && p41.paTitle.includes('全站通过题数来自班级名单（全站 AC 列）') && p41.paTitle.includes('点击从 OJ 个人主页刷新'),
       '档案统计值与签到页一致（完成作业 1/2、完成题目 2/3、全站通过 123，来自班级名单），不再显示单独的来源/刷新说明行 ' + JSON.stringify({stats:p41.stats, noteRow:p41.noteRow, paTitle:p41.paTitle}));
     assert(!p41.perfCard && !p41.hasPerf && p41.edit && p41.fetch === 0, '档案弹窗不显示上课表现/标签/分数/评语/保存表现，也不额外联网');
