@@ -17,6 +17,9 @@ window.OJ = (() => {
     homeworks: (id, page) => tpl('ojClassHomeworksTemplate', { class_id: id, page: page || 1 }),
     problem: hwId => tpl('ojProblemTemplate', { hw_id: hwId }),
     problemDetail: (hwId, probId) => tpl('ojProblemDetailTemplate', { hw_id: hwId, prob_id: probId }),
+    standalone: probId => cleanBase() + '/problem/' + encodeURIComponent(String(probId || '')),
+    homeworkCreate: classNo => cleanBase() + '/teamnew/' + encodeURIComponent(String(classNo || '')) + '/homework/create',
+    problemSearch: q => cleanBase() + '/problems/search?keyword=' + encodeURIComponent(String(q || '')),
     submissions: hwId => tpl('ojSubmissionsTemplate', { hw_id: hwId }),
     rank: hwId => tpl('ojRankTemplate', { hw_id: hwId }),
     user: userId => tpl('ojUserTemplate', { user_id: userId }),
@@ -252,7 +255,8 @@ window.OJ = (() => {
     if (!b) throw new Error('OJ 数据抓取需在 APK 内打开并登录 OJ 后使用');
     const isAuto = !!opts.auto;
     const once = () => pacedRequest(isAuto, async () => {
-      const o = { url, mode, source: await ensureParser(), autoClose: true, prefillUser: prefillUser(), silent: true };
+      const o = { url, mode, source: await ensureParser(), autoClose: opts.autoClose !== false, prefillUser: prefillUser(), silent: opts.silent !== false };
+      if (opts.arg != null) o.arg = JSON.stringify(opts.arg);
       const res = await b.fetch(o);
       if (isAuto) trackAutoResult(res);
       return res;
@@ -1317,10 +1321,85 @@ window.OJ = (() => {
       snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
   }
 
+  /* ---------- 课程计划用：独立题面、题目搜索、新建作业辅助（都在现有抓取总闸内）---------- */
+  /* 独立题号页 /problem/{pid}：直接抓取并写缓存 p::{pid}（课程里点题目看题面用） */
+  async function fetchStandaloneProblem(probId) {
+    const pid = String(probId || '').trim();
+    if (!pid) return { ok: false, reason: '缺少题号' };
+    const url = urlOf.standalone(pid);
+    try {
+      const r = await fetchPage(url, 'problem_detail');
+      if (r && r.ok) {
+        const out = Object.assign({}, r, { url });
+        await readerCacheSet(readerCacheKey.problem('', pid), 'problem',
+          { title: out.title || '', sections: out.sections || [], url }, { hwId: '', probId: pid });
+        return out;
+      }
+      if (r && (r.isLogin || r.isVerify)) { const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e; }
+      return r || { ok: false, reason: '读取题面失败' };
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') throw e;
+      return { ok: false, reason: e.message || '读取题面失败' };
+    }
+  }
+
+  /* 站内题目搜索：在 OJ 同源搜索页上下文里请求 aggregate-search JSON 接口；仅 APK 内可用 */
+  async function searchProblems(keyword) {
+    const q = String(keyword || '').trim();
+    if (!q) return { ok: true, problems: [] };
+    if (!bridge()) return { ok: false, code: 'WEBOFFLINE', reason: '需要在 APK 内联网搜索题目；下方可先用本机已同步作业里的题目' };
+    try {
+      const r = await fetchPage(urlOf.problemSearch(q), 'problem_search', { arg: { q } });
+      if (r && r.ok && Array.isArray(r.problems)) return r;
+      if (r && (r.isLogin || r.isVerify)) return { ok: false, code: 'NEED_LOGIN', reason: '需要先登录 OJ 后搜索' };
+      return r || { ok: false, reason: '搜索失败' };
+    } catch (e) {
+      return { ok: false, code: e.code || 'ERR', reason: e.message || '搜索失败' };
+    }
+  }
+
+  /* 打开可见 OJ 新建作业页并尝试预填（L1 半自动：老师在 OJ 页面核对后手动提交；不自动提交） */
+  async function openHomeworkCreate(opts = {}) {
+    const b = bridge();
+    if (!b || typeof b.fetch !== 'function') return { ok: false, code: 'WEBOFFLINE', reason: '需要在 APK 内打开 OJ' };
+    const classNo = String(opts.classNo || '').trim();
+    if (!classNo) return { ok: false, reason: '缺少 OJ 班号' };
+    const arg = { title: String(opts.title || ''), desc: String(opts.desc || ''),
+      startAt: String(opts.startAt || ''), endAt: String(opts.endAt || ''), problemIds: (opts.problemIds || []).map(String) };
+    try {
+      const r = await b.fetch({ url: urlOf.homeworkCreate(classNo), mode: 'homework_create_prefill', arg: JSON.stringify(arg),
+        source: await ensureParser(), autoClose: false, silent: false, prefillUser: prefillUser() });
+      return r || { ok: false, reason: '未返回结果' };
+    } catch (e) {
+      return { ok: false, reason: e.message || '打开新建作业页失败' };
+    }
+  }
+
+  /* 回查确认：读取班级作业列表，按「新建前已知的 hwId 集合 + 标题」找刚建出来的作业 */
+  async function verifyNewHomework(classNo, title, knownIds) {
+    const id = String(classNo || '').trim();
+    const nm = String(title || '').trim();
+    if (!id) return { ok: false, reason: '缺少 OJ 班号' };
+    let list;
+    try { list = await fetchHomeworkList(id, { auto: false }); }
+    catch (e) { return { ok: false, reason: e.message || '读取班级作业列表失败' }; }
+    if (!list || !list.ok) return { ok: false, reason: (list && list.reason) || '读取班级作业列表失败' };
+    const known = new Set((knownIds || []).map(String));
+    const fresh = (list.homeworks || []).filter(h => h && h.hwId != null && !known.has(String(h.hwId)));
+    const exact = fresh.filter(h => String(h.name || '').trim() === nm);
+    const other = fresh.filter(h => String(h.name || '').trim() !== nm);
+    const hit = exact[0] || other[0] || null;
+    let applied = null;
+    try { applied = await applyHomeworks(id, list.homeworks); } catch (_) {}
+    return { ok: true, found: !!hit, hw: hit ? { hwId: String(hit.hwId), name: String(hit.name || ''), exact: exact.length > 0, startTime: hit.startTime || '', endTime: hit.endTime || '' } : null,
+      newCount: fresh.length, total: (list.homeworks || []).length };
+  }
+
   return { urlOf, isNative, bridge, openLogin, activeAccount, listAccounts, ensureCurrentAccount, restoreCurrentAccount,
            hasSavedPassword, clearSavedPassword, addAccount, switchAccount, removeAccount,
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, fetchCodeByUrl, openPage,
+           fetchStandaloneProblem, searchProblems, openHomeworkCreate, verifyNewHomework, fetchHomeworkList,
            readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
            autoSyncClass, userStatsOf, fetchUserStats, seedUserStatsPassed, migrateUserStats, reqGate, autoBlockReason: autoBlockReason, reqStats: () => { const s = reqState(); return { day: s.ojReqDay, auto: s.ojReqAuto || 0, fail: s.ojReqFail || 0, blocked: s.ojReqBlockDay === s.ojReqDay ? (s.ojReqBlockReason || '') : '' }; },
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,

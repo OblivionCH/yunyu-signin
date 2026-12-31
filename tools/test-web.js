@@ -41,6 +41,17 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': payload.length });
     res.end(payload); return;
   }
+  /* 课程计划测试用页面：模拟 OJ 新建作业页（路径含 /homework/create）与同源站内搜索页 */
+  if (p === '/__mock/teamnew/420/homework/create') {
+    res.writeHead(200, { 'Content-Type': MIME['.html'] });
+    res.end('<!doctype html><html><head><meta charset="utf-8"><title>新建作业 - Liuser OJ</title></head><body><div class="ui form"><input id="title" name="title" placeholder="作业标题" type="text"><textarea id="description" name="description" placeholder="作业说明"></textarea><input id="startTime" name="startTime" type="datetime-local"><input id="endTime" name="endTime" type="datetime-local"><label><input type="checkbox" name="problems" value="1001">A+B</label><label><input type="checkbox" name="problems" value="1002">求和</label></div><a href="/logout">退出</a></body></html>');
+    return;
+  }
+  if (p === '/__mock/oj-search') {
+    res.writeHead(200, { 'Content-Type': MIME['.html'] });
+    res.end('<!doctype html><html><head><meta charset="utf-8"><title>题目搜索 - Liuser OJ</title></head><body><div id="app"></div><a href="/logout">退出</a><script>window.fetch = function(u){ window.__asked = String(u); if (window.__mode === "401") return Promise.resolve({ status:401, text: function(){ return Promise.resolve(JSON.stringify({ ok:false, error:"请登录后继续。" })); } }); return Promise.resolve({ status:200, text: function(){ return Promise.resolve(JSON.stringify({ ok:true, results:{ problems:[ { id:1001, title:"A+B", accepted:12, submitted:30 }, { id:"#1002", name:"求和", url:"/problem/1002", accepted:0, submitted:5 }, { id:1003, title:"" } ] } })); } }); };<\/script></body></html>');
+    return;
+  }
   /* 2.5.0 镜像探测测试：bad=403；stall=回 200 头但正文卡住；good=正常出数据 */
   if (p.startsWith('/__mock/bad/')) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
@@ -139,7 +150,7 @@ const server = http.createServer((req, res) => {
     assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
     assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
     assert(await ev(`return document.querySelector('.home-empty') && document.querySelector('#class-bar').classList.contains('hidden') && document.querySelector('#view').textContent.includes('创建班级')`), '首次进入首页为空状态并引导创建班级');
-    assert(await ev(`const items=[...document.querySelectorAll('.nav-item')]; const gear=document.querySelector('#btn-settings'); return items.length === 2 && items.map(b=>b.dataset.tab).join(',') === 'home,stats' && !document.querySelector('[data-tab="students"]') && !document.querySelector('[data-tab="oj"]') && !document.querySelector('[data-tab="export"]') && !document.querySelector('.nav-item[data-tab="settings"]') && items.find(b=>b.classList.contains('active'))?.dataset.tab === 'home' && !!gear && !gear.classList.contains('hidden') && gear.getAttribute('aria-label') === '设置';`), '底栏仅「点名 / 统计」两项，设置入口为顶栏右侧齿轮图标 ');
+    assert(await ev(`const items=[...document.querySelectorAll('.nav-item')]; const gear=document.querySelector('#btn-settings'); return items.length === 3 && items.map(b=>b.dataset.tab).join(',') === 'home,stats,course' && !document.querySelector('[data-tab="students"]') && !document.querySelector('[data-tab="oj"]') && !document.querySelector('[data-tab="export"]') && !document.querySelector('.nav-item[data-tab="settings"]') && items.find(b=>b.classList.contains('active'))?.dataset.tab === 'home' && !!gear && !gear.classList.contains('hidden') && gear.getAttribute('aria-label') === '设置';`), '底栏「点名 / 统计 / 课程」三项，设置入口为顶栏右侧齿轮图标 ');
     assert(await ev(`return window.__YS.V.tab === 'home' && !window.__YS.V.sub`), '填写老师姓名后直接进入点名页');
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount === 'novice'`), '默认 OJ 账号为 novice');
     assert(await ev(`return !!document.querySelector('.home-empty [data-act="pick-oj-class"]')`), '首页空状态提供「从我的 OJ 班级选择」入口');
@@ -2543,7 +2554,7 @@ const server = http.createServer((req, res) => {
     const sh43a = await ev(`return (async()=>{
       const SH=window.SHARE, DB=window.__YS.DB;
       const cfgOk = SH.configured();
-      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState'), hasTrash:db.objectStoreNames.contains('trash')}; db.close(); res(o); }; });
+      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState'), hasTrash:db.objectStoreNames.contains('trash'), hasCourse:db.objectStoreNames.contains('courseCache'), hasCourseAsset:db.objectStoreNames.contains('courseAssetCache')}; db.close(); res(o); }; });
       const env = await SH.crypto.encrypt({ kind:'class', hello:'世界', n:1 });
       const round = await SH.crypto.decrypt(env);
       let tamper='', wrongKey='';
@@ -2556,7 +2567,7 @@ const server = http.createServer((req, res) => {
       return { cfgOk, dbInfo, envKeys:Object.keys(env).sort().join(','), envV:env.v, envAlg:env.alg, ivLen:atob(env.iv).length, ctLen:atob(env.ct).length, round, tamper, wrongKey,
         snapKind:snap.kind, snapStudents:snap.students.map(s=>s.name), snapSessions:snap.sessions.map(s=>s.id), snapAtt:snap.attendance.length,
         snapHasPerf:'performance' in snap, snapTxt:JSON.stringify(snap), fileNow:SH.fileNameFor('cls_t43') }; })()`);
-    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 6 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState && sh43a.dbInfo.hasTrash, '共享盘已配置；IndexedDB 升级到 v6 并新增 sharedClasses / shareState / trash ' + JSON.stringify(sh43a.dbInfo));
+    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 7 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState && sh43a.dbInfo.hasTrash && sh43a.dbInfo.hasCourse && sh43a.dbInfo.hasCourseAsset, '共享盘已配置；IndexedDB 升级到 v7 并新增 sharedClasses / shareState / trash / courseCache / courseAssetCache ' + JSON.stringify(sh43a.dbInfo));
     assert(sh43a.envKeys === 'alg,ct,iv,v' && sh43a.envV === 1 && sh43a.envAlg === 'A256GCM' && sh43a.ivLen === 12 && sh43a.ctLen > 10 && sh43a.round.hello === '世界' && sh43a.round.n === 1, 'AES-GCM 封套 {v,alg,iv,ct} 加解密往返一致（12 字节随机 IV）');
     assert(sh43a.tamper.includes('DECRYPT') && sh43a.wrongKey === 'DECRYPT', '密文被篡改或密钥不匹配时解密失败并抛出 DECRYPT ' + JSON.stringify({tamper:sh43a.tamper, wrongKey:sh43a.wrongKey}));
     assert(sh43a.snapKind === 'class' && sh43a.snapStudents.join(',') === '学生戊,学生己' && sh43a.snapSessions.join(',') === 'ses_t43a,ses_t43b' && sh43a.snapAtt === 4 && !sh43a.snapHasPerf && !sh43a.snapTxt.includes('秘密评语') && !sh43a.snapTxt.includes('积极发言'), '快照仅含在读学生 + 已结束课次 + 对应签到，不含退学生 / 进行中课次 / 课堂表现 ' + JSON.stringify({stu:sh43a.snapStudents, ses:sh43a.snapSessions, att:sh43a.snapAtt}));
@@ -3482,7 +3493,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.nav-item[data-tab="home"]').click(); return true;`);
     await sleep(200);
     const g52a = await ev(`const gear=document.querySelector('#btn-settings'), back=document.querySelector('#btn-back'); const nav=[...document.querySelectorAll('.nav-item')]; const r=gear.getBoundingClientRect(); const row=document.querySelector('.topbar-row').getBoundingClientRect(); return {nav:nav.map(b=>b.dataset.tab), gearVisible:!gear.classList.contains('hidden'), gearActive:gear.classList.contains('active'), backHidden:back.classList.contains('hidden'), title:gear.getAttribute('title'), aria:gear.getAttribute('aria-label'), svg:!!gear.querySelector('svg'), inRow: r.top>=row.top-1 && r.bottom<=row.bottom+1 && r.right<=row.right+1, size:[Math.round(r.width),Math.round(r.height)]};`);
-    assert(g52a.nav.length === 2 && g52a.nav.join(',') === 'home,stats' && g52a.gearVisible && !g52a.gearActive && g52a.backHidden && g52a.title === '设置' && g52a.aria === '设置' && g52a.svg && g52a.inRow && g52a.size[0] === 36 && g52a.size[1] === 36, '点名页：底栏仅「点名 / 统计」两项，顶栏右侧齿轮可见且未高亮、返回键隐藏 ' + JSON.stringify(g52a));
+    assert(g52a.nav.length === 3 && g52a.nav.join(',') === 'home,stats,course' && g52a.gearVisible && !g52a.gearActive && g52a.backHidden && g52a.title === '设置' && g52a.aria === '设置' && g52a.svg && g52a.inRow && g52a.size[0] === 36 && g52a.size[1] === 36, '点名页：底栏「点名 / 统计 / 课程」三项，顶栏右侧齿轮可见且未高亮、返回键隐藏 ' + JSON.stringify(g52a));
     await takeShot('settings-gear-home');
 
     await ev(`document.querySelector('.nav-item[data-tab="stats"]').click(); return true;`);
@@ -3555,6 +3566,786 @@ const server = http.createServer((req, res) => {
     assert(b53.ok && b53.titles.join(',') === '题目描述,输入格式' && b53.descTxt === prob53.desc && !junk53.test(b53.all),
       '卡片头为 h4 标题 + 「进入 IDE 模式」按钮同容器时按钮文字不进正文 ' + JSON.stringify({ titles: b53.titles, desc: b53.descTxt.slice(0, 30) }));
     assert(!oh53.ok || (!junk53.test(oh53.all) && !oh53.descTxt), '只有头部元信息、没有题面卡片时不会把元信息/按钮当成题目描述 ' + JSON.stringify({ ok: oh53.ok, reason: oh53.reason, titles: oh53.titles }));
+
+    console.log('54. 课程计划：默认阶段 / 三路合并与冲突 / 共享盘条件写 / 资料上传下载 / 界面与截图 / 使用流程');
+    /* 54-A 纯数据层：默认六阶段、规范化防注入、三路合并（字段级 / 使用次数相加 / 同字段冲突默认取远端） */
+    const m54 = await ev(`return (async()=>{
+      const C = window.COURSE;
+      const dp = C.defaultPlan();
+      const base = { schema:1, kind:'coursePlan', rev:2, updatedAt:1000, stages: dp.stages.map(s=>Object.assign({}, s)), courses: [
+        { id:'c_t1', stageId:'l1', order:10, title:'原始课程', note:'原备注', createdAt:1, updatedAt:1, useCount:1, lastUsedAt:0, lastUse:null,
+          problems:[ { pid:'1001', title:'A+B', addedAt:1, assets:[] }, { pid:'1002', title:'求和', addedAt:1, assets:[] } ], materials:[] }
+      ] };
+      const clone = o => JSON.parse(JSON.stringify(o));
+      const local = clone(base), remote = clone(base);
+      local.courses[0].title = '我的标题'; local.courses[0].useCount = 2;
+      local.courses[0].problems.push({ pid:'1003', title:'本地新题', addedAt:5, assets:[] });
+      remote.courses[0].note = '远端备注'; remote.courses[0].useCount = 3;
+      remote.courses[0].problems[0].title = 'A+B（远端改名）';
+      remote.courses[0].problems.push({ pid:'1004', title:'远端新题', addedAt:6, assets:[] });
+      remote.courses.push({ id:'c_t2', stageId:'l1', order:20, title:'远端新增课程', note:'', createdAt:2, updatedAt:2, useCount:0, lastUsedAt:0, lastUse:null, problems:[], materials:[] });
+      const r1 = C.mergePlans(base, local, remote, {});
+      const c1 = r1.plan.courses.find(c => c.id === 'c_t1');
+      const local2 = clone(base); local2.courses[0].problems[1].title = '本地改的标题';
+      const remote2 = clone(base); remote2.courses[0].problems[1].title = '远端改的标题';
+      const r2def = C.mergePlans(base, local2, remote2, {});
+      const key = r2def.conflicts[0] ? r2def.conflicts[0].key : '';
+      const r2loc = C.mergePlans(base, local2, remote2, { [key]: 'local' });
+      const r2rem = C.mergePlans(base, local2, remote2, { [key]: 'remote' });
+      const t2 = p => p.courses[0].problems.find(x => x.pid === '1002').title;
+      const local3 = clone(base); local3.courses[0].problems = local3.courses[0].problems.filter(p => p.pid !== '1002');
+      const r3 = C.mergePlans(base, local3, remote2, {});
+      const k3 = r3.conflicts[0] ? r3.conflicts[0].key : '';
+      const r3keep = C.mergePlans(base, local3, remote2, { [k3]: 'remote' });
+      const r4 = C.mergePlans(base, local3, base, {});
+      const nor = C.normalizePlan({ kind:'coursePlan', stages:[{ id:'l1', name:'入门', desc:'', order:10 }], courses:[
+        { id:'../bad', stageId:'l1', title:'恶意', problems:[], materials:[] },
+        { id:'c_x', stageId:'l1', title:'X', problems:[ { pid:'2001', title:'P', assets:[ { id:'a_bad1', kind:'solution', name:'e.txt', path:'../evil.txt' }, { id:'a_ok1', kind:'solution', name:'ok.txt', path:'s/l1/c_x/p/2001/a_ok1__r1.bin' } ] } ],
+          materials:[ { id:'a_bad2', kind:'handout', name:'x', path:'s/l1/c_x/m/../../a_bad2__r1.bin' } ] }
+      ] });
+      let badThrew = ''; try { C.normalizePlan({ kind:'nope' }); } catch (e) { badThrew = e.code || e.message; }
+      return {
+        stageNames: dp.stages.map(s => s.name).join(','), stageIds: dp.stages.map(s => s.id).join(','),
+        m1: { conflicts: r1.conflicts.length, title: c1.title, note: c1.note, useCount: c1.useCount, pids: c1.problems.map(p => p.pid).join(','), p1001: c1.problems.find(p => p.pid === '1001').title, hasC2: !!r1.plan.courses.find(c => c.id === 'c_t2'), stages: r1.plan.stages.length },
+        key, tDef: t2(r2def.plan), tLoc: t2(r2loc.plan), tRem: t2(r2rem.plan),
+        k3, r3count: r3.conflicts.length, r3keep: r3keep.plan.courses[0].problems.map(p => p.pid).join(','), r4c: r4.conflicts.length, r4p: r4.plan.courses[0].problems.map(p => p.pid).join(','),
+        badCourses: nor.courses.length, badAssets: nor.courses[0].problems[0].assets.map(a => a.id).join(','), badMats: nor.courses[0].materials.length, badThrew
+      };
+    })()`);
+    assert(m54.stageNames === '零基础,入门,基础,进阶,提高,竞赛' && m54.stageIds === 'l0,l1,l2,l3,l4,l5', '默认六个阶段「零基础 / 入门 / 基础 / 进阶 / 提高 / 竞赛」 ' + m54.stageNames);
+    assert(m54.m1.conflicts === 0 && m54.m1.title === '我的标题' && m54.m1.note === '远端备注' && m54.m1.useCount === 4 && m54.m1.pids === '1001,1002,1003,1004' && m54.m1.p1001 === 'A+B（远端改名）' && m54.m1.hasC2 && m54.m1.stages === 6,
+      '不同位置修改自动合并：字段级合并、题目并集与顺序、使用次数相加（1 + 本地 1 + 远端 2 = 4） ' + JSON.stringify(m54.m1));
+    assert(m54.key === 'course:c_t1:prob:1002:title' && m54.tDef === '远端改的标题' && m54.tRem === '远端改的标题' && m54.tLoc === '本地改的标题',
+      '同一字段改成不同内容才报冲突（key=' + m54.key + '），未选择时默认用共享盘最新，选「用我的」则用本地 ' + JSON.stringify({ def: m54.tDef, rem: m54.tRem, loc: m54.tLoc }));
+    assert(m54.k3 === 'course:c_t1:prob:1002:del' && m54.r3count === 1 && m54.r3keep === '1001,1002' && m54.r4c === 0 && m54.r4p === '1001',
+      '删除与远端修改冲突需询问（保留则恢复），删除且远端未改则删除生效 ' + JSON.stringify({ k3: m54.k3, keep: m54.r3keep, r4c: m54.r4c, r4p: m54.r4p }));
+    assert(m54.badThrew === 'FORMAT' && m54.badCourses === 1 && m54.badAssets === 'a_ok1' && m54.badMats === 0,
+      '远端数据视为不可信：非 coursePlan 报 FORMAT，非法课程 id 与越界资产路径（../）被丢弃，合法资产保留 ' + JSON.stringify({ threw: m54.badThrew, c: m54.badCourses, a: m54.badAssets, m: m54.badMats }));
+
+    /* 共享盘 mock：按路径存文件、支持 Depth:0 PROPFIND / MKCOL / GET；If-Match 只认裸 ETag（带引号或过期一律 412）；父目录缺失 409 */
+    await ev(`return (async()=>{
+      const DB = window.__YS.DB;
+      for (const r of (DB.state.courseCache || []).slice()) await DB.del('courseCache', r.id);
+      for (const r of (DB.state.courseAssetCache || []).slice()) await DB.del('courseAssetCache', r.path);
+      window.__origShareCfg54 = window.SHARE_CONFIG;
+      window.__origShareHttp54 = window.SHARE.http;
+      window.__courseCfg54 = { dav:'https://dav.jianguoyun.com/dav/yunyu-signin', user:'teacher42@example.com', pass:'pass-course-54' };
+      window.SHARE_CONFIG = Object.assign({}, window.__courseCfg54);
+      const d = window.__dav54 = { files:{}, dirs:{}, calls:[], fail:null, seq:0 };
+      const base = 'https://dav.jianguoyun.com/dav/yunyu-signin/';
+      const enc54 = new TextEncoder();
+      const b64b = bytes => { let s=''; for (let i=0;i<bytes.length;i++) s+=String.fromCharCode(bytes[i]); return btoa(s); };
+      const unb64 = b => { const s=atob(b||''); const u=new Uint8Array(s.length); for (let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; };
+      window.SHARE.http = async o => {
+        const rel = o.url.indexOf(base) === 0 ? o.url.slice(base.length).split('/').filter(Boolean).map(decodeURIComponent).join('/') : '';
+        d.calls.push({ method:o.method, rel, headers:Object.assign({}, o.headers), bodyLen:(o.bodyB64||'').length });
+        const f = d.fail;
+        if (f && f.method === o.method && (!f.path || rel === f.path)) { if (f.once) d.fail = null; if (f.status === 0) throw new Error('timeout'); return { status:f.status, headers:{}, bodyB64:'' }; }
+        if (!rel && o.method !== 'MKCOL') return { status:500, headers:{}, bodyB64:'' };
+        const m = o.method;
+        if (m === 'MKCOL') {
+          const parent = rel.split('/').slice(0,-1).join('/');
+          if (parent && !d.dirs[parent]) return { status:409, headers:{}, bodyB64:'' };
+          d.dirs[rel] = true; return { status:201, headers:{}, bodyB64:'' };
+        }
+        if (m === 'PROPFIND') {
+          const rec = d.files[rel];
+          if (!rec) return { status:404, headers:{}, bodyB64:'' };
+          const xml = '<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/' + o.url.split('/').slice(3).join('/') + '</d:href><d:propstat><d:prop><d:getcontentlength>' + rec.bytes.length + '</d:getcontentlength><d:getetag>' + rec.etag + '</d:getetag><d:getlastmodified>' + new Date(rec.at).toUTCString() + '</d:getlastmodified><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';
+          return { status:207, headers:{}, bodyB64:b64b(enc54.encode(xml)) };
+        }
+        if (m === 'PUT') {
+          const im = o.headers['If-Match'];
+          if (im != null && im !== '') {
+            if (String(im).charAt(0) === '"' || String(im).indexOf('W/') === 0) return { status:412, headers:{}, bodyB64:'' };
+            const cur = d.files[rel];
+            if (!cur || cur.etag !== String(im)) return { status:412, headers:{}, bodyB64:'' };
+          }
+          const parent = rel.split('/').slice(0,-1).join('/');
+          if (parent && !d.dirs[parent]) return { status:409, headers:{}, bodyB64:'' };
+          const etag = 'etag_' + (++d.seq);
+          d.files[rel] = { bytes: unb64(o.bodyB64), etag, at: Date.now() };
+          return { status:201, headers:{ etag }, bodyB64:'' };
+        }
+        if (m === 'GET') { const rec = d.files[rel]; if (!rec) return { status:404, headers:{}, bodyB64:'' }; return { status:200, headers:{ etag:rec.etag }, bodyB64:b64b(rec.bytes) }; }
+        if (m === 'DELETE') { if (!d.files[rel]) return { status:404, headers:{}, bodyB64:'' }; delete d.files[rel]; return { status:204, headers:{}, bodyB64:'' }; }
+        return { status:500, headers:{}, bodyB64:'' };
+      };
+      window.__dav54Put = (rel, bytes) => { const etag = 'etag_' + (++window.__dav54.seq); window.__dav54.files[rel] = { bytes, etag, at: Date.now() }; return etag; };
+      window.__dav54PutPlan = async plan => {
+        const C = window.COURSE, SH = window.SHARE;
+        const norm = C.normalizePlan(Object.assign({ schema:1, kind:'coursePlan', rev:1, updatedAt:Date.now() }, plan));
+        const env = await SH.crypto.encryptAs(norm, SH.crypto.AAD_PLAN);
+        window.__dav54Put('courses/plan.dat', new TextEncoder().encode(JSON.stringify(env)));
+        return norm;
+      };
+      window.__dav54Plan = async () => {
+        const rec = window.__dav54.files['courses/plan.dat'];
+        if (!rec) return null;
+        const env = JSON.parse(new TextDecoder().decode(rec.bytes));
+        return await window.SHARE.crypto.decryptAs(env, window.SHARE.crypto.AAD_PLAN, 'coursePlan');
+      };
+      window.__ojOrig54 = { isNative: window.OJ.isNative, searchProblems: window.OJ.searchProblems, fetchStandaloneProblem: window.OJ.fetchStandaloneProblem, fetchHomeworkList: window.OJ.fetchHomeworkList, openHomeworkCreate: window.OJ.openHomeworkCreate, verifyNewHomework: window.OJ.verifyNewHomework };
+      window.OJ.isNative = () => false;
+      window.OJ.searchProblems = async () => ({ ok:false, code:'WEBOFFLINE', reason:'需要在 APK 内联网搜索题目；下方可先用本机已同步作业里的题目' });
+      window.OJ.fetchStandaloneProblem = async () => ({ ok:false, code:'WEBOFFLINE', reason:'OJ 数据抓取需在 APK 内打开并登录 OJ 后使用' });
+      window.COURSE._debug.reset();
+      await window.COURSE.init();
+      window.__YS.V.tab = 'home'; window.__YS.V.sub = null; window.__YS.render();
+      return true;
+    })()`);
+    await ev(`document.querySelector('.nav-item[data-tab="course"]').click(); return true;`);
+    await wait(`window.__YS.V.tab === 'course' && !!document.querySelector('.course-page') && !!window.COURSE._debug.state() && window.COURSE._debug.state().fetchedAt > 0 && !window.COURSE._debug.ui.refreshBusy`, '进入课程页并完成静默刷新', 60);
+    await sleep(200);
+    const pg54 = await ev(`const chips=[...document.querySelectorAll('.stage-chip')]; const ce=document.querySelector('.course-empty'); return { nav:[...document.querySelectorAll('.nav-item')].map(b=>b.dataset.tab).join(','), active:document.querySelector('.nav-item.active')?.dataset.tab, barHidden:document.querySelector('#class-bar').classList.contains('hidden'), chips: chips.map(x=>x.dataset.cact==='course-stage-pick' ? (x.dataset.id + ':' + x.textContent.trim().replace(/\\s+/g,' ')) : ('manage:' + x.textContent.trim())).join('|'), hasEmpty: !!ce && ce.textContent.includes('还没有课程'), hasNew: !!ce.querySelector('[data-cact="course-new"]'), sync: document.querySelector('.course-sync')?.textContent.trim(), banner: document.querySelectorAll('.course-banner').length, title: document.querySelector('.course-h')?.textContent.trim(), tools:[...document.querySelectorAll('.course-tools button')].map(b=>b.textContent.trim()).join(','), tip: document.querySelector('.course-tip')?.textContent.includes('courses/') };`);
+    assert(pg54.nav === 'home,stats,course' && pg54.active === 'course' && pg54.barHidden && pg54.title === '课程计划', '底栏「课程」进入课程计划页：班级条隐藏、标题为「课程计划」 ' + JSON.stringify({ nav: pg54.nav, active: pg54.active, bar: pg54.barHidden }));
+    assert(pg54.chips === 'all:全部 0|l0:零基础 0|l1:入门 0|l2:基础 0|l3:进阶 0|l4:提高 0|l5:竞赛 0|manage:管理', '阶段标签：全部 + 六个默认阶段 + 管理 ' + pg54.chips);
+    assert(pg54.hasEmpty && pg54.hasNew && pg54.sync === '尚未同步到共享盘' && pg54.banner === 0 && pg54.tools === '刷新,保存,分享' && pg54.tip, '空状态引导新建课程；工具栏为刷新 / 保存 / 分享；共享盘还没有清单时显示「尚未同步到共享盘」 ' + JSON.stringify({ sync: pg54.sync, tools: pg54.tools }));
+    await takeShot('course-empty');
+
+    /* 新建课程 → 卡片（展开、题数 / 使用次数 / 最近使用、备注、操作行） */
+    await ev(`document.querySelector('.course-empty [data-cact="course-new"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #cf-title')`, '新建课程弹窗', 30);
+    await sleep(160);
+    const form54 = await ev(`const s=document.querySelector('#cf-stage'); return { opts:[...s.options].map(o=>o.textContent).join(','), val:s.value, h:document.querySelector('.modal h3')?.textContent.trim(), note: !!document.querySelector('#cf-note'), focusId: document.activeElement && document.activeElement.id };`);
+    assert(form54.opts === '零基础,入门,基础,进阶,提高,竞赛' && form54.val === 'l0' && form54.h === '新建课程' && form54.note && form54.focusId === 'cf-title', '新建课程弹窗：阶段下拉为六个阶段且默认第一个，标题输入框自动聚焦 ' + JSON.stringify(form54));
+    await ev(`const t=document.querySelector('#cf-title'); t.value='第3讲 循环结构'; const n=document.querySelector('#cf-note'); n.value='记得带练习本'; document.querySelector('#cf-stage').value='l2'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`!!document.querySelector('.course-card') && window.COURSE._debug.state().dirty === true`, '创建课程并标脏', 40);
+    await sleep(150);
+    const card54 = await ev(`const c=document.querySelector('.course-card'); const st=window.COURSE._debug.state(); const cc=st.plan.courses[0]; return { cid:cc.id, stage:cc.stageId, title:c.querySelector('.cc-title')?.textContent.trim(), meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), note:c.querySelector('.cc-note')?.textContent.trim(), act:[...c.querySelectorAll('.cc-act')].map(b=>b.textContent.trim()).join(','), probs: !!c.querySelector('.cc-probs'), empty: c.querySelector('.cp-empty')?.textContent.includes('还没有题目'), sync:document.querySelector('.course-sync')?.textContent.trim(), syncCls:document.querySelector('.course-sync')?.className, saveCls:document.querySelector('[data-cact="course-save"]')?.className, expanded:c.querySelector('.cc-title')?.getAttribute('aria-expanded'), groups:[...document.querySelectorAll('.stage-group')].map(g=>g.querySelector('.sg-name')?.textContent.trim()+'/'+g.querySelector('.sg-count')?.textContent.trim()).join(';'), cards:document.querySelectorAll('.course-card').length };`);
+    assert(card54.title === '第3讲 循环结构' && card54.stage === 'l2' && card54.meta === '基础|0 题|已使用 0 次|未使用' && card54.note === '记得带练习本', '课程卡片：标题 / 所属阶段 / 题数 / 使用次数 / 最近使用 / 备注 ' + JSON.stringify({ title: card54.title, meta: card54.meta }));
+    assert(card54.probs && card54.empty && card54.act === '收起题目 ▴,资料 0,使用' && card54.expanded === 'true' && card54.groups === '基础/1 门课程', '新建后自动展开：空题目提示、「收起题目 / 资料 / 使用」操作行、按阶段分组计数 ' + JSON.stringify({ act: card54.act, groups: card54.groups }));
+    assert(card54.sync === '有未保存修改' && card54.syncCls.includes('dirty') && card54.saveCls.includes('primary'), '创建后顶部同步状态显示「有未保存修改」，保存按钮高亮 ' + JSON.stringify({ sync: card54.sync }));
+    await takeShot('course-card');
+
+    /* 首次保存：父目录缺失（409）→ 逐级建 courses / courses/s → 写入 courses/plan.dat（AES-GCM + 独立 AAD） */
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !!window.__dav54.files['courses/plan.dat'] && !window.COURSE._debug.ui.saving`, '首次保存到共享盘', 80);
+    await sleep(200);
+    const save54a = await ev(`return (async()=>{
+      const d=window.__dav54, p=await window.__dav54Plan();
+      const puts=d.calls.filter(c=>c.method==='PUT' && c.rel==='courses/plan.dat');
+      const put=puts[puts.length-1];
+      return { putN:puts.length, putPath:put.rel, hasIM: !!(put.headers && put.headers['If-Match']), dirs:Object.keys(d.dirs).sort().join(','), mkcols:d.calls.filter(c=>c.method==='MKCOL').map(c=>c.rel).join(','), kind:p.kind, schema:p.schema, rev:p.rev, title:p.courses[0].title, stageId:p.courses[0].stageId, note:p.courses[0].note, names:p.stages.map(s=>s.name).join(','), sync:document.querySelector('.course-sync')?.textContent.trim(), syncCls:document.querySelector('.course-sync')?.className, saveCls:document.querySelector('[data-cact="course-save"]')?.className, banner: !!document.querySelector('.course-banner.err') };
+    })()`);
+    assert(save54a.putN === 2 && save54a.putPath === 'courses/plan.dat' && !save54a.hasIM && save54a.dirs === 'courses,courses/s' && save54a.mkcols === 'courses,courses/s', '首次保存：父目录缺失先逐级建 courses / courses/s，再写入 courses/plan.dat ' + JSON.stringify({ putN: save54a.putN, dirs: save54a.dirs }));
+    assert(save54a.kind === 'coursePlan' && save54a.schema === 1 && save54a.rev === 1 && save54a.title === '第3讲 循环结构' && save54a.stageId === 'l2' && save54a.note === '记得带练习本' && save54a.names === '零基础,入门,基础,进阶,提高,竞赛', '共享盘清单经 AAD 绑定解密校验为 coursePlan（rev=1，含课程与六个阶段） ' + JSON.stringify({ kind: save54a.kind, rev: save54a.rev, names: save54a.names }));
+    assert(save54a.sync.startsWith('已同步') && save54a.syncCls.includes('ok') && !save54a.saveCls.includes('primary') && !save54a.banner, '保存后同步状态变为「已同步」，保存按钮不再高亮 ' + save54a.sync);
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await sleep(250);
+    const noop54 = await ev(`return { puts: window.__dav54.calls.filter(c=>c.method==='PUT' && c.rel==='courses/plan.dat').length, toast: document.querySelector('#toast-root')?.textContent.trim() || '' };`);
+    assert(noop54.puts === 2 && noop54.toast.includes('没有需要保存的修改'), '没有修改时点「保存」不写共享盘并提示 ' + JSON.stringify(noop54));
+
+    /* 另一端（另一位老师）先保存：改备注 + 新增一门课程；本地改标题 → 条件写 If-Match 自动合并 */
+    const other54 = await ev(`return (async()=>{
+      const p = await window.__dav54Plan();
+      const o = JSON.parse(JSON.stringify(p));
+      o.courses[0].note = '远端补充备注';
+      o.courses.push({ id:'c_t2', stageId:'l1', order:10, title:'远端课程', note:'别人加的', createdAt: Date.now(), updatedAt: Date.now(), useCount:0, lastUsedAt:0, lastUse:null, problems:[], materials:[] });
+      await window.__dav54PutPlan(o);
+      return { etag: window.__dav54.files['courses/plan.dat'].etag };
+    })()`);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #cf-title')`, '编辑课程弹窗', 30);
+    await sleep(130);
+    const edit54 = await ev(`return { title: document.querySelector('#cf-title').value, note: document.querySelector('#cf-note').value, stage: document.querySelector('#cf-stage').value, h: document.querySelector('.modal h3')?.textContent.trim() };`);
+    assert(edit54.title === '第3讲 循环结构' && edit54.note === '记得带练习本' && edit54.stage === 'l2' && edit54.h === '编辑课程', '编辑课程弹窗回填名称 / 备注 / 阶段 ' + JSON.stringify(edit54));
+    await ev(`document.querySelector('#cf-title').value='第3讲 循环结构（本地改）'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === true && document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-title')?.textContent.trim()==='第3讲 循环结构（本地改）'`, '本地改名标脏', 30);
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && window.__dav54.files['courses/plan.dat'].etag !== '${other54.etag}' && !window.COURSE._debug.ui.saving`, '条件写合并保存', 80);
+    await sleep(180);
+    const merge54 = await ev(`return (async()=>{
+      const d=window.__dav54, p=await window.__dav54Plan();
+      const puts=d.calls.filter(c=>c.method==='PUT' && c.rel==='courses/plan.dat');
+      const put=puts[puts.length-1];
+      const c0=p.courses.find(c=>c.id==='${card54.cid}');
+      return { rev:p.rev, n:p.courses.length, im:put.headers['If-Match'] || '', localTitle:c0 && c0.title, note:c0 && c0.note, hasC2:!!p.courses.find(c=>c.id==='c_t2'), cards:document.querySelectorAll('.course-card').length, toast:document.querySelector('#toast-root')?.textContent.trim() || '', sync:document.querySelector('.course-sync')?.textContent.trim() };
+    })()`);
+    assert(merge54.localTitle === '第3讲 循环结构（本地改）' && merge54.note === '远端补充备注' && merge54.hasC2 && merge54.n === 2 && merge54.cards === 2, '对方先保存时：本地改名与远端备注 / 新增课程自动合并，界面出现两门课程 ' + JSON.stringify({ title: merge54.localTitle, note: merge54.note, n: merge54.n }));
+    assert(merge54.im === other54.etag && merge54.rev > 1 && merge54.sync.startsWith('已同步'), '条件写带裸 ETag 的 If-Match（与共享盘当前 ETag 一致），未发生 412 覆写 ' + JSON.stringify({ im: merge54.im, etag: other54.etag, rev: merge54.rev }));
+
+    /* 真冲突：另一位老师把同名课程改名，本地改成另一个名字 → 弹出保存冲突面板（默认用共享盘最新） */
+    await ev(`return (async()=>{
+      const p = await window.__dav54Plan();
+      const o = JSON.parse(JSON.stringify(p));
+      o.courses.find(c=>c.id==='${card54.cid}').title = '别人改的课程名';
+      o.courses.find(c=>c.id==='${card54.cid}').note = '远端备注二';
+      await window.__dav54PutPlan(o);
+      return true;
+    })()`);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #cf-title')`, '再次编辑课程', 30);
+    await sleep(100);
+    await ev(`document.querySelector('#cf-title').value='我要的课程名'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === true`, '本地改名标脏（冲突前）', 30);
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .cf-item')`, '弹出保存冲突面板', 60);
+    await sleep(150);
+    const cf54 = await ev(`return (async()=>{
+      const sh=document.querySelector('#sheet-root .csheet'); if (!sh) return { none:true };
+      const opts=[...sh.querySelectorAll('.cf-item .cf-opt')]; const act=sh.querySelector('.cf-opt.active');
+      const p = await window.__dav54Plan();
+      return { title:sh.querySelector('.cs-title')?.textContent.trim(), items:sh.querySelectorAll('.cf-item').length, itemTitle:sh.querySelector('.cf-item .cf-title')?.textContent.trim() || '', active:act && act.textContent.trim(), opts:opts.map(b=>b.dataset.side + ':' + b.querySelector('b')?.textContent.trim()).join(','), remoteTxt:opts.find(b=>b.dataset.side==='remote')?.querySelector('span')?.textContent.trim(), localTxt:opts.find(b=>b.dataset.side==='local')?.querySelector('span')?.textContent.trim(), dirty:window.COURSE._debug.state().dirty, remoteTitle:(p.courses.find(c=>c.id==='${card54.cid}')).title };
+    })()`);
+    assert(cf54 && cf54.items === 1 && cf54.title === '保存冲突（1 处）' && cf54.itemTitle.includes('课程名称') && cf54.active.startsWith('用共享盘最新') && cf54.active.includes('别人改的课程名') && cf54.remoteTxt === '别人改的课程名' && cf54.localTxt === '我要的课程名',
+      '同一处改成不同内容：弹出保存冲突面板，逐项给出「用共享盘最新 / 用我的」，默认选中共享盘最新 ' + JSON.stringify({ title: cf54.title, item: cf54.itemTitle, active: cf54.active }));
+    assert(cf54.dirty === true && cf54.remoteTitle === '别人改的课程名', '冲突未确认前不覆盖共享盘，本地仍是未保存草稿 ' + JSON.stringify({ dirty: cf54.dirty, remote: cf54.remoteTitle }));
+    await takeShot('course-conflict');
+    await ev(`const loc=[...document.querySelectorAll('#sheet-root .cf-item .cf-opt')].find(b=>b.dataset.side==='local'); loc.click(); return true;`);
+    await sleep(130);
+    const cf54b = await ev(`const act=document.querySelector('#sheet-root .cf-opt.active'); return { side: act && act.dataset.side, dirty: window.COURSE._debug.state().dirty };`);
+    assert(cf54b.side === 'local' && cf54b.dirty === true, '冲突项可切换为「用我的」（确认前不写入） ' + JSON.stringify(cf54b));
+    await ev(`document.querySelector('#sheet-root [data-cact="conflict-confirm"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !document.querySelector('#sheet-root .csheet') && !window.COURSE._debug.ui.saving`, '冲突确认后写入共享盘', 80);
+    await sleep(180);
+    const cf54c = await ev(`return (async()=>{ const p=await window.__dav54Plan(); const c=p.courses.find(c=>c.id==='${card54.cid}'); return { title:c.title, note:c.note, sheet: !!document.querySelector('#sheet-root .csheet'), cardTitle:document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-title')?.textContent.trim() }; })()`);
+    assert(cf54c.title === '我要的课程名' && cf54c.note === '远端备注二' && cf54c.cardTitle === '我要的课程名' && !cf54c.sheet, '选「用我的」确认后写入共享盘；未冲突的备注仍取共享盘最新 ' + JSON.stringify(cf54c));
+
+    /* 保存失败：保留草稿 + 错误横幅，重试成功后清除 */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #cf-note')`, '编辑备注弹窗（失败前）', 30);
+    await sleep(90);
+    await ev(`document.querySelector('#cf-note').value='失败测试备注'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === true`, '改备注标脏', 30);
+    await ev(`window.__dav54.fail = { method:'PUT', status:500, once:true, path:'courses/plan.dat' }; document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`!!document.querySelector('.course-banner.err') && !window.COURSE._debug.ui.saving`, '保存失败横幅', 60);
+    await sleep(120);
+    const fail54 = await ev(`return (async()=>{ const p=await window.__dav54Plan(); const st=window.COURSE._debug.state(); return { banner:document.querySelector('.course-banner.err')?.textContent.trim() || '', dirty:st.dirty, lastError:st.lastError, remoteNote:p.courses.find(c=>c.id==='${card54.cid}').note, sync:document.querySelector('.course-sync')?.textContent.trim(), saveCls:document.querySelector('[data-cact="course-save"]')?.className }; })()`);
+    assert(fail54.dirty && fail54.lastError.includes('共享盘服务异常') && fail54.banner.includes('上次保存失败') && fail54.remoteNote === '远端备注二' && fail54.sync === '有未保存修改' && fail54.saveCls.includes('primary'),
+      '保存失败：共享盘保持旧内容，本地保留未保存修改并显示失败横幅 ' + JSON.stringify({ err: fail54.lastError, banner: fail54.banner }));
+    await takeShot('course-save-error');
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving && !document.querySelector('.course-banner.err')`, '重试保存成功', 80);
+    await sleep(160);
+    const retry54 = await ev(`return (async()=>{ const p=await window.__dav54Plan(); return { note:p.courses.find(c=>c.id==='${card54.cid}').note, banner: !!document.querySelector('.course-banner.err'), sync:document.querySelector('.course-sync')?.textContent.trim() }; })()`);
+    assert(retry54.note === '失败测试备注' && !retry54.banner && retry54.sync.startsWith('已同步'), '重试保存成功：写入共享盘并清除失败横幅 ' + JSON.stringify(retry54));
+
+    /* 有草稿时刷新：只提示共享盘有更新，不覆盖本地；点「载入最新」才放弃草稿 */
+    await ev(`return (async()=>{
+      const p = await window.__dav54Plan();
+      const o = JSON.parse(JSON.stringify(p));
+      o.courses.find(c=>c.id==='${card54.cid}').note = '远处修改';
+      await window.__dav54PutPlan(o);
+      return true;
+    })()`);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #cf-title')`, '本地改标题弹窗（草稿）', 30);
+    await sleep(90);
+    await ev(`document.querySelector('#cf-title').value='草稿标题'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === true`, '草稿标脏', 30);
+    await ev(`document.querySelector('[data-cact="course-refresh"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().remoteChanged === true && !window.COURSE._debug.ui.refreshBusy`, '刷新提示共享盘有更新', 60);
+    await sleep(160);
+    const draft54 = await ev(`const st=window.COURSE._debug.state(); const c=st.plan.courses.find(x=>x.id==='${card54.cid}'); return { title:c.title, note:c.note, dirty:st.dirty, remoteChanged:st.remoteChanged, warn: document.querySelector('.course-banner.warn')?.textContent.trim() || '', link: !!document.querySelector('.course-banner.warn [data-cact="course-load-latest"]') };`);
+    assert(draft54.title === '草稿标题' && draft54.note === '失败测试备注' && draft54.dirty && draft54.remoteChanged && draft54.warn.includes('共享盘有更新') && draft54.link,
+      '有草稿时刷新：不覆盖本地草稿，只显示「共享盘有更新」横幅与「载入最新」入口 ' + JSON.stringify({ title: draft54.title, warn: draft54.warn.slice(0, 24) }));
+    await takeShot('course-draft-warn');
+    await ev(`document.querySelector('[data-cact="course-load-latest"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal [data-yes]')`, '载入最新确认框', 30);
+    await sleep(80);
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && window.COURSE._debug.state().remoteChanged === false && window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').note === '远处修改'`, '载入共享盘最新', 60);
+    await sleep(150);
+    const latest54 = await ev(`const st=window.COURSE._debug.state(); const c=st.plan.courses.find(x=>x.id==='${card54.cid}'); return { title:c.title, note:c.note, dirty:st.dirty, remoteChanged:st.remoteChanged, warn: !!document.querySelector('.course-banner.warn') };`);
+    assert(latest54.title === '我要的课程名' && latest54.note === '远处修改' && !latest54.dirty && !latest54.remoteChanged && !latest54.warn, '「载入最新」放弃本地草稿，采用共享盘最新内容 ' + JSON.stringify(latest54));
+
+    /* 54-B 添加题目：本机已同步作业候选 + 纯数字题号直接添加 + 重名校验 */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB;
+      if (DB.state.ojHomeworks.some(h=>h.id==='hw_t54')) await DB.del('ojHomeworks','hw_t54');
+      await DB.put('ojHomeworks', { id:'hw_t54', classNo:'420', hwId:'hw_t54', name:'循环练习', startTime:'', endTime:'', total:2, createdAt: Date.now(), problems:[ { probId:'1001', title:'A+B' }, { probId:'1002', title:'求和' } ] });
+      const card=document.querySelector('.course-card[data-cid="${card54.cid}"]');
+      if (!card.querySelector('.cc-probs')) card.querySelector('.cc-title').click();
+      return true; })()`);
+    await sleep(180);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-add-problem"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'course-add' && !!document.querySelector('#course-add-q')`, '添加题目子页', 40);
+    await sleep(180);
+    const add54a = await ev(`return { head: document.querySelector('.course-sub-head .course-h')?.textContent.trim(), sub: document.querySelector('.course-sub-head .muted')?.textContent || '', count: document.querySelector('#course-add-count')?.textContent.trim(), candidates:[...document.querySelectorAll('#course-add-results .add-row')].map(r=>r.querySelector('.add-title')?.textContent.trim().replace(/\\s+/g,' ').trim()), focused: document.activeElement && document.activeElement.id, back: !document.querySelector('#btn-back').classList.contains('hidden'), empty: !!document.querySelector('.course-empty') };`);
+    assert(add54a.head === '添加题目' && add54a.sub.includes('课程：我要的课程名') && add54a.count === '已选 0 题' && add54a.focused === 'course-add-q' && add54a.back && !add54a.empty, '添加题目子页：显示课程名与已选数量，输入框自动聚焦，返回键可见 ' + JSON.stringify({ head: add54a.head, count: add54a.count, focus: add54a.focused }));
+    assert(add54a.candidates.includes('#1001 A+B') && add54a.candidates.includes('#1002 求和'), '搜索框下方列出本机已同步作业里的题目候选 ' + JSON.stringify(add54a.candidates));
+    await ev(`document.querySelector('#course-add-results [data-cact="course-add-pick"][data-pid="1001"]').click(); return true;`);
+    await wait(`document.querySelector('#course-add-count')?.textContent.trim() === '已选 1 题'`, '从候选添加第一题', 30);
+    await ev(`const inp=document.querySelector('#course-add-q'); inp.value='2048'; inp.dispatchEvent(new Event('input', { bubbles:true })); return true;`);
+    await sleep(700);
+    const add54c = await ev(`const dir=document.querySelector('#course-add-results .add-direct'); const st=document.querySelector('#course-add-results .add-state'); return { has: !!dir, txt: dir && dir.textContent.replace(/\\s+/g,' ').trim(), btn: dir && dir.querySelector('[data-cact="course-add-direct"]')?.dataset.pid, state: st?.textContent.trim() || '', retry: !!(st && st.querySelector('[data-cact="course-add-retry"]')), rows: document.querySelectorAll('#course-add-results .add-row').length };`);
+    assert(add54c.has && add54c.btn === '2048' && add54c.state.includes('没有搜到匹配的题目：换个关键词，或直接输入完整题号') && !add54c.retry, '浏览器环境（非 APK）不联网搜索，提示没有搜到；纯数字题号给出「直接添加 #题号」入口 ' + JSON.stringify({ btn: add54c.btn, state: add54c.state.slice(0, 22) }));
+    await ev(`document.querySelector('#course-add-results [data-cact="course-add-direct"]').click(); return true;`);
+    await wait(`document.querySelector('#course-add-count')?.textContent.trim() === '已选 2 题'`, '直接按题号添加', 30);
+    const add54d = await ev(`const c=window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}'); return { pids:c.problems.map(p=>p.pid+':'+p.title).join('|'), count:document.querySelector('#course-add-count').textContent.trim(), toast: document.querySelector('#toast-root')?.textContent.trim() || '' };`);
+    assert(add54d.pids === '1001:A+B|2048:题目 2048' && add54d.toast.includes('已添加 #2048'), '按题号直接添加成功（读不到标题时按「题目 题号」加入并提示已添加） ' + JSON.stringify({ pids: add54d.pids, toast: add54d.toast }));
+    await ev(`return (async()=>{ const r=await window.COURSE.addProblem('${card54.cid}','1001','重复'); window.__dup54 = r; return r.ok; })()`);
+    const dup54 = await ev(`return window.__dup54;`);
+    assert(dup54.ok === false && dup54.reason === '该题目已在课程中', '同一题号不能重复加入课程 ' + JSON.stringify(dup54));
+    await ev(`document.querySelector('[data-cact="course-add-done"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === null && window.__YS.V.tab === 'course' && document.querySelectorAll('.course-card[data-cid="${card54.cid}"] .cp-row').length === 2`, '完成添加返回课程页', 40);
+    await sleep(150);
+    const probs54 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:[...c.querySelectorAll('.cp-row')].map(r=>r.querySelector('.cp-pid')?.textContent.trim() + ' ' + r.querySelector('.cp-title')?.textContent.trim().replace(/\\s+/g,' ').trim()).join(' ; '), as:[...c.querySelectorAll('.cp-as')].map(b=>b.textContent.trim()).join(','), meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), act:c.querySelector('[data-cact="course-materials"]')?.textContent.trim() };`);
+    assert(probs54.rows.includes('#1001 A+B') && probs54.rows.includes('#2048 题目 2048') && probs54.as === '题解 +,题解 +' && probs54.meta.includes('2 题'), '展开后的题目行显示序号 / 题号 / 标题 / 题解入口，课程题数更新为 2 ' + JSON.stringify({ rows: probs54.rows, meta: probs54.meta }));
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving && !!window.__dav54.files['courses/plan.dat']`, '保存新增题目', 80);
+    await sleep(150);
+    const savedProbs54 = await ev(`return (async()=>{ const p=await window.__dav54Plan(); return p.courses.find(c=>c.id==='${card54.cid}').problems.map(x=>x.pid).join(','); })()`);
+    assert(savedProbs54 === '1001,2048', '保存后共享盘清单的题目顺序为 1001,2048 ' + savedProbs54);
+    await takeShot('course-probs');
+
+    /* 课程题目阅读器：复用阅读器打开独立题号页 /problem/{pid}（浏览器无原生抓取时显示错误态与重试） */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cp-main').click(); return true;`);
+    await wait(`!!window.__YS.V.reader && window.__YS.V.reader.course === true && window.__YS.V.reader.loading === false`, '课程题目阅读器（错误态）', 60);
+    await sleep(150);
+    const rd54 = await ev(`const r=window.__YS.V.reader; return { probId:r.probId, course:r.course, url:r.url, title:r.title, err:r.error || '', errUi: !!document.querySelector('#reader-root .reader-error'), titleUi: document.querySelector('#reader-root .reader-title')?.textContent.trim() || '', actions:[...document.querySelectorAll('#reader-root .reader-actions button')].map(b=>b.textContent.trim()).join(','), retry: !!document.querySelector('#reader-root [data-act="reader-retry"]'), openOj: !!document.querySelector('#reader-root [data-act="reader-open-oj"]') };`);
+    assert(rd54.probId === '1001' && rd54.course && rd54.url.endsWith('/problem/1001') && rd54.title === 'A+B' && rd54.titleUi === 'A+B', '点题目复用阅读器打开独立题号页 /problem/1001，标题取题目标题 ' + JSON.stringify({ url: rd54.url, title: rd54.titleUi }));
+    assert(rd54.err.includes('APK') && rd54.errUi && rd54.retry && rd54.openOj, '浏览器环境抓取失败时显示错误说明、重试与在 OJ 打开原页入口 ' + JSON.stringify({ err: rd54.err.slice(0, 24) }));
+    await takeShot('course-reader-error');
+    const hb54r = await ev(`const r = window.__ysHandleBack(); return { r, reader: window.__YS.V.reader, tab: window.__YS.V.tab, sub: window.__YS.V.sub };`);
+    assert(hb54r.r === 'handled' && !hb54r.reader && hb54r.tab === 'course' && !hb54r.sub, '系统返回键关闭课程阅读器并回到课程页 ' + JSON.stringify(hb54r));
+
+    /* 54-C 题解 / 资料：上传加密、类型与大小白名单、下载校验并使用缓存、内置预览与外部应用打开 */
+    const up54 = await ev(`return (async()=>{
+      const C=window.COURSE, d=window.__dav54;
+      const bytes = new TextEncoder().encode('用前缀和做，记得开 long long');
+      const r = await C.uploadBytes('题解说明.txt', bytes, 'solution', '${card54.cid}', '1001', 'text/plain');
+      const path = r.asset && r.asset.path;
+      const file = path ? d.files['courses/' + path] : null;
+      const raw = file ? file.bytes : new Uint8Array(0);
+      const txt = new TextDecoder().decode(raw);
+      const p = await window.__dav54Plan();
+      const a2 = p.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets[0] || {};
+      return { ok:r.ok, path, plainLen: bytes.length, magic: Array.from(raw.slice(0,5)).join(','), encrypted: raw.length > bytes.length && txt.indexOf('前缀和') < 0 && txt.indexOf('long long') < 0, dirs: Object.keys(d.dirs).filter(k=>k.indexOf('${card54.cid}') >= 0).sort().join(','), name:a2.name, kind:a2.kind, mime:a2.mime, size:a2.size, shaLen:(a2.sha256||'').length, rev:a2.rev, pathInPlan:a2.path === path, dirty: C._debug.state().dirty, sync: document.querySelector('.course-sync')?.textContent.trim() || '', probs:[...document.querySelectorAll('.course-card[data-cid="${card54.cid}"] .cp-as')].map(b=>b.textContent.trim()).join(',') };
+    })()`);
+    assert(up54.ok && up54.path.indexOf(`s/l2/${card54.cid}/p/1001/a_`) === 0 && up54.path.endsWith('__r1.bin'), '题解上传到约定路径 courses/s/<阶段>/<课程>/p/<题号>/a_<id>__r1.bin ' + up54.path);
+    assert(up54.magic === '89,83,67,49,1' && up54.encrypted && up54.dirs === `courses/s/l2/${card54.cid},courses/s/l2/${card54.cid}/p,courses/s/l2/${card54.cid}/p/1001`, '资料按目录逐级创建并加密为 YSC1 封套（密文不含明文内容） ' + JSON.stringify({ magic: up54.magic, dirs: up54.dirs }));
+    assert(up54.name === '题解说明.txt' && up54.kind === 'solution' && up54.mime === 'text/plain' && up54.size === up54.plainLen && up54.shaLen === 64 && up54.rev === 1 && up54.pathInPlan, '清单记录题解名称 / 类型 / MIME / 大小 / SHA-256 / 版本与路径 ' + JSON.stringify({ name: up54.name, kind: up54.kind, size: up54.size }));
+    assert(up54.dirty === false && up54.sync.startsWith('已同步') && up54.probs === '题解 1,题解 +', '上传后自动保存清单（不需要手动点保存），题目行题解数变为 1 ' + JSON.stringify({ sync: up54.sync, probs: up54.probs }));
+
+    const rej54 = await ev(`return (async()=>{
+      const C=window.COURSE; const cid='${card54.cid}';
+      const b = s => new TextEncoder().encode(s);
+      const r1 = await C.uploadBytes('bad.exe', b('x'), 'solution', cid, '1001');
+      const r2 = await C.uploadBytes('empty.txt', new Uint8Array(0), 'solution', cid, '1001');
+      const r3 = await C.uploadBytes('huge.txt', new Uint8Array(15*1024*1024 + 1), 'solution', cid, '1001');
+      const r4 = await C.uploadBytes('x.txt', b('x'), 'solution', 'c_nope', '');
+      return { r1:r1.reason, r2:r2.reason, r3:r3.reason, r4:r4.reason, ok1:r1.ok, ok2:r2.ok, ok3:r3.ok, ok4:r4.ok };
+    })()`);
+    assert(!rej54.ok1 && rej54.r1.includes('不支持的文件类型') && !rej54.ok2 && rej54.r2.includes('文件内容为空') && !rej54.ok3 && rej54.r3.includes('超过 15 MB') && !rej54.ok4 && rej54.r4.includes('课程不存在'),
+      '上传校验：非白名单类型 / 空文件 / 超过 15 MB / 课程不存在 均被拒绝 ' + JSON.stringify(rej54));
+
+    const dl54 = await ev(`return (async()=>{
+      const C=window.COURSE, DB=window.__YS.DB;
+      const a = C._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets[0];
+      const r1 = await C.getAssetBytes(a);
+      const r2 = await C.getAssetBytes(a);
+      const cacheN = DB.state.courseAssetCache.length;
+      const txt = new TextDecoder().decode(r1.bytes);
+      const rec = window.__dav54.files['courses/' + a.path];
+      const orig = rec.bytes.slice();
+      const bad = rec.bytes.slice(); bad[bad.length - 1] ^= 0xff; rec.bytes = bad;
+      await DB.del('courseAssetCache', a.path);
+      let badErr = ''; try { await C.getAssetBytes(a); } catch (e) { badErr = e.code || e.message; }
+      rec.bytes = orig;
+      const r3 = await C.getAssetBytes(a);
+      const sha = await C.sha256Hex(r1.bytes);
+      return { cached1:r1.cached, cached2:r2.cached, cacheN, txt, badErr, back: new TextDecoder().decode(r3.bytes) === txt, shaOk: sha === a.sha256 };
+    })()`);
+    assert(dl54.cached1 === false && dl54.cached2 === true && dl54.cacheN === 1 && dl54.txt === '用前缀和做，记得开 long long' && dl54.back && dl54.shaOk,
+      '下载题解：首次解密下载并写入本机缓存（上限 50 MB），第二次直读缓存；SHA-256 与清单一致 ' + JSON.stringify({ c1: dl54.cached1, c2: dl54.cached2, cache: dl54.cacheN }));
+    assert(dl54.badErr === 'DECRYPT', '共享盘文件被篡改（清缓存后）解密失败并抛 DECRYPT ' + dl54.badErr);
+
+    const pv54 = await ev(`return (async()=>{
+      const C=window.COURSE;
+      const a = C._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets[0];
+      const out = {};
+      window.__capOld54 = window.Capacitor;
+      window.__open54 = null;
+      window.Capacitor = { Plugins: { SigninNative: { openSharedFile: async o => { window.__open54 = { name:o.name, mime:o.mime, b64:o.base64 }; return { ok:true, app:'view' }; } } } };
+      await C._debug.openAsset(a);
+      const m=document.querySelector('#modal-root .modal');
+      out.title = m && m.querySelector('.asset-preview-title') && m.querySelector('.asset-preview-title').textContent.trim();
+      out.text = m && m.querySelector('.asset-preview-text') && m.querySelector('.asset-preview-text').textContent;
+      out.hasExt = !!(m && m.querySelector('[data-ext]'));
+      m.querySelector('[data-close]').click();
+      const pdfBytes = new TextEncoder().encode('%PDF-1.4 course handout');
+      const up = await C.uploadBytes('讲义.pdf', pdfBytes, 'handout', '${card54.cid}', '', 'application/pdf');
+      window.__open54 = null;
+      await C._debug.openAsset(up.asset);
+      const o = window.__open54 || {};
+      const dec = o.b64 ? atob(o.b64) : '';
+      out.pdfOk = up.ok;
+      out.openName = o.name; out.openMime = o.mime; out.openTxt = dec; out.modalAfter = !!document.querySelector('#modal-root .modal');
+      const st = C._debug.state();
+      const cc = st.plan.courses.find(c=>c.id==='${card54.cid}');
+      out.mat = cc.materials.map(x=>x.name + ':' + x.kind + ':' + (x.path.indexOf('/m/a_') > 0)).join('|');
+      out.assetsN = cc.problems.find(p=>p.pid==='1001').assets.length;
+      window.Capacitor = window.__capOld54;
+      return out;
+    })()`);
+    assert(pv54.title === '题解说明.txt' && pv54.text === '用前缀和做，记得开 long long' && pv54.hasExt, '文本类题解在软件内预览（前 300 KB），并可用其他应用打开 ' + JSON.stringify({ title: pv54.title, txt: pv54.text }));
+    assert(pv54.pdfOk && pv54.openName === '讲义.pdf' && pv54.openMime === 'application/pdf' && pv54.openTxt === '%PDF-1.4 course handout' && !pv54.modalAfter, 'PDF 课程资料交给系统应用打开（原生 openSharedFile 收到文件名 / MIME / 内容） ' + JSON.stringify({ name: pv54.openName, mime: pv54.openMime }));
+    assert(pv54.mat === '讲义.pdf:handout:true' && pv54.assetsN === 1, '课程资料存在 courses/s/<阶段>/<课程>/m/ 下，与题目题解分开 ' + pv54.mat);
+
+    /* 题解面板：分类 tab / 空状态 / 预览 / 重命名 / 删除（只移除清单，保留共享盘文件） */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cp-row .cp-as').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .as-tabs')`, '题解面板', 30);
+    await sleep(130);
+    const sh54a = await ev(`const sh=document.querySelector('#sheet-root .csheet'); return { title:sh.querySelector('.cs-title')?.textContent.replace(/\\s+/g,' ').trim(), tabs:[...sh.querySelectorAll('.as-tab')].map(b=>b.textContent.trim()+(b.classList.contains('active')?'*':'')).join('|'), rows:[...sh.querySelectorAll('.as-row')].map(r=>r.querySelector('.as-name').textContent.trim()+'|'+r.querySelector('.as-meta').textContent.trim()).join(';'), upBtn:sh.querySelector('[data-cact="asset-upload"]')?.textContent.trim() };`);
+    assert(sh54a.title === '#1001 A+B' && sh54a.tabs === '题解 1*|标程 0|其他 0' && sh54a.rows.indexOf('题解说明.txt|') === 0 && sh54a.rows.indexOf('用其他应用打开') < 0 && sh54a.upBtn === '＋ 上传题解', '题目题解面板：标题为「#题号 标题」，分类 tab 为题解 / 标程 / 其他并显示数量 ' + JSON.stringify({ title: sh54a.title, tabs: sh54a.tabs, up: sh54a.upBtn }));
+    await takeShot('course-asset-sheet');
+    await ev(`document.querySelector('#sheet-root .as-tab[data-kind="code"]').click(); return true;`);
+    await sleep(110);
+    const sh54b = await ev(`const sh=document.querySelector('#sheet-root .csheet'); return { active: sh.querySelector('.as-tab.active')?.textContent.trim(), empty: sh.querySelector('.as-empty')?.textContent.trim(), up: sh.querySelector('[data-cact="asset-upload"]')?.textContent.trim(), rows: sh.querySelectorAll('.as-row').length };`);
+    assert(sh54b.active === '标程 0' && sh54b.empty === '还没有标程，上传参考代码' && sh54b.up === '＋ 上传标程' && sh54b.rows === 0, '切换到「标程」：空状态提示与上传按钮文案跟随分类 ' + JSON.stringify(sh54b));
+    await ev(`document.querySelector('#sheet-root .as-tab[data-kind="solution"]').click(); return true;`);
+    await sleep(100);
+    await ev(`document.querySelector('#sheet-root .as-row .as-main').click(); return true;`);
+    await wait(`!!document.querySelector('#modal-root .modal .asset-preview-text')`, '面板内预览题解', 30);
+    await sleep(90);
+    const pv54b = await ev(`const m=document.querySelector('#modal-root .modal'); const t=m.querySelector('.asset-preview-text')?.textContent || ''; m.querySelector('[data-close]').click(); return { t, sheet: !!document.querySelector('#sheet-root .csheet') };`);
+    assert(pv54b.t === '用前缀和做，记得开 long long' && pv54b.sheet, '点面板中的题解行打开预览弹窗，关闭后回到题解面板 ' + JSON.stringify(pv54b));
+    await ev(`document.querySelector('#sheet-root .as-row .as-more').click(); return true;`);
+    await wait(`!!document.querySelector('#modal-root [data-m="rename"]')`, '文件更多菜单', 30);
+    await sleep(80);
+    const menu54 = await ev(`return [...document.querySelectorAll('#modal-root [data-m]')].map(b=>b.dataset.m + ':' + b.textContent.trim()).join(',');`);
+    assert(menu54 === 'open:预览,ext:用其他应用打开,rename:重命名（只改显示名）,del:删除（只从清单移除）', '文件菜单：预览 / 用其他应用打开 / 重命名（只改显示名）/ 删除（只从清单移除） ' + menu54);
+    await ev(`document.querySelector('#modal-root [data-m="rename"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #af-name')`, '重命名文件弹窗', 30);
+    await sleep(90);
+    await ev(`const i=document.querySelector('#af-name'); i.value='题解-v2.txt'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets[0].name === '题解-v2.txt' && window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '重命名并自动保存', 60);
+    await sleep(150);
+    const ren54 = await ev(`return (async()=>{ const p=await window.__dav54Plan(); const a=p.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets[0]; return { name:a.name, pathSame:a.path==='${up54.path}', sheetName: document.querySelector('#sheet-root .as-name')?.textContent.trim() }; })()`);
+    assert(ren54.name === '题解-v2.txt' && ren54.pathSame && ren54.sheetName === '题解-v2.txt', '重命名只改清单显示名（共享盘路径不变），面板就地刷新 ' + JSON.stringify(ren54));
+    await ev(`document.querySelector('#sheet-root .as-row .as-more').click(); return true;`);
+    await wait(`!!document.querySelector('#modal-root [data-m="del"]')`, '文件菜单（删除）', 30);
+    await sleep(80);
+    await ev(`document.querySelector('#modal-root [data-m="del"]').click(); return true;`);
+    await wait(`!!document.querySelector('#modal-root [data-ok]')`, '删除文件确认框', 30);
+    await sleep(80);
+    await ev(`document.querySelector('#modal-root [data-ok]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets.length === 0 && window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '从清单移除题解并自动保存', 60);
+    await sleep(160);
+    const del54b = await ev(`return (async()=>{ const p=await window.__dav54Plan(); return { assets:p.courses.find(c=>c.id==='${card54.cid}').problems.find(p=>p.pid==='1001').assets.length, fileKept: !!window.__dav54.files['courses/${up54.path}'], empty: document.querySelector('#sheet-root .as-empty')?.textContent.trim(), cpAs: document.querySelector('.course-card[data-cid="${card54.cid}"] .cp-as')?.textContent.trim() }; })()`);
+    assert(del54b.assets === 0 && del54b.fileKept && del54b.empty === '还没有题解，上传讲解文档或思路说明' && del54b.cpAs === '题解 +', '删除题解只从清单移除（共享盘文件保留，v1 不自动清理），题目行恢复「题解 +」 ' + JSON.stringify(del54b));
+
+    /* 课程资料面板 */
+    await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
+    await sleep(90);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .mat-kind-row')`, '课程资料面板', 30);
+    await sleep(100);
+    const sh54c = await ev(`const sh=document.querySelector('#sheet-root .csheet'); const sel=sh.querySelector('#course-mat-kind'); const out={ title:sh.querySelector('.cs-title')?.textContent.replace(/\\s+/g,' ').trim(), rows:[...sh.querySelectorAll('.as-row')].map(r=>r.querySelector('.as-name').textContent.trim() + '|' + (r.querySelector('.as-kind')?.textContent.trim() || '') + '|' + r.querySelector('.as-meta').textContent.trim()).join(';'), kinds:[...sel.options].map(o=>o.value + ':' + o.textContent.trim()).join(','), up:sh.querySelector('[data-cact="asset-upload"]')?.textContent.trim() }; sel.value='notes'; sel.dispatchEvent(new Event('change', { bubbles:true })); out.matKind = window.COURSE._debug.ui.matKind; return out;`);
+    assert(sh54c.title === '资料 · 我要的课程名' && sh54c.rows.indexOf('讲义.pdf|课件|') === 0 && sh54c.rows.includes('用其他应用打开') && sh54c.kinds === 'handout:课件,notes:讲义,code:代码,other:其他' && sh54c.up === '＋ 上传资料' && sh54c.matKind === 'notes',
+      '课程资料面板：列出课件 / 讲义 / 代码分类与文件，非预览类型标注「用其他应用打开」 ' + JSON.stringify({ title: sh54c.title, rows: sh54c.rows.slice(0, 40), kinds: sh54c.kinds }));
+    await takeShot('course-material-sheet');
+    await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
+    await sleep(90);
+    const closed54 = await ev(`return { sheet: window.COURSE._debug.ui.sheet, root: document.querySelector('#sheet-root').innerHTML.length };`);
+    assert(closed54.sheet === null && closed54.root === 0, '关闭面板后清空独立容器 #sheet-root ' + JSON.stringify(closed54));
+
+    /* 54-D 截图分享：单课程长图 / 阶段与全部课程长图 / 分享弹窗 */
+    const shot54 = await ev(`return (async()=>{
+      const C=window.COURSE, st=C._debug.state();
+      const c = st.plan.courses.find(x=>x.id==='${card54.cid}');
+      const s1 = await C.makeCourseShot(c);
+      const s2 = await C.makeStageShot('');
+      const s3 = await C.makeStageShot('l2');
+      let s4err=''; try { await C.makeStageShot('l_nope'); } catch(e) { s4err = e.message; }
+      return { w1:s1.width, h1:s1.height, p1:s1.dataUrl.indexOf('data:image/png;base64,')===0, f1:s1.filename, w2:s2.width, h2:s2.height, f2:s2.filename, f3:s3.filename, h3:s3.height, s4err };
+    })()`);
+    assert(shot54.w1 === 750 && shot54.h1 > 300 && shot54.p1 && shot54.f1.indexOf('课程计划_') === 0 && shot54.f1.endsWith('.png') && shot54.f2.indexOf('全部阶段') > 0 && shot54.f3.indexOf('基础') > 0 && shot54.s4err === '阶段不存在',
+      '截图 Canvas 生成 750 宽 PNG：单课程（' + shot54.w1 + '×' + shot54.h1 + '）、全部课程（' + shot54.w2 + '×' + shot54.h2 + '）、单阶段；阶段不存在时报错');
+    await ev(`return (async()=>{ await window.COURSE.shareCourseShot('${card54.cid}'); return true; })()`);
+    await wait(`!!document.querySelector('#modal-root .shot-img')`, '课程分享截图弹窗', 60);
+    await sleep(150);
+    const sh54d = await ev(`const m=document.querySelector('#modal-root .modal'); const img=m.querySelector('.shot-img'); return { title:m.querySelector('h3')?.textContent.trim(), src: img.src.indexOf('data:image/png')===0, meta:m.querySelector('.shot-meta')?.textContent.trim(), btns:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim()).join(',') };`);
+    assert(sh54d.title === '分享课程 · 我要的课程名' && sh54d.src && sh54d.meta.includes('PNG') && sh54d.btns === '关闭,下载图片', '分享课程：弹窗预览长图，浏览器环境提供「下载图片」 ' + JSON.stringify(sh54d));
+    await ev(`document.querySelector('#modal-root [data-close]').click(); return true;`);
+    await sleep(90);
+    await ev(`return (async()=>{ await window.COURSE.shareStageShot(''); return true; })()`);
+    await wait(`!!document.querySelector('#modal-root .shot-img')`, '阶段分享截图弹窗', 60);
+    const sh54e = await ev(`const m=document.querySelector('#modal-root .modal'); const out={ title:m.querySelector('h3')?.textContent.trim() }; m.querySelector('[data-close]').click(); return out;`);
+    assert(sh54e.title === '分享全部课程', '分享阶段 / 全部课程：全部课程时标题为「分享全部课程」 ' + JSON.stringify(sh54e));
+    await sleep(90);
+
+    /* 编辑题目：上移 / 下移 / 删除需二次确认（只从清单移除，保存后生效） */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;`);
+    await sleep(140);
+    const ed54a = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { editing: c.querySelectorAll('.cp-row.editing').length, rows: c.querySelectorAll('.cp-row').length, pids:[...c.querySelectorAll('.cp-row .cp-pid')].map(x=>x.textContent.trim()).join(','), btn:c.querySelector('[data-cact="course-prob-edit"]')?.textContent.trim(), mini:[...c.querySelectorAll('.cp-row')].map(r=>[...r.querySelectorAll('.cp-mini')].map(b=>b.textContent.trim()+(b.disabled?'(禁用)':'')).join('/')).join(' ; ') };`);
+    assert(ed54a.editing === 2 && ed54a.rows === 2 && ed54a.btn === '完成' && ed54a.mini === '↑(禁用)/↓/删除 ; ↑/↓(禁用)/删除', '「编辑题目」进入编辑模式：每题出现上移 / 下移 / 删除，首行上移、末行下移禁用 ' + JSON.stringify({ editing: ed54a.editing, mini: ed54a.mini }));
+    await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const r=c.querySelector('.cp-row'); r.querySelector('.cp-mini:not([disabled])').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.map(p=>p.pid).join(',') === '2048,1001'`, '题目下移', 30);
+    await sleep(120);
+    const mv54a = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { dom:[...c.querySelectorAll('.cp-row .cp-pid')].map(x=>x.textContent.trim()).join(','), dirty: window.COURSE._debug.state().dirty };`);
+    assert(mv54a.dom === '#2048,#1001' && mv54a.dirty, '题目下移：清单顺序与界面顺序同步变为 2048,1001 并标脏 ' + JSON.stringify(mv54a));
+    await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const rows=[...c.querySelectorAll('.cp-row')]; rows[1].querySelector('.cp-mini').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.map(p=>p.pid).join(',') === '1001,2048'`, '题目上移还原', 30);
+    await sleep(120);
+    await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const rows=[...c.querySelectorAll('.cp-row')]; rows[1].querySelector('[data-cact="course-prob-del"]').click(); return true;`);
+    await sleep(120);
+    const del54a = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const r=c.querySelectorAll('.cp-row')[1]; return { confirm: r.querySelector('.cp-confirm-t')?.textContent.trim(), ok: !!r.querySelector('[data-cact="course-prob-del-ok"]'), cancel: !!r.querySelector('[data-cact="course-prob-del-cancel"]'), pids: window.COURSE._debug.state().plan.courses.find(x=>x.id==='${card54.cid}').problems.map(p=>p.pid).join(',') };`);
+    assert(del54a.confirm === '删除？' && del54a.ok && del54a.cancel && del54a.pids === '1001,2048', '点删除先出现行内「删除？」确认（删除 / 取消），未确认前不动清单 ' + JSON.stringify(del54a));
+    await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const r=c.querySelectorAll('.cp-row')[1]; r.querySelector('[data-cact="course-prob-del-cancel"]').click(); return true;`);
+    await sleep(110);
+    const del54a2 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); const r=c.querySelectorAll('.cp-row')[1]; return { confirm: !!r.querySelector('.cp-confirm-t'), delBtn: !!r.querySelector('[data-cact="course-prob-del"]'), pids: window.COURSE._debug.state().plan.courses.find(x=>x.id==='${card54.cid}').problems.map(p=>p.pid).join(',') };`);
+    assert(!del54a2.confirm && del54a2.delBtn && del54a2.pids === '1001,2048', '取消删除恢复编辑按钮，清单不变 ' + JSON.stringify(del54a2));
+    await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); c.querySelectorAll('.cp-row')[1].querySelector('[data-cact="course-prob-del"]').click(); return true;`);
+    await sleep(110);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cp-row [data-cact="course-prob-del-ok"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.map(p=>p.pid).join(',') === '1001'`, '确认删除题目', 30);
+    await sleep(130);
+    const del54a3 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:c.querySelectorAll('.cp-row').length, meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), dirty: window.COURSE._debug.state().dirty, toast: document.querySelector('#toast-root')?.textContent.trim() || '' };`);
+    assert(del54a3.rows === 1 && del54a3.meta.includes('1 题') && del54a3.dirty && del54a3.toast.includes('已删除题目'), '确认后题目从清单移除（点保存后生效），题数变为 1 ' + JSON.stringify({ rows: del54a3.rows, meta: del54a3.meta }));
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;`);
+    await sleep(110);
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '保存删除题目', 80);
+    await sleep(150);
+    const savedDel54 = await ev(`return (async()=>{ const p=await window.__dav54Plan(); return p.courses.find(c=>c.id==='${card54.cid}').problems.map(x=>x.pid).join(','); })()`);
+    assert(savedDel54 === '1001', '保存后共享盘清单只剩 1001（删除按「保存」才生效） ' + savedDel54);
+
+    /* 课程菜单：复制 / 删除 / 上移下移禁用态 */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-menu"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .menu-list')`, '课程菜单', 30);
+    await sleep(110);
+    const mn54 = await ev(`const sh=document.querySelector('#sheet-root .csheet'); return { title: sh.querySelector('.cs-title')?.textContent.trim(), items:[...sh.querySelectorAll('.menu-item')].map(b=>b.textContent.trim()+(b.disabled?'(禁用)':'')).join('|'), foot: sh.querySelector('.cs-foot')?.textContent.trim() || '' };`);
+    assert(mn54.title === '《我要的课程名》' && mn54.items === '重命名 / 编辑备注与阶段|复制课程|上移(禁用)|下移(禁用)|分享此课程（生成图片）|删除课程' && mn54.foot.includes('阶段：基础') && mn54.foot.includes('点「保存」后生效'),
+      '课程菜单：「⋯」含编辑 / 复制 / 上移 / 下移 / 分享 / 删除，单一课程时上下移禁用 ' + JSON.stringify({ title: mn54.title, items: mn54.items }));
+    await takeShot('course-menu-sheet');
+    await ev(`document.querySelector('#sheet-root [data-cact="course-dup"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.length === 3 && !document.querySelector('#sheet-root .csheet')`, '复制课程', 40);
+    await sleep(150);
+    const dup54b = await ev(`const st=window.COURSE._debug.state(); const cp=st.plan.courses.find(c=>c.title.indexOf('副本') > 0); return { n:st.plan.courses.length, title:cp && cp.title, copyId: cp && cp.id, useCount: cp && cp.useCount, pids: cp && cp.problems.map(p=>p.pid).join(','), dirty:st.dirty, cards:document.querySelectorAll('.course-card').length };`);
+    assert(dup54b.n === 3 && dup54b.title === '我要的课程名 副本' && dup54b.useCount === 0 && dup54b.pids === '1001' && dup54b.dirty && dup54b.cards === 3, '复制课程：生成「… 副本」，使用次数清零、题目一并复制 ' + JSON.stringify({ title: dup54b.title, pids: dup54b.pids }));
+    await ev(`document.querySelector('.course-card[data-cid="${dup54b.copyId}"] .cc-ico[data-cact="course-menu"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .menu-list')`, '副本菜单', 30);
+    await sleep(90);
+    await ev(`document.querySelector('#sheet-root [data-cact="course-del"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal [data-yes]')`, '删除课程确认框', 30);
+    await sleep(90);
+    const delC54 = await ev(`const m=document.querySelector('#modal-root .modal'); return { h: m.querySelector('h3')?.textContent.trim(), p: m.querySelector('p')?.textContent || '', yes: m.querySelector('[data-yes]')?.textContent.trim() };`);
+    assert(delC54.h === '删除课程' && delC54.p.includes('《我要的课程名 副本》') && delC54.p.includes('共享盘上的资料文件会保留') && delC54.p.includes('点「保存」后才会写入共享盘') && delC54.yes === '删除',
+      '删除课程需确认：说明只从清单移除、点保存后生效、共享盘资料文件保留 ' + JSON.stringify({ h: delC54.h }));
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().plan.courses.length === 2`, '确认删除副本课程', 40);
+    await sleep(140);
+    const delC54b = await ev(`const st=window.COURSE._debug.state(); return { n:st.plan.courses.length, dirty:st.dirty, ids:st.plan.courses.map(c=>c.id).join(','), cards:document.querySelectorAll('.course-card').length };`);
+    assert(delC54b.n === 2 && delC54b.dirty && delC54b.cards === 2, '删除课程只从清单移除，未保存前共享盘不变（仍为 dirty） ' + JSON.stringify({ n: delC54b.n, dirty: delC54b.dirty }));
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '保存删除课程', 80);
+    await sleep(150);
+    const delC54c = await ev(`return (async()=>{ const p=await window.__dav54Plan(); return p.courses.map(c=>c.id).join(','); })()`);
+    assert(delC54c.split(',').length === 2 && delC54c.includes(card54.cid) && delC54c.includes('c_t2'), '保存后共享盘清单剩两门课程（原课程与另一位老师新增的课程） ' + delC54c);
+
+    /* 54-E 阶段管理：增删改排序 */
+    await ev(`document.querySelector('.stage-chip.stage-manage').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'course-stages' && document.querySelectorAll('.stage-item').length === 6`, '阶段管理子页', 40);
+    await sleep(150);
+    const sg54a = await ev(`return { h: document.querySelector('.course-sub-head .course-h')?.textContent.trim(), names:[...document.querySelectorAll('.stage-item .stage-item-name')].map(x=>x.textContent.trim()).join(','), desc0: document.querySelector('.stage-item .stage-item-desc')?.textContent.trim(), addInput: !!document.querySelector('#course-stage-new'), addBtn: document.querySelector('[data-cact="course-stage-add"]')?.textContent.trim(), back: !document.querySelector('#btn-back').classList.contains('hidden') };`);
+    assert(sg54a.h === '阶段管理' && sg54a.names === '零基础,入门,基础,进阶,提高,竞赛' && sg54a.desc0.includes('门课程') && sg54a.addInput && sg54a.addBtn === '添加' && sg54a.back, '阶段管理页：按顺序列出六个默认阶段（含说明与课程数）与新增阶段表单 ' + JSON.stringify({ names: sg54a.names, desc0: sg54a.desc0 }));
+    await takeShot('course-stages');
+    await ev(`const i=document.querySelector('#course-stage-new'); i.value='CSP-J 冲刺'; document.querySelector('[data-cact="course-stage-add"]').click(); return true;`);
+    await wait(`document.querySelectorAll('.stage-item').length === 7`, '新增阶段', 40);
+    await sleep(140);
+    const sg54b = await ev(`const items=[...document.querySelectorAll('.stage-item')]; const last=items[items.length-1]; return { n:items.length, last: last.querySelector('.stage-item-name')?.textContent.trim(), dirty: window.COURSE._debug.state().dirty, sid: window.COURSE._debug.state().plan.stages[window.COURSE._debug.state().plan.stages.length-1].id };`);
+    assert(sg54b.n === 7 && sg54b.last === 'CSP-J 冲刺' && sg54b.dirty, '新增阶段「CSP-J 冲刺」排在最后并标脏 ' + JSON.stringify({ n: sg54b.n, last: sg54b.last }));
+    await ev(`const items=[...document.querySelectorAll('.stage-item')]; items[items.length-1].querySelector('[data-cact="course-stage-rename"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal #sf-name')`, '编辑阶段弹窗', 30);
+    await sleep(130);
+    const sg54c0 = await ev(`return { h: document.querySelector('.modal h3')?.textContent.trim(), name: document.querySelector('#sf-name').value, desc: document.querySelector('#sf-desc').value };`);
+    assert(sg54c0.h === '编辑阶段' && sg54c0.name === 'CSP-J 冲刺' && sg54c0.desc === '', '编辑阶段弹窗回填名称与说明 ' + JSON.stringify(sg54c0));
+    await ev(`document.querySelector('#sf-name').value='冲刺班'; document.querySelector('#sf-desc').value='赛前集训'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`[...document.querySelectorAll('.stage-item .stage-item-name')].some(x=>x.textContent.trim()==='冲刺班')`, '重命名阶段', 40);
+    await sleep(140);
+    const sg54c = await ev(`const items=[...document.querySelectorAll('.stage-item')]; const last=items[items.length-1]; return { names: items.map(x=>x.querySelector('.stage-item-name').textContent.trim()).join(','), lastDesc: last.querySelector('.stage-item-desc')?.textContent.trim() };`);
+    assert(sg54c.names === '零基础,入门,基础,进阶,提高,竞赛,冲刺班' && sg54c.lastDesc.includes('赛前集训') && sg54c.lastDesc.includes('0 门课程'), '阶段改名与说明生效 ' + JSON.stringify(sg54c));
+    await ev(`const items=[...document.querySelectorAll('.stage-item')]; items[items.length-1].querySelector('[data-cact="course-stage-up"]').click(); return true;`);
+    await wait(`[...document.querySelectorAll('.stage-item .stage-item-name')].map(x=>x.textContent.trim()).join(',') === '零基础,入门,基础,进阶,提高,冲刺班,竞赛'`, '阶段上移', 40);
+    assert(true, '阶段上移：冲刺班移到竞赛之前');
+    await ev(`const items=[...document.querySelectorAll('.stage-item')]; items[items.length-2].querySelector('[data-cact="course-stage-del"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal [data-yes]')`, '删除阶段确认框', 30);
+    await sleep(100);
+    const sg54d0 = await ev(`const m=document.querySelector('#modal-root .modal'); return { h:m.querySelector('h3')?.textContent.trim(), p:m.querySelector('p')?.textContent || '' };`);
+    assert(sg54d0.h === '删除阶段' && sg54d0.p.includes('将删除阶段「冲刺班」') && sg54d0.p.includes('点「保存」后生效'), '删除阶段需确认并提示点保存后生效 ' + JSON.stringify(sg54d0));
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`document.querySelectorAll('.stage-item').length === 6 && !window.COURSE._debug.ui.saving`, '删除阶段', 40);
+    await sleep(140);
+    const sg54d = await ev(`return { names:[...document.querySelectorAll('.stage-item .stage-item-name')].map(x=>x.textContent.trim()).join(','), stages: window.COURSE._debug.state().plan.stages.map(s=>s.name).join(','), dirty: window.COURSE._debug.state().dirty };`);
+    assert(sg54d.names === '零基础,入门,基础,进阶,提高,竞赛' && sg54d.stages === '零基础,入门,基础,进阶,提高,竞赛' && sg54d.dirty, '删除阶段后恢复六个默认阶段（点保存后写入共享盘） ' + JSON.stringify(sg54d));
+    const hb54s = await ev(`const r=window.__ysHandleBack(); return { r, sub: window.__YS.V.sub, tab: window.__YS.V.tab };`);
+    assert(hb54s.r === 'handled' && !hb54s.sub && hb54s.tab === 'course', '系统返回键从阶段管理回到课程页 ' + JSON.stringify(hb54s));
+    await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
+    await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '保存阶段改动', 80);
+    await sleep(150);
+
+    /* 54-F 使用课程：选班 / 预填打开新建页（不自动提交）/ 回查核对后记使用次数 / 同名二次确认 / 手动标记 */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB;
+      for (const cid of ['cls_t54','cls_t54u']) { const old=DB.state.classes.find(c=>c.id===cid); if (old) { for (const s of DB.state.students.filter(x=>x.classId===cid)) await DB.del('students', s.id); await DB.del('classes', cid); } }
+      await DB.put('classes', { id:'cls_t54', name:'课程使用班', ojClassNo:'420', createdAt: Date.now() });
+      await DB.put('classes', { id:'cls_t54u', name:'未绑定班', createdAt: Date.now() });
+      await DB.put('students', { id:'stu_t54a', classId:'cls_t54', name:'使用甲', gender:'男', phone:'13800000054', ojAccount:'wc54a', status:'在读', createdAt: Date.now() });
+      await DB.put('students', { id:'stu_t54b', classId:'cls_t54', name:'使用乙', gender:'女', phone:'13800000055', ojAccount:'wc54b', status:'在读', createdAt: Date.now() });
+      window.OJ.isNative = () => true;
+      window.__use54List = [{ hwId:'hw_old54', name:'旧作业', classNo:'420' }];
+      window.__use54OpenN = 0;
+      window.OJ.fetchHomeworkList = async (c, o) => ({ ok:true, homeworks: window.__use54List.slice() });
+      window.OJ.openHomeworkCreate = async a => { window.__use54OpenN++; window.__use54 = a; return { ok:true, filled:{ title:1, desc:1, startAt:1, endAt:1 }, picked:1, tried:1, pass:0, fields:[] }; };
+      window.OJ.verifyNewHomework = async (c, t, known) => { window.__use54v = { classNo:String(c), title:t, known:(known||[]).slice() }; return { ok:true, found:true, hw:{ hwId:'hw_made54', name:t }, newCount:1, total:2 }; };
+      return true;
+    })()`);
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .use-body')`, '使用课程面板', 30);
+    await sleep(140);
+    const use54a = await ev(`const sh=document.querySelector('#sheet-root .csheet'); const sel=sh.querySelector('#use-class'); const d=new Date(Date.now()+7*86400000); const pad=n=>String(n).padStart(2,'0'); const exp=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); return { title:sh.querySelector('.cs-title')?.textContent.replace(/\\s+/g,' ').trim(), opts:[...sel.options].map(o=>o.value + ':' + o.textContent.trim()).join('|'), optCls: sel.value, titleVal: sh.querySelector('#use-title')?.value, endVal: sh.querySelector('#use-end')?.value, exp, endMin: sh.querySelector('#use-end')?.getAttribute('min'), today: window.U.today(), descVal: sh.querySelector('#use-desc')?.value, probs: sh.querySelector('.use-probs')?.textContent.replace(/\\s+/g,' ').trim(), unbound: sh.querySelector('.use-body .muted.small')?.textContent || '', manual: !!sh.querySelector('.use-manual'), openBtn: sh.querySelector('[data-cact="use-open"]')?.textContent.trim(), openDisabled: sh.querySelector('[data-cact="use-open"]')?.disabled, note: sh.querySelector('.use-body > .muted.small:last-of-type')?.textContent || '' };`);
+    assert(use54a.title === '使用课程 · 我要的课程名' && use54a.opts.indexOf('cls_t54:课程使用班 · OJ 班号 420 · 2 人') >= 0 && use54a.opts.indexOf('cls_t54u') < 0, '使用面板只列出已绑定 OJ 班号的班级（含班号与人数） ' + JSON.stringify({ opts: use54a.opts.slice(0, 80) }));
+    assert(use54a.titleVal === '我要的课程名' && use54a.endVal === use54a.exp && use54a.endMin === use54a.today && use54a.descVal === '' && use54a.probs.includes('共 1 题') && use54a.probs.includes('1. #1001 A+B') && use54a.unbound.includes('未绑定班'), '默认作业名 = 课程名、截止 = 7 天后 23:59、说明默认空（不把课程内部备注发给学生）、列出题目 ' + JSON.stringify({ t: use54a.titleVal, end: use54a.endVal, probs: use54a.probs.slice(0, 30) }));
+    assert(use54a.openBtn === '打开 OJ 新建页' && !use54a.openDisabled && !use54a.manual, '未打开前只提供「打开 OJ 新建页」，不显示核对与手动标记 ' + JSON.stringify({ btn: use54a.openBtn }));
+    await ev(`const sel=document.querySelector('#use-class'); sel.value='cls_t54'; sel.dispatchEvent(new Event('change', { bubbles:true })); const d=document.querySelector('#use-desc'); d.value='完成第3讲练习'; document.querySelector('[data-cact="use-open"]').click(); return true;`);
+    await wait(`window.COURSE._debug.ui.use && window.COURSE._debug.ui.use.stage === 'opened'`, '打开 OJ 新建页（预填）', 60);
+    await sleep(150);
+    const use54b = await ev(`const u=window.COURSE._debug.ui.use; const sh=document.querySelector('#sheet-root .csheet'); return { use:{ classId:u.classId, title:u.title, endDate:u.endDate, desc:u.desc, baseline:u.baseline }, call: window.__use54, openN: window.__use54OpenN, stateCls: sh.querySelector('.use-state')?.className, stateTxt: sh.querySelector('.use-state')?.textContent.trim(), btns:[...sh.querySelectorAll('.cs-foot button')].map(b=>b.textContent.trim()).join('|'), manual: !!sh.querySelector('[data-cact="use-manual"]'), fields:[...sh.querySelectorAll('.use-body input, .use-body textarea, .use-body select')].map(x=>x.disabled).join(',') };`);
+    assert(use54b.call.classNo === '420' && use54b.call.title === '我要的课程名' && use54b.call.desc === '完成第3讲练习' && use54b.call.endAt === use54a.exp + 'T23:59' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(use54b.call.startAt) && use54b.call.problemIds.join(',') === '1001',
+      '打开新建作业页：传入班号、标题、说明、开始时间、截止时间（当日 23:59）与题目列表 [' + use54b.call.problemIds.join(',') + '] ' + JSON.stringify({ end: use54b.call.endAt, start: use54b.call.startAt }));
+    assert(JSON.stringify(use54b.use.baseline) === JSON.stringify(['hw_old54']) && use54b.openN === 1, '打开前先读取班级现有作业作为基线（hw_old54），用于回查新作业 ' + JSON.stringify(use54b.use.baseline));
+    assert(use54b.stateCls.includes('ok') && use54b.stateTxt.includes('已在 OJ 打开新建作业页') && use54b.stateTxt.includes('已预填：标题、说明、开始时间、截止时间') && use54b.stateTxt.includes('已自动勾选题目 1/1') && use54b.btns === '重新打开新建页|我已提交，核对结果' && use54b.manual && use54b.fields === 'true,true,true,true',
+      '打开后面板显示预填结果，按钮切换为「重新打开新建页 / 我已提交，核对结果」并锁住表单 ' + JSON.stringify({ st: use54b.stateTxt.slice(0, 60), btns: use54b.btns }));
+    await takeShot('course-use-opened');
+    await ev(`document.querySelector('#sheet-root [data-cact="use-verify"]').click(); return true;`);
+    await wait(`window.COURSE._debug.ui.use && window.COURSE._debug.ui.use.stage === 'done'`, '核对到新作业并记录使用', 60);
+    await sleep(180);
+    const use54c = await ev(`return (async()=>{
+      const u=window.COURSE._debug.ui.use, st=window.COURSE._debug.state(), sh=document.querySelector('#sheet-root .csheet');
+      const c=st.plan.courses.find(x=>x.id==='${card54.cid}');
+      const p=await window.__dav54Plan(); const pc=p.courses.find(x=>x.id==='${card54.cid}');
+      return { v: window.__use54v, doneTxt: sh.querySelector('.use-done-t')?.textContent.trim() || '', doneS: sh.querySelector('.use-done-s')?.textContent.trim() || '', btns:[...sh.querySelectorAll('.use-done .btn')].map(b=>b.textContent.trim()).join('|'), useCount:c.useCount, lastUse:c.lastUse, lastUsedAt:c.lastUsedAt>0, remoteUse:pc.useCount, remoteHw: pc.lastUse && pc.lastUse.hwId, dirty:st.dirty };
+    })()`);
+    assert(use54c.v && use54c.v.classNo === '420' && use54c.v.title === '我要的课程名' && JSON.stringify(use54c.v.known) === JSON.stringify(['hw_old54']), '核对时用打开前的作业基线对比，找出新作业 hw_made54 ' + JSON.stringify(use54c.v && use54c.v.known));
+    assert(use54c.doneTxt.includes('已在「课程使用班」创建作业《我要的课程名》') && use54c.doneTxt.includes('#hw_made54') && use54c.btns === '查看作业|知道了', '核对成功：显示创建的作业与编号，提供「查看作业 / 知道了」 ' + JSON.stringify({ t: use54c.doneTxt, btns: use54c.btns }));
+    assert(use54c.useCount === 1 && use54c.lastUse && use54c.lastUse.hwId === 'hw_made54' && use54c.lastUse.classId === 'cls_t54' && use54c.lastUse.className === '课程使用班' && !use54c.dirty && use54c.remoteUse === 1 && use54c.remoteHw === 'hw_made54',
+      '核对到新作业才记录使用：使用次数 +1、最近使用班级与作业编号，并自动保存到共享盘 ' + JSON.stringify({ cnt: use54c.useCount, last: use54c.lastUse, remote: use54c.remoteUse }));
+    await takeShot('course-use-done');
+    await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
+    await sleep(120);
+    const cardAfterUse = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|') };`);
+    assert(cardAfterUse.meta.includes('已使用 1 次') && cardAfterUse.meta.includes('课程使用班'), '课程卡片显示已使用次数与最近使用的班级 ' + cardAfterUse.meta);
+
+    /* 同名作业二次确认 → 再次打开 → 手动标记已使用 */
+    await ev(`window.__use54List.push({ hwId:'hw_made54', name:'我要的课程名', classNo:'420' }); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet .use-body')`, '再次打开使用面板', 30);
+    await sleep(120);
+    await ev(`const sel=document.querySelector('#use-class'); sel.value='cls_t54'; sel.dispatchEvent(new Event('change', { bubbles:true })); document.querySelector('[data-cact="use-open"]').click(); return true;`);
+    await wait(`window.COURSE._debug.ui.use && window.COURSE._debug.ui.use.stage === 'form' && !!window.COURSE._debug.ui.use.confirmSame`, '同名作业二次确认', 60);
+    await sleep(140);
+    const use54d = await ev(`const u=window.COURSE._debug.ui.use; const sh=document.querySelector('#sheet-root .csheet'); return { msg: u.msg, openN: window.__use54OpenN, stateTxt: sh.querySelector('.use-state')?.textContent.trim() || '', opened: u.opened, btn: sh.querySelector('[data-cact="use-open"]')?.textContent.trim() };`);
+    assert(use54d.opened === false && use54d.openN === 1 && use54d.msg.includes('该班已有同名作业《我要的课程名》') && use54d.btn === '打开 OJ 新建页', '班级已有同名作业时先停下并提示，再点一次才继续（不会重复创建） ' + JSON.stringify({ msg: use54d.msg.slice(0, 26), openN: use54d.openN }));
+    await ev(`document.querySelector('[data-cact="use-open"]').click(); return true;`);
+    await wait(`window.COURSE._debug.ui.use && window.COURSE._debug.ui.use.stage === 'opened' && window.__use54OpenN === 2`, '再次打开新建页', 60);
+    await sleep(140);
+    const use54e = await ev(`const u=window.COURSE._debug.ui.use; return { baseline:u.baseline, confirmSame:u.confirmSame, openN:window.__use54OpenN, call: window.__use54 };`);
+    assert(use54e.baseline.length === 2 && use54e.call.title === '我要的课程名' && use54e.openN === 2, '确认后再次打开新建页，基线包含现有两份作业 ' + JSON.stringify({ baseline: use54e.baseline }));
+    await ev(`document.querySelector('#sheet-root [data-cact="use-manual"]').click(); return true;`);
+    await wait(`!!document.querySelector('.modal [data-yes]')`, '手动标记确认框', 30);
+    await sleep(90);
+    const use54f0 = await ev(`const m=document.querySelector('#modal-root .modal'); return { h:m.querySelector('h3')?.textContent.trim(), p:m.querySelector('p')?.textContent || '', yes:m.querySelector('[data-yes]')?.textContent.trim() };`);
+    assert(use54f0.h === '手动标记已使用' && use54f0.p.includes('使用次数 +1') && use54f0.p.includes('不核对 OJ 上是否真的建了作业') && use54f0.yes === '标记已使用', '手动标记需确认并说明不核对 OJ' + JSON.stringify(use54f0));
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`window.COURSE._debug.ui.use && window.COURSE._debug.ui.use.stage === 'done'`, '手动标记完成', 60);
+    await sleep(180);
+    const use54f = await ev(`return (async()=>{ const st=window.COURSE._debug.state(); const c=st.plan.courses.find(x=>x.id==='${card54.cid}'); const p=await window.__dav54Plan(); const sh=document.querySelector('#sheet-root .csheet'); return { cnt:c.useCount, hw:c.lastUse && c.lastUse.hwId, doneTxt:sh.querySelector('.use-done-t')?.textContent.trim() || '', remote:(p.courses.find(x=>x.id==='${card54.cid}')).useCount, dirty:st.dirty, viewBtn: !!sh.querySelector('[data-cact="use-open-hw"]') }; })()`);
+    assert(use54f.cnt === 2 && use54f.hw === '' && use54f.doneTxt.includes('已手动标记为已使用（使用次数 +1）') && !use54f.viewBtn && use54f.remote === 2 && !use54f.dirty,
+      '手动标记已使用：使用次数再 +1（共 2 次），无作业编号时不显示「查看作业」，已自动保存 ' + JSON.stringify({ cnt: use54f.cnt, hw: use54f.hw, remote: use54f.remote }));
+    await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
+    await sleep(110);
+    await ev(`const O=window.OJ, o=window.__ojOrig54; O.isNative=o.isNative; O.searchProblems=o.searchProblems; O.fetchStandaloneProblem=o.fetchStandaloneProblem; O.fetchHomeworkList=o.fetchHomeworkList; O.openHomeworkCreate=o.openHomeworkCreate; O.verifyNewHomework=o.verifyNewHomework; return true;`);
+
+    /* 54-G 三 tab 适配与返回：面板优先关闭 / 设置返回课程 / 子页返回 / 滑动屏蔽 */
+    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;`);
+    await wait(`!!document.querySelector('#sheet-root .csheet')`, '打开资料面板（测试返回键）', 30);
+    const hb54a = await ev(`const r=window.__ysHandleBack(); return { r, sheet: window.COURSE._debug.ui.sheet, root: document.querySelector('#sheet-root').innerHTML.length, tab: window.__YS.V.tab };`);
+    assert(hb54a.r === 'handled' && hb54a.sheet === null && hb54a.root === 0 && hb54a.tab === 'course', '系统返回键先关闭课程底部面板，仍留在课程页 ' + JSON.stringify(hb54a));
+    await ev(`document.querySelector('#btn-settings').click(); return true;`);
+    await wait(`window.__YS.V.tab === 'settings' && !!document.querySelector('#set-hero-ver')`, '从课程页进设置', 40);
+    await sleep(150);
+    const set54 = await ev(`const g=document.querySelector('#btn-settings'); return { tab:window.__YS.V.tab, tabPrev:window.__YS.V.tabPrev, gearActive:g.classList.contains('active'), barHidden:document.querySelector('#class-bar').classList.contains('hidden'), navActive:document.querySelectorAll('.nav-item.active').length };`);
+    assert(set54.tab === 'settings' && set54.tabPrev === 'course' && set54.gearActive && set54.navActive === 0, '课程页点齿轮进设置：记录来源 tabPrev=course，齿轮高亮、底栏不高亮 ' + JSON.stringify(set54));
+    const hb54b = await ev(`const r=window.__ysHandleBack(); return { r, tab:window.__YS.V.tab, tabPrev:window.__YS.V.tabPrev, sub:window.__YS.V.sub };`);
+    await sleep(160);
+    const back54 = await ev(`const g=document.querySelector('#btn-settings'); const a=document.querySelector('.nav-item.active'); return { tab:window.__YS.V.tab, sub:window.__YS.V.sub, tabPrev:window.__YS.V.tabPrev, gearActive:g.classList.contains('active'), navActive:a && a.dataset.tab, page: !!document.querySelector('.course-page') };`);
+    assert(hb54b.r === 'handled' && back54.tab === 'course' && !back54.sub && back54.tabPrev === '' && !back54.gearActive && back54.navActive === 'course' && back54.page, '从课程页进入设置后按系统返回键回到课程页（底栏「课程」高亮） ' + JSON.stringify(back54));
+    await ev(`document.querySelector('.nav-item[data-tab="home"]').click(); return true;`);
+    await sleep(180);
+    await ev(`document.querySelector('.nav-item[data-tab="course"]').click(); return true;`);
+    await wait(`window.__YS.V.tab === 'course' && !!document.querySelector('.course-page')`, '底栏切回课程页', 40);
+    await sleep(160);
+    const nav54 = await ev(`return { tab:window.__YS.V.tab, nav:[...document.querySelectorAll('.nav-item')].map(b=>b.dataset.tab).join(','), active:document.querySelector('.nav-item.active')?.dataset.tab, cards:document.querySelectorAll('.course-card').length };`);
+    assert(nav54.tab === 'course' && nav54.nav === 'home,stats,course' && nav54.active === 'course' && nav54.cards === 2, '底栏可在点名 / 统计 / 课程之间切换，课程页保留两门课程 ' + JSON.stringify(nav54));
+    /* 课程页不参与左右滑动：派发横向滑动不切页 */
+    const sw54 = await ev(`return (async()=>{
+      const wait=ms=>new Promise(r=>setTimeout(r,ms));
+      const V=window.__YS.V; const v=document.querySelector('#view');
+      const touch=(type,target,x,y)=>target.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,composed:true,
+        touches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})],
+        targetTouches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})],
+        changedTouches:[new Touch({identifier:1,target,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y})]}));
+      const x0=Math.round(innerWidth*0.6), y0=240;
+      touch('touchstart',v,x0,y0); touch('touchend',v,x0-140,y0); await wait(80);
+      const r1={ tab:V.tab };
+      touch('touchstart',v,x0,y0); touch('touchend',v,x0+140,y0); await wait(300);
+      return { r1, tab: window.__YS.V.tab };
+    })()`);
+    assert(sw54.r1.tab === 'course' && sw54.tab === 'course', '课程页不参与左右滑动切页（左右横滑后仍停在课程页） ' + JSON.stringify(sw54));
+    await takeShot('course-final');
+
+    /* 清理：恢复共享盘配置与 mock、删除测试班级 / 学生 / 本地作业候选与课程缓存 */
+    await ev(`return (async()=>{
+      const DB=window.__YS.DB;
+      for (const cid of ['cls_t54','cls_t54u']) { const old=DB.state.classes.find(c=>c.id===cid); if (old) { for (const s of DB.state.students.filter(x=>x.classId===cid)) await DB.del('students', s.id); await DB.del('classes', cid); } }
+      if (DB.state.ojHomeworks.some(h=>h.id==='hw_t54')) await DB.del('ojHomeworks','hw_t54');
+      window.SHARE.http = window.__origShareHttp54;
+      window.SHARE_CONFIG = window.__origShareCfg54 || null;
+      window.COURSE._debug.closeSheet();
+      window.COURSE._debug.reset();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.tabPrev=''; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(200);
+
+    console.log('55. 课程计划解析器：站内搜索 JSON 接口解析 / 新建作业页预填（字段识别与勾题，不提交）');
+    const pr55 = await ev(`return (async()=>{
+      const src = await (await fetch('js/oj-parser.js')).text();
+      const load = url => new Promise((res, rej) => { const f=document.createElement('iframe'); f.style.position='fixed'; f.style.left='-2000px'; f.style.top='0'; f.style.width='700px'; f.style.height='500px'; f.style.display='block'; f.src=url; f.onload=()=>res(f); f.onerror=()=>rej(new Error('iframe load fail')); document.body.appendChild(f); });
+      /* 站内搜索：同源页内 fetch '/api/oj/aggregate-search?q='，解析 id / 标题 / 通过 / 提交，过滤无标题项；401 标记 isLogin */
+      const f1 = await load('/__mock/oj-search');
+      f1.contentWindow.eval(src);
+      const s1 = await f1.contentWindow.YUNYU_OJ_PARSE('problem_search', { q:'A+B' });
+      const asked = f1.contentWindow.__asked || '';
+      f1.contentWindow.__mode = '401';
+      const s2 = await f1.contentWindow.YUNYU_OJ_PARSE('problem_search', { q:'A+B' });
+      f1.remove();
+      /* 新建作业页预填：识别 title / description / startTime / endTime 与题号 checkbox，不点击提交 */
+      const f2 = await load('/__mock/teamnew/420/homework/create');
+      f2.contentWindow.eval(src);
+      const r = await f2.contentWindow.YUNYU_OJ_PARSE('homework_create_prefill', { title:'第3讲 循环结构', desc:'完成第3讲练习', startAt:'2026-12-31T10:00', endAt:'2027-01-07T23:59', problemIds:['1001','1002','9999'] });
+      const d2 = f2.contentDocument;
+      const filled = { title:d2.querySelector('#title').value, desc:d2.querySelector('#description').value, start:d2.querySelector('#startTime').value, end:d2.querySelector('#endTime').value };
+      const checked = [...d2.querySelectorAll('input[type=checkbox]')].map(b=>b.value + ':' + (b.checked ? '1' : '0')).join(',');
+      const submitBtns = d2.querySelectorAll('button[type=submit], input[type=submit]').length;
+      /* 非新建页路径：直接返回 empty + pass=1，不做任何填写 */
+      const f3 = await load('/__mock/oj-search');
+      f3.contentWindow.eval(src);
+      const r3 = await f3.contentWindow.YUNYU_OJ_PARSE('homework_create_prefill', { title:'X', problemIds:['1001'] });
+      f3.remove(); f2.remove();
+      return { s1: { ok:s1.ok, problems:(s1.problems||[]).map(p=>p.id + ':' + p.title + ':' + p.href + ':' + p.accepted + ':' + p.submitted).join('|'), total:s1.total }, asked, s2: { ok:s2.ok, isLogin:!!s2.isLogin, reason:s2.reason || '' },
+        pre: { ok:r.ok, mode:r.mode, filled:Object.keys(r.filled||{}).join(','), picked:r.picked, tried:r.tried, fields:(r.fields||[]).length, pass:r.pass }, filled, checked, submitBtns,
+        other: { ok:r3.ok, filled:Object.keys(r3.filled||{}).length, picked:r3.picked, tried:r3.tried, pass:r3.pass } };
+    })()`);
+    assert(pr55.s1.ok && pr55.s1.total === 2 && pr55.s1.problems.split('|').join('#') === '1001:A+B:/problem/1001:12:30#1002:求和:/problem/1002:0:5' && pr55.asked === '/api/oj/aggregate-search?q=A%2BB',
+      '站内搜索：请求 /api/oj/aggregate-search?q=，解析题号（去掉 #）、标题、链接、通过 / 提交数，过滤无标题项 ' + JSON.stringify(pr55.s1));
+    assert(pr55.s2.ok === false && pr55.s2.isLogin && pr55.s2.reason.includes('请登录'), '站内搜索未登录（401）返回 isLogin 并带登录提示 ' + JSON.stringify(pr55.s2));
+    assert(pr55.pre.ok && pr55.pre.filled === 'title,desc,startAt,endAt' && pr55.pre.picked === 2 && pr55.pre.tried === 3 && pr55.submitBtns === 0, '新建作业页预填：识别并填写标题 / 说明 / 开始 / 截止，按题号勾选 2/3 题（找不到的题目留给老师手动选） ' + JSON.stringify(pr55.pre));
+    assert(pr55.filled.title === '第3讲 循环结构' && pr55.filled.desc === '完成第3讲练习' && pr55.filled.start === '2026-12-31T10:00' && pr55.filled.end === '2027-01-07T23:59' && pr55.checked === '1001:1,1002:1',
+      '预填值写入页面表单并触发 input / change 事件，页面无提交按钮可点（不自动提交） ' + JSON.stringify(pr55.filled));
+    assert(pr55.other.ok && pr55.other.filled === 0 && pr55.other.picked === 0 && pr55.other.tried === 0, '不在 /homework/create 页面时不执行任何预填 ' + JSON.stringify(pr55.other));
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

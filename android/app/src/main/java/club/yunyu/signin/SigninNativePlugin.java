@@ -272,6 +272,88 @@ public class SigninNativePlugin extends Plugin {
         }
     }
 
+    /* 用系统其他应用打开课程资料（PDF / Office / 压缩包）：写入应用缓存后经 FileProvider 以 ACTION_VIEW 交给外部应用。
+     * 入参：name（显示文件名，含扩展名）、mime（可空，按扩展名猜）、base64（解密后的原始字节） */
+    @PluginMethod
+    public void openSharedFile(PluginCall call) {
+        String name = call.getString("name", "file");
+        String mime = call.getString("mime", "");
+        String b64 = call.getString("base64", "");
+        try {
+            if (b64 == null || b64.isEmpty()) { call.reject("文件内容为空"); return; }
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            if (bytes == null || bytes.length == 0) { call.reject("文件内容为空"); return; }
+            String safe = safeFileName(name);
+            Context ctx = getContext();
+            File dir = new File(ctx.getCacheDir(), "open");
+            if (!dir.exists()) dir.mkdirs();
+            /* 清理旧文件，避免缓存目录越攒越大 */
+            File[] olds = dir.listFiles();
+            if (olds != null) { for (File f : olds) { try { f.delete(); } catch (Exception ignored) {} } }
+            File file = new File(dir, safe);
+            try (FileOutputStream out = new FileOutputStream(file)) { out.write(bytes); }
+            Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", file);
+            String m = (mime == null || mime.isEmpty()) ? guessMime(safe) : mime;
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(uri, m);
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            JSObject ret = new JSObject();
+            try {
+                ctx.startActivity(view);
+                ret.put("ok", true);
+                ret.put("app", "view");
+            } catch (Exception e1) {
+                /* 没有直接打开的应用时退回系统「发送/打开方式」选择器 */
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(m);
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    Intent chooser = Intent.createChooser(send, "用其他应用打开");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(chooser);
+                    ret.put("ok", true);
+                    ret.put("app", "chooser");
+                } catch (Exception e2) {
+                    ret.put("ok", false);
+                    ret.put("reason", "未找到可打开该文件的应用，请先安装 WPS 或 PDF 阅读器");
+                }
+            }
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("打开文件失败：" + e.getMessage(), e);
+        }
+    }
+
+    private static String safeFileName(String name) {
+        if (name == null || name.trim().isEmpty()) name = "file.bin";
+        name = name.replaceAll("[\\\\/:*?\"<>|\\r\\n]+", "_").trim();
+        if (name.length() > 80) {
+            int dot = name.lastIndexOf('.');
+            String ext = (dot > 0 && name.length() - dot <= 10) ? name.substring(dot) : "";
+            name = name.substring(0, 80 - ext.length()) + ext;
+        }
+        return name.isEmpty() ? "file.bin" : name;
+    }
+
+    private static String guessMime(String name) {
+        String n = name == null ? "" : name.toLowerCase();
+        if (n.endsWith(".pdf")) return "application/pdf";
+        if (n.endsWith(".doc")) return "application/msword";
+        if (n.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (n.endsWith(".ppt")) return "application/vnd.ms-powerpoint";
+        if (n.endsWith(".pptx")) return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+        if (n.endsWith(".xls")) return "application/vnd.ms-excel";
+        if (n.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if (n.endsWith(".zip")) return "application/zip";
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
+        if (n.endsWith(".webp")) return "image/webp";
+        if (n.endsWith(".gif")) return "image/gif";
+        if (n.endsWith(".txt") || n.endsWith(".md") || n.endsWith(".log")) return "text/plain";
+        return "application/octet-stream";
+    }
+
     private static byte[] decodePng(String dataUrl) throws Exception {
         String payload = dataUrl;
         int comma = payload.indexOf(',');

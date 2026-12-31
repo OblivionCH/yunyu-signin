@@ -191,7 +191,8 @@ public class OjBridgePlugin extends Plugin {
         String prefillUser = call.getString("prefillUser", "");
         /* 抓取默认走静默透明模式（不跳页面）；传 silent=false 才展示可见页面 */
         boolean silent = call.getBoolean("silent", autoClose);
-        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser, silent);
+        String arg = call.getString("arg", "");
+        OjWebViewActivity.start(getBridge().getActivity(), callId, url, mode, source, autoClose, prefillUser, silent, arg);
     }
 
     /* 在可见 OJ WebView 中打开原始页面（题面/提交详情解析兜底） */

@@ -55,12 +55,14 @@ public class OjWebViewActivity extends AppCompatActivity {
     private String baseUrl = "";
     private String prefillUser = "";
     private String prefillPass = "";
+    private String argJson = "";
 
-    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser, boolean silent) {
+    static void start(Context ctx, String callId, String url, String mode, String source, boolean autoClose, String prefillUser, boolean silent, String argJson) {
         OjWebViewActivity cur = CURRENT.get();
         if (cur != null && !cur.isFinishing() && !cur.isDestroyed() && cur.silent == silent) {
             /* 复用同模式的 WebView 时同步预填账号，避免登录页拿不到默认账号 */
             cur.prefillUser = prefillUser == null ? "" : prefillUser;
+            cur.argJson = argJson == null ? "" : argJson;
             cur.navigate(callId, url, mode, source, autoClose);
             return;
         }
@@ -72,6 +74,7 @@ public class OjWebViewActivity extends AppCompatActivity {
         i.putExtra("autoClose", autoClose);
         i.putExtra("silent", silent);
         i.putExtra("prefillUser", prefillUser == null ? "" : prefillUser);
+        i.putExtra("arg", argJson == null ? "" : argJson);
         ctx.startActivity(i);
         if (silent && ctx instanceof Activity) {
             try { ((Activity) ctx).overridePendingTransition(0, 0); } catch (Exception ignored) {}
@@ -92,6 +95,8 @@ public class OjWebViewActivity extends AppCompatActivity {
         if (prefillUser == null) prefillUser = "";
         prefillPass = i.getStringExtra("prefillPass");
         if (prefillPass == null) prefillPass = "";
+        argJson = i.getStringExtra("arg");
+        if (argJson == null) argJson = "";
 
         if (silent) {
             /* 不加载可见布局：窗口透明 + 1 个透明 WebView，完成抓取后立即结束，无白屏、无转场 */
@@ -190,10 +195,13 @@ public class OjWebViewActivity extends AppCompatActivity {
 
     private void injectParser() {
         if (callId == null || callId.isEmpty() || source == null || source.isEmpty()) return;
-        String js = "(function(){var SRC=" + JSONObject.quote(source) +
-                ";try{(0,eval)(SRC);var r=window.YUNYU_OJ_PARSE(" + JSONObject.quote(mode) +
-                ");window.YunyuBridge.postResult(JSON.stringify(r||{ok:false,reason:'empty'}));}" +
-                "catch(e){window.YunyuBridge.postResult(JSON.stringify({ok:false,reason:String(e)}));}})();";
+        /* 支持解析器返回 Promise（题目搜索/新建页预填等异步场景）与附加参数 arg（JSON 字面量） */
+        String argLit = (argJson == null || argJson.isEmpty()) ? "null" : argJson;
+        String js = "(function(){var SRC=" + JSONObject.quote(source) + ";var ARG=" + argLit +
+                ";var post=function(r){try{window.YunyuBridge.postResult(JSON.stringify(r||{ok:false,reason:'empty'}));}catch(e){}};" +
+                "try{(0,eval)(SRC);var r=window.YUNYU_OJ_PARSE(" + JSONObject.quote(mode) + ",ARG);" +
+                "if(r&&typeof r.then==='function'){r.then(post,function(e){post({ok:false,reason:String(e&&e.message||e)});});}else{post(r);}" +
+                "}catch(e){post({ok:false,reason:String(e)});}})();";
         web.evaluateJavascript(js, null);
     }
 

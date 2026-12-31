@@ -40,7 +40,11 @@ window.SHARE = (() => {
     return out;
   }
 
-  /* ---------- 加密层（AES-GCM 256） ---------- */
+  /* ---------- 加密层（AES-GCM 256） ----------
+   * 班级快照与课程清单共用同一把派生密钥，用不同 AAD 隔离：
+   *   'yunyu-share:v1|class'        班级签到快照（.dat）
+   *   'yunyu-share:v1|course-plan'  课程计划清单（courses/plan.dat）
+   *   'yunyu-share:v1|course-asset|<path>'  课程资料文件（二进制封套，绑定路径） */
   let keyCache = null, keyRaw = '';
   async function aesKey() {
     const c = cfg();
@@ -55,24 +59,49 @@ window.SHARE = (() => {
     keyRaw = raw;
     return keyCache;
   }
-  async function encrypt(obj) {
+  async function encryptAs(obj, aadStr) {
     const key = await aesKey();
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const pt = enc.encode(JSON.stringify(obj));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: AAD }, key, pt));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(aadStr) }, key, pt));
     return { v: 1, alg: 'A256GCM', iv: b64Of(iv), ct: b64Of(ct) };
   }
-  async function decrypt(env) {
+  async function decryptAs(env, aadStr, expectKind) {
     try {
       if (!env || typeof env !== 'object' || env.v !== 1 || env.alg !== 'A256GCM' || !env.iv || !env.ct) throw new Error('bad envelope');
       const key = await aesKey();
-      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytesOfB64(env.iv), additionalData: AAD }, key, bytesOfB64(env.ct));
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytesOfB64(env.iv), additionalData: enc.encode(aadStr) }, key, bytesOfB64(env.ct));
       const obj = JSON.parse(dec.decode(pt));
-      if (!obj || obj.kind !== 'class') throw new Error('bad payload');
+      if (!obj || (expectKind && obj.kind !== expectKind)) throw new Error('bad payload');
       return obj;
     } catch (e) {
       if (e && e.code === 'NOCONFIG') throw e;
       throw mkErr('DECRYPT', '文件解密失败（密钥不匹配或文件损坏）');
+    }
+  }
+  const encrypt = obj => encryptAs(obj, 'yunyu-share:v1|class');
+  const decrypt = env => decryptAs(env, 'yunyu-share:v1|class', 'class');
+  /* 二进制资产封套：magic "YSC1"(4B) + 版本(1B) + iv(12B) + 密文（AAD 绑定文件路径） */
+  const ASSET_MAGIC = [0x59, 0x53, 0x43, 0x31];
+  async function encryptBytes(bytes, path) {
+    const key = await aesKey();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('yunyu-share:v1|course-asset|' + String(path || '')) }, key, bytes));
+    const out = new Uint8Array(4 + 1 + 12 + ct.length);
+    out.set(ASSET_MAGIC, 0); out[4] = 1; out.set(iv, 5); out.set(ct, 17);
+    return out;
+  }
+  async function decryptBytes(u8, path) {
+    try {
+      const b = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+      if (b.length < 18 || b[0] !== 0x59 || b[1] !== 0x53 || b[2] !== 0x43 || b[3] !== 0x31 || b[4] !== 1) throw new Error('bad asset envelope');
+      const key = await aesKey();
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(5, 17), additionalData: enc.encode('yunyu-share:v1|course-asset|' + String(path || '')) }, key, b.subarray(17));
+      return new Uint8Array(pt);
+    } catch (e) {
+      if (e && e.code === 'NOCONFIG') throw e;
+      if (e && e.code === 'NOCRYPTO') throw e;
+      throw mkErr('DECRYPT', '文件解密失败（密钥不匹配、路径不符或文件损坏）');
     }
   }
 
@@ -109,10 +138,12 @@ window.SHARE = (() => {
   async function http(o) { return api.http(o); }
 
   const OK_STATUS = { MKCOL: [200, 201, 204, 405, 409], PROPFIND: [200, 207], PUT: [200, 201, 204], GET: [200], DELETE: [200, 204, 404] };
+  const encPath = p => String(p || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
   function statusErr(method, status) {
     if (status === 401) return mkErr('AUTH', '账号或应用密码错误，请联系维护者', status);
     if (status === 403) return mkErr('AUTH', '共享盘无权限访问', status);
     if (status === 404) return mkErr('NOTFOUND', '共享目录或文件不存在（404）', status);
+    if (status === 412) return mkErr('CONFLICT', '共享文件已被其他设备更新（412），需要合并后再保存', status);
     if (status === 429 || status === 507) return mkErr('QUOTA', '共享盘流量或请求次数受限，请稍后再试', status);
     if (status >= 500) return mkErr('SERVER', `共享盘服务异常（${status}），请稍后重试`, status);
     return mkErr('HTTP', `共享盘请求失败（${method} ${status}）`, status);
@@ -120,7 +151,7 @@ window.SHARE = (() => {
   async function request(method, file, opts = {}) {
     const c = cfg();
     if (!c) throw mkErr('NOCONFIG', '未配置共享盘凭证');
-    const url = opts.dir ? c.dav : (c.dav + encodeURIComponent(file));
+    const url = opts.dir ? c.dav : (c.dav + encPath(file));
     const headers = Object.assign({ Authorization: 'Basic ' + b64Of(enc.encode(c.user + ':' + c.pass)) }, opts.headers || {});
     const bodyB64 = opts.body ? b64Of(opts.body) : '';
     let res;
@@ -165,21 +196,61 @@ window.SHARE = (() => {
     return out;
   }
 
+  /* 单文件 PROPFIND（Depth:0）：返回 etag（去掉引号后的裸值）、大小、修改时间与是否目录 */
+  function parsePropfindOne(xml) {
+    const doc = new DOMParser().parseFromString(xml || '', 'application/xml');
+    if (!doc || doc.getElementsByTagName('parsererror').length) throw mkErr('PARSE', '共享盘目录数据解析失败');
+    const r = doc.getElementsByTagNameNS('DAV:', 'response')[0];
+    if (!r) return null;
+    const etagEl = r.getElementsByTagNameNS('DAV:', 'getetag')[0];
+    const lmEl = r.getElementsByTagNameNS('DAV:', 'getlastmodified')[0];
+    const lenEl = r.getElementsByTagNameNS('DAV:', 'getcontentlength')[0];
+    const rt = r.getElementsByTagNameNS('DAV:', 'resourcetype')[0];
+    const etag = etagEl ? String(etagEl.textContent || '').trim().replace(/^W\//, '').replace(/^"|"$/g, '') : '';
+    const lmTxt = lmEl ? String(lmEl.textContent || '').trim() : '';
+    const lm = lmTxt ? Date.parse(lmTxt) : NaN;
+    const size = lenEl ? Number(String(lenEl.textContent || '').trim()) || 0 : 0;
+    return { etag, lastModified: isNaN(lm) ? 0 : lm, size, isDir: !!(rt && rt.getElementsByTagNameNS('DAV:', 'collection').length) };
+  }
+
   const dav = {
     async list() {
       const res = await request('PROPFIND', '', { dir: true, headers: { Depth: '1' } });
       const xml = res.bodyB64 ? dec.decode(bytesOfB64(res.bodyB64)) : '';
       return parsePropfind(xml);
     },
-    async put(file, bytes) {
-      await request('PUT', file, { headers: { 'Content-Type': 'application/octet-stream' }, body: bytes });
+    /* 按路径 PUT（支持 courses/s/l2/... 这种嵌套路径，逐段编码）；可带条件头。
+     * 返回 { status, etag }；412 等非成功状态按 statusErr 抛错（e.code='CONFLICT'）。 */
+    async putPath(path, bytes, opts = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/octet-stream' }, opts.headers || {});
+      const res = await request('PUT', path, { headers, body: bytes, timeoutMs: opts.timeoutMs || 20000 });
+      const et = String((res.headers && (res.headers.etag || res.headers.ETag)) || '').replace(/^"|"$/g, '');
+      return { status: res.status, etag: et };
     },
-    async get(file) {
-      const res = await request('GET', file, {});
+    async put(file, bytes, headers) {
+      return dav.putPath(file, bytes, headers ? { headers } : {});
+    },
+    async getPath(path, opts = {}) {
+      const res = await request('GET', path, { timeoutMs: opts.timeoutMs || 20000 });
       return bytesOfB64(res.bodyB64 || '');
     },
-    async del(file) {
-      await request('DELETE', file, {});
+    async get(file) { return dav.getPath(file); },
+    async delPath(path) { await request('DELETE', path, {}); },
+    async del(file) { return dav.delPath(file); },
+    async statPath(path) {
+      let res;
+      try { res = await request('PROPFIND', path, { headers: { Depth: '0' } }); }
+      catch (e) { if (e && e.code === 'NOTFOUND') return { exists: false, etag: '', size: 0, lastModified: 0, isDir: false }; throw e; }
+      const xml = res.bodyB64 ? dec.decode(bytesOfB64(res.bodyB64)) : '';
+      const one = parsePropfindOne(xml);
+      if (!one) return { exists: false, etag: '', size: 0, lastModified: 0, isDir: false };
+      return { exists: true, etag: one.etag, size: one.size, lastModified: one.lastModified, isDir: one.isDir };
+    },
+    async stat(file) { return dav.statPath(file); },
+    /* 对已存在目录 MKCOL 无副作用（坚果云回 201；部分服务端回 405/409 也视为已存在）；父目录不存在回 409 */
+    async mkcolPath(path) {
+      try { await request('MKCOL', path, {}); } catch (e) { if (e && (e.code === 'HTTP' || e.status === 409 || e.status === 405)) return false; throw e; }
+      return true;
     },
     async mkcol() {
       await request('MKCOL', '', { dir: true });
@@ -388,10 +459,12 @@ window.SHARE = (() => {
   }
 
   api = {
-    configured, cfg, isNative, errText, splitFile, fileNameFor, buildSnapshot,
-    crypto: { encrypt, decrypt },
+    configured, cfg, isNative, errText, splitFile, fileNameFor, buildSnapshot, b64Of, bytesOfB64,
+    crypto: { encrypt, decrypt, encryptAs, decryptAs, encryptBytes, decryptBytes,
+      AAD_CLASS: 'yunyu-share:v1|class', AAD_PLAN: 'yunyu-share:v1|course-plan',
+      assetAad: path => 'yunyu-share:v1|course-asset|' + String(path || '') },
     http: rawHttp,
-    dav, parsePropfind, genClassKey,
+    dav, parsePropfind, parsePropfindOne, genClassKey,
     store, storeDirty, dirtyClasses, pendingCount, info, markDirty,
     refreshList, list: listCached, open, clearCache
   };

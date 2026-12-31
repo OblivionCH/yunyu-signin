@@ -7,7 +7,7 @@
     detailCompact: (() => { try { return localStorage.getItem('signin_detail_compact') === '1'; } catch (_) { return false; } })(),
     landscape: false, landscapeNative: false, reader: null, readerFont: 14,
     sharedFile: '', sharedMsg: '', sharedMsgOk: true, sharedBusy: false, shareBusy: false,
-    correctSid: '' };
+    correctSid: '', tabPrev: '' };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -149,15 +149,18 @@
     else if (V.sub === 'shared-list') view.innerHTML = renderSharedList();
     else if (V.sub === 'shared-view') view.innerHTML = renderSharedView();
     else if (V.sub === 'help') view.innerHTML = (window.HELP_PAGE && window.HELP_PAGE.render) ? window.HELP_PAGE.render() : '<div class="card empty">使用说明缺失</div>';
+    else if (V.sub === 'course-add' || V.sub === 'course-stages') view.innerHTML = window.COURSE ? COURSE.renderSub() : '<div class="card empty">课程模块缺失</div>';
     else if (V.tab === 'home') view.innerHTML = renderHome();
     else if (V.tab === 'stats') view.innerHTML = renderStats();
+    else if (V.tab === 'course') view.innerHTML = window.COURSE ? COURSE.renderHome() : '<div class="card empty">课程模块缺失</div>';
     else if (V.tab === 'settings') view.innerHTML = renderSettings();
     bindView();
     if (V.tab === 'settings' && window.Updater) window.Updater.render();
+    if (V.tab === 'course' && window.COURSE && COURSE.afterRender) COURSE.afterRender();
   }
   function renderClassBar() {
     const bar = $('#class-bar');
-    if (V.sub === 'shared-list' || V.sub === 'shared-view' || V.sub === 'help') { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
+    if (V.sub === 'shared-list' || V.sub === 'shared-view' || V.sub === 'help' || V.tab === 'course') { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     if (!S.classes.length) { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
     bar.innerHTML = S.classes.map(c => {
@@ -2034,22 +2037,25 @@
   }
   async function openProblemReader(el, opts = {}) {
     const hwId = String(el.dataset.hw || ''), probId = String(el.dataset.prob || ''), short = el.dataset.short || '';
-    if (!hwId || !probId) return;
+    const isCourse = !!opts.course;
+    if (!probId || (!hwId && !isCourse)) return;
     const key = OJ.readerCacheKey.problem(hwId, probId);
     const cached = opts.force ? null : OJ.readerCacheGet(key);
     const d = cached && cached.data;
-    V.reader = { kind: 'problem', hwId, probId, short, cacheKey: key, cacheAt: cached ? cached.at : 0,
+    const titleOf = (pageTitle, fallback) => isCourse ? (pageTitle || fallback || ('题目 ' + probId))
+      : (pageTitle ? (short ? short + '. ' + pageTitle : pageTitle) : (short ? short + '. 题目详情' : '题目详情'));
+    V.reader = { kind: 'problem', hwId, probId, short, course: isCourse, cacheKey: key, cacheAt: cached ? cached.at : 0,
       loading: !d, error: '',
-      title: cached && d && d.title ? (short ? short + '. ' + d.title : d.title) : (short ? short + '. 题目详情' : '题目详情'),
-      url: (d && d.url) || OJ.urlOf.problemDetail(hwId, probId), data: d || null };
+      title: titleOf(cached && d && d.title, el.dataset.title || ''),
+      url: (d && d.url) || (isCourse ? OJ.urlOf.standalone(probId) : OJ.urlOf.problemDetail(hwId, probId)), data: d || null };
     render();
     if (d) return 'cache';
     try {
-      const r = await OJ.fetchProblemDetail(hwId, probId);
+      const r = isCourse ? await OJ.fetchStandaloneProblem(probId) : await OJ.fetchProblemDetail(hwId, probId);
       if (!V.reader || V.reader.cacheKey !== key) return '';
       if (r && r.ok) {
         V.reader.data = { title: r.title, sections: r.sections || [], url: r.url || V.reader.url };
-        V.reader.title = short ? short + '. ' + r.title : (r.title || '题目详情');
+        V.reader.title = titleOf(r.title, el.dataset.title || '');
         V.reader.url = r.url || V.reader.url;
         const rec = OJ.readerCacheGet(key);
         V.reader.cacheAt = rec ? rec.at : 0;
@@ -2062,7 +2068,7 @@
       const old = OJ.readerCacheGet(key);
       if (old && old.data && V.reader && V.reader.cacheKey === key) {
         V.reader.data = old.data; V.reader.cacheAt = old.at; V.reader.loading = false; V.reader.error = '';
-        V.reader.title = short && old.data.title ? short + '. ' + old.data.title : (old.data.title || '题目详情');
+        V.reader.title = titleOf(old.data.title, el.dataset.title || '');
         V.reader.url = old.data.url || V.reader.url;
         render(); U.toast('联网失败，已显示本机缓存');
         return 'fallback';
@@ -2929,6 +2935,10 @@
   /* ---------- 事件绑定 ---------- */
   function bindView() {
     const act = async (el) => {
+      if (el.dataset.cact && window.COURSE && COURSE.onAct) {
+        try { await COURSE.onAct(el.dataset.cact, el); } catch (e) { U.toast('操作失败：' + (e && e.message || e)); }
+        return;
+      }
       const a = el.dataset.act, id = el.dataset.id;
       if (a === 'setup-save') {
         const name = $('#su-name').value.trim(); if (!name) { U.toast('请填写老师姓名'); return; }
@@ -3068,7 +3078,7 @@
             title: (r.data && r.data.title) || '' }
         };
         const res = r.kind === 'problem'
-          ? await openProblemReader(payload, { force: true })
+          ? await openProblemReader(payload, { force: true, course: !!r.course })
           : await openCodeReader(payload, { force: true });
         if (res === 'fetch') U.toast('已联网更新并缓存');
         else if (res === 'cache' && had && a === 'reader-refresh') U.toast('已读取本机缓存');
@@ -3343,7 +3353,7 @@
       }
     };
     VIEW_ACT = act;
-    document.querySelectorAll('#view [data-act], #class-bar [data-act], #landscape-root [data-act], #reader-root [data-act]')
+    document.querySelectorAll('#view [data-act], #view [data-cact], #class-bar [data-act], #landscape-root [data-act], #reader-root [data-act]')
       .forEach(el => el.onclick = e => { e.stopPropagation(); act(el); });
     bindLiveSearch('ss-q', 'q');
     bindLiveSearch('stu-q', 'stuQ');
@@ -3356,11 +3366,13 @@
       clearTimeout(hwJumpTimer); hwJumpTimer = 0;
       const mroot = document.getElementById('modal-root');
       if (mroot && mroot.children.length) { U.closeModal(); return 'handled'; }
+      if (window.COURSE && COURSE.handleBack && COURSE.handleBack()) return 'handled';
       if (V.reader) { closeReader(); return 'handled'; }
       if (S.settings.teacherName) {
         if (V.landscape) { setLandscape(false); render(); return 'handled'; }
         if (V.sub) { backFromSub(); return 'handled'; }
         if (V.tab === 'stats' && V.statsTab === 'homework' && V.hwSel) { V.hwSel = ''; V.statsMsg = ''; render(); return 'handled'; }
+        if (V.tab === 'settings' && V.tabPrev === 'course') { V.tab = 'course'; V.tabPrev = ''; V.q = ''; render(); return 'handled'; }
         if (V.tab !== 'home') { V.tab = 'home'; V.q = ''; render(); return 'handled'; }
       }
       const now = Date.now();
@@ -3374,11 +3386,13 @@
 
   /* 主页面：点名 / 统计在底栏并支持左右滑动；设置从顶栏齿轮进入，不占底栏、不参与滑动。
    * dir：1 进入右侧页（从右滑入），-1 进入左侧页 */
+  /* 左右滑动只在点名 ↔ 统计之间；课程页顶部自带横向阶段标签，不参与滑动；设置不占底栏也不滑动 */
   const TAB_ORDER = ['home', 'stats'];
-  const TAB_PAGES = ['home', 'stats', 'settings'];
+  const TAB_PAGES = ['home', 'stats', 'settings', 'course'];
   let tabSlideTimer = 0;
   function switchTab(tab, dir) {
     if (!TAB_PAGES.includes(tab)) return;
+    if (tab === 'settings' && V.tab === 'course') V.tabPrev = 'course';
     clearNav();
     V.tab = tab; V.sub = null; V.q = ''; V.stuQ = ''; V.correctSid = '';
     render();
@@ -3391,6 +3405,7 @@
       tabSlideTimer = setTimeout(() => view.classList.remove('tab-in-l', 'tab-in-r'), 260);
     }
     if (V.tab === 'stats' && S.settings.ojAutoSync && OJ.isNative()) scheduleStatsSync();
+    if (V.tab === 'course' && window.COURSE && COURSE.onEnter) { try { COURSE.onEnter(); } catch (_) {} }
   }
 
   /* 左右滑动切换主页面：只在点名 / 统计顶层生效；设置页（不占底栏）与横向滚动区（班级条/表格/题号条）、
@@ -3412,7 +3427,7 @@
   }
   function swipeBlocked(target) {
     if (!S.settings.teacherName) return true;
-    if (V.tab === 'settings') return true;
+    if (V.tab === 'settings' || V.tab === 'course') return true;
     if (V.sub || V.landscape || V.reader) return true;
     const mroot = document.getElementById('modal-root');
     if (mroot && mroot.children.length) return true;
@@ -3449,7 +3464,7 @@
     const nav = e.target.closest('.nav-item'); if (nav) { switchTab(nav.dataset.tab); return; }
     /* 顶栏齿轮：进入设置；已在设置页顶层时再点一次回到点名 */
     const gear = e.target.closest('#btn-settings');
-    if (gear) { switchTab(V.tab === 'settings' && !V.sub ? 'home' : 'settings'); return; }
+    if (gear) { switchTab(V.tab === 'settings' && !V.sub ? (V.tabPrev === 'course' ? 'course' : 'home') : 'settings'); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
     if (badge) {
       if (window.Updater) Promise.resolve(window.Updater.check(false)).then(revealUpdateBanner);
@@ -3485,6 +3500,7 @@
     try { if (window.OJ && OJ.migrateUserStats) await OJ.migrateUserStats(); } catch (_) {}
     try { if (window.OJ && OJ.ensureCurrentAccount) await OJ.ensureCurrentAccount(); } catch (_) {}
     try { if (window.OJ && OJ.restoreCurrentAccount) await OJ.restoreCurrentAccount(false); } catch (_) {}
+    try { if (window.COURSE && COURSE.init) await COURSE.init(); } catch (_) {}
     render(); if (window.Updater) window.Updater.init();
     scheduleAutoSync(1500);   // 进入软件后静默增量同步 OJ 作业（限频 5 分钟，浏览器预览自动跳过）
   })
@@ -3493,5 +3509,6 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && S.settings.teacherName) scheduleAutoSync(800);
   });
-  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, sessionLocked, trashList, setStatus, deleteSession, navDepth: () => NAV_STACK.length, clearNav };
+  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, sessionLocked, trashList, setStatus, deleteSession, navDepth: () => NAV_STACK.length, clearNav,
+    pushNav, backFromSub, switchTab, openProblemReader, course: window.COURSE };
 })();

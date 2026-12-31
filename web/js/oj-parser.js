@@ -673,11 +673,120 @@
     return Object.assign({}, b, { ok: true, mode: 'user_profile', username, passed, raw: raw.join(' | ') });
   }
 
+  /* ---------- 站内题目搜索（同源 JSON 接口）----------
+   * 在已登录的 OJ 同源页面（/problems/search?keyword=）上下文里 fetch 全局搜索接口，
+   * 返回 { ok, problems:[{ id, title, href, accepted, submitted }] }。返回 Promise。 */
+  function parseProblemSearch(arg) {
+    const b = baseInfo();
+    if (b.isVerify) return fail('需要完成 OJ 安全验证');
+    if (b.isLogin) return fail('需要先登录 OJ');
+    const q = String((arg && arg.q) || '').trim();
+    if (!q) return { ok: true, mode: 'problem_search', q, problems: [] };
+    const url = '/api/oj/aggregate-search?q=' + encodeURIComponent(q);
+    return fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(res => res.text().then(t => ({ status: res.status, text: t })))
+      .then(({ status, text }) => {
+        let j = null; try { j = JSON.parse(text); } catch (_) {}
+        if (!j) return Object.assign(fail('搜索接口返回异常（可能需要重新登录）'), { ok: false, isLogin: status === 401 });
+        if (j.ok === false || status === 401) {
+          return Object.assign(fail(j.error || j.message || '搜索失败（请先登录 OJ）'), { ok: false, isLogin: status === 401 || /登录/.test(String(j.error || '')) });
+        }
+        const res = j.results || j.data || j;
+        const raw = Array.isArray(res.problems) ? res.problems : (Array.isArray(j.problems) ? j.problems : []);
+        const problems = raw.map(p => {
+          const id = String(p && (p.id != null ? p.id : (p.pid != null ? p.pid : (p.problemId != null ? p.problemId : '')))).replace(/^#/, '');
+          let href = String((p && (p.href || p.url || p.link)) || '');
+          if (!href && id) href = '/problem/' + encodeURIComponent(id);
+          const title = String((p && (p.title || p.name)) || '').trim();
+          return { id, title, href,
+            accepted: p && p.accepted != null ? p.accepted : null,
+            submitted: p && p.submitted != null ? p.submitted : null };
+        }).filter(p => p.id && p.title);
+        return { ok: true, mode: 'problem_search', q, problems, total: problems.length };
+      })
+      .catch(e => fail('搜索失败：' + (e && e.message ? e.message : String(e))));
+  }
+
+  /* ---------- 新建作业页辅助预填（L1 半自动；不自动提交）----------
+   * 只在可见的 /teamnew/{班号}/homework/create 页面执行：按字段关键词尝试预填标题/说明/起止时间，
+   * 尝试勾选与题号对应的复选框；返回 { ok, filled, picked, fields }，由老师核对后手动点站点提交。
+   * 页面是前端渲染时等待最多 ~3 秒，等表单出现再填。 */
+  function setNativeVal(el, v) {
+    try {
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new Event('blur', { bubbles: true }));
+      return true;
+    } catch (_) { return false; }
+  }
+  function parseHomeworkCreate(arg) {
+    const b = baseInfo();
+    if (b.isVerify) return fail('需要完成 OJ 安全验证');
+    if (b.isLogin) return fail('需要先登录 OJ');
+    const a = arg || {};
+    const out = { ok: true, mode: 'homework_create_prefill', url: b.url, filled: {}, picked: 0, tried: 0, fields: [], pass: 0 };
+    if (!/\/homework\/create/.test(b.pathname)) { out.pass = 1; return out; }
+    const visible = el => { try { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0; } catch (_) { return true; } };
+    const keyOf = el => [el.name || '', el.id || '', el.placeholder || '', el.getAttribute('aria-label') || '', (el.labels && el.labels[0] && el.labels[0].innerText) || ''].filter(Boolean).join(' ');
+    const doFill = () => {
+      const inputs = Array.from(document.querySelectorAll('input, textarea')).filter(visible);
+      out.fields = inputs.map(el => ({ tag: el.tagName.toLowerCase(), type: el.type || '', key: keyOf(el).slice(0, 40) })).slice(0, 24);
+      const pickInput = re => inputs.find(el => (el.type === 'text' || el.type === 'search' || el.type === 'number' || !el.type) && re.test(keyOf(el)));
+      if (a.title) {
+        const el = inputs.find(x => /title|标题|名称/i.test(keyOf(x)) && (x.tagName === 'TEXTAREA' || !x.type || x.type === 'text' || x.type === 'search'));
+        if (el && !/problem|题目|tag|标签|password|user/i.test(keyOf(el)) && setNativeVal(el, a.title)) out.filled.title = 1;
+      }
+      if (a.desc) {
+        const el = inputs.find(x => /desc|content|说明|描述|备注|内容/i.test(keyOf(x))) || inputs.find(x => x.tagName === 'TEXTAREA' && x !== document.querySelector('input[type=text]'));
+        if (el && el.tagName === 'TEXTAREA' && setNativeVal(el, a.desc)) out.filled.desc = 1;
+      }
+      const setDate = (re, val, key) => {
+        if (!val) return;
+        const el = inputs.find(x => /datetime-local|date/.test(x.type || '') && re.test(keyOf(x))) || inputs.find(x => re.test(keyOf(x)) && /datetime-local|date/.test(x.type || ''));
+        if (el && setNativeVal(el, val)) out.filled[key] = 1;
+      };
+      setDate(/start|begin|开始/i, a.startAt, 'startAt');
+      setDate(/end|deadline|due|截止|结束/i, a.endAt, 'endAt');
+      /* 题目：只处理与题号直接对应的复选框/单选框，找不到就留给老师在页面上手动选 */
+      const ids = (a.problemIds || []).map(String);
+      ids.forEach(pid => {
+        out.tried++;
+        const box = Array.from(document.querySelectorAll('input[type=checkbox], input[type=radio]')).find(el => {
+          const v = String(el.value || el.getAttribute('data-id') || el.getAttribute('data-problem-id') || el.getAttribute('data-problem') || '').replace(/^#/, '');
+          return v === pid && !el.disabled;
+        });
+        if (!box) return;
+        try {
+          if (!box.checked) box.click();
+          if (!box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
+          if (box.checked) out.picked++;
+        } catch (_) {}
+      });
+      return out;
+    };
+    /* 前端渲染页面：等表单字段出现（最多 10 次 × 300ms）；已离开新建页则直接返回 */
+    return new Promise(resolve => {
+      let tries = 0;
+      const attempt = () => {
+        if (!/\/homework\/create/.test(location.pathname)) { out.pass = 1; return resolve(out); }
+        const inputs = Array.from(document.querySelectorAll('input, textarea')).filter(visible);
+        const hasTitle = inputs.some(el => /title|标题|名称/i.test(keyOf(el)));
+        if (!hasTitle && tries < 10) { tries++; return void setTimeout(attempt, 300); }
+        try { resolve(doFill()); } catch (e) { resolve(fail('预填失败：' + (e && e.message ? e.message : String(e)))); }
+      };
+      attempt();
+    });
+  }
+
   const PARSERS = { detect, class: parseClass, class_homeworks: parseClassHomeworks, homework_problem: parseProblem,
     ranklist: parseRanklist, teams: parseTeams, problem_detail: parseProblemDetail,
-    submission_list: parseSubmissionList, submission_code: parseSubmissionCode, user_profile: parseUserProfile };
-  root.YUNYU_OJ_PARSE = function (mode) {
-    try { return (PARSERS[mode] || detect)(); }
+    submission_list: parseSubmissionList, submission_code: parseSubmissionCode, user_profile: parseUserProfile,
+    problem_search: parseProblemSearch, homework_create_prefill: parseHomeworkCreate };
+  root.YUNYU_OJ_PARSE = function (mode, arg) {
+    try { return (PARSERS[mode] || detect)(arg); }
     catch (e) { return fail('解析异常：' + (e && e.message ? e.message : String(e))); }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
