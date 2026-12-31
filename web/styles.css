@@ -684,6 +684,15 @@ body.landscape-rotate .landscape-view{left:50%;top:50%;right:auto;bottom:auto;wi
 .reader-copy-sample{position:absolute;top:6px;right:6px;padding:2px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:11px;color:var(--primary)}
 .reader-img-wrap{margin:6px 0;overflow-x:auto;text-align:center}
 .reader-img{max-width:100%;border-radius:8px;border:1px solid var(--line)}
+/* 题面里的 Markdown 公式（本机 KaTeX 渲染）与行内样式 */
+.reader-text .md-math-i{display:inline-block;max-width:100%;vertical-align:middle}
+.reader-text .md-math-i .katex{font-size:1.06em}
+.reader-text .md-math-d{display:flex;justify-content:center;margin:7px 0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+.reader-text .md-math-d .katex-display{flex:none;margin:0}
+.reader-text .md-math-raw{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;color:#334155;background:#f5f8fd;border-radius:6px;padding:1px 5px}
+.reader-text .md-code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;background:#f1f5f9;border-radius:5px;padding:1px 5px}
+.reader-text .md-link{color:var(--primary);text-decoration:underline}
+.reader-text .md-img{display:block;max-width:100%;margin:6px 0;border-radius:8px;border:1px solid var(--line)}
 .code-info{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px;color:var(--sub)}
 .code-lang{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--primary-soft);color:var(--primary)}
 .code-view{overflow-x:auto;-webkit-overflow-scrolling:touch;background:#0f172a;border-radius:12px;padding:10px 0;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;line-height:1.65;color:#e2e8f0}

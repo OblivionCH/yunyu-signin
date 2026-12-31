@@ -2009,6 +2009,8 @@
               return `<pre class="reader-sample"><button type="button" class="reader-copy-sample" data-act="reader-copy-sample" data-idx="${idx}">复制</button><code>${U.esc(b.text || '')}</code></pre>`;
             }
             if (b.type === 'image') return `<div class="reader-img-wrap"><img class="reader-img" src="${U.esc(b.src)}" alt="${U.esc(b.alt || '')}"></div>`;
+            /* 题面正文：Markdown 公式（$...$ / $$...$$ 等）交给本机 KaTeX 渲染，其余按纯文本转义 */
+            if (window.MDMATH && MDMATH.render) return `<div class="reader-text">${MDMATH.render(b.text || '')}</div>`;
             return `<p class="reader-text">${U.esc(b.text || '').replace(/\n/g, '<br>')}</p>`;
           }).join('')}
         </section>`).join('')}</div>`;

@@ -11,7 +11,7 @@ const CDP = 9350 + Math.floor(Math.random() * 200);
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json' };
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.woff2':'font/woff2' };
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
   /* 回归测试不读取真实共享盘配置：统一返回空配置，需要测试共享盘时在页面内注入 SHARE_CONFIG 与 mock SHARE.http */
@@ -1462,9 +1462,10 @@ const server = http.createServer((req, res) => {
         window.__readerFetches.push(o.mode||'');
         if(window.__readerOffline && ['problem_detail','submission_list','submission_code'].includes(o.mode)) return { ok:false, reason:'模拟断网' };
         if(o.mode==='problem_detail') return { ok:true, mode:'problem_detail', title:window.__probTitle, hwId:'9001', probId:'2', url:o.url,
-          sections:[{title:'题目描述',blocks:[{type:'text',text:'输入两个整数，输出它们的差。'}]},
+          sections:[{title:'题目描述',blocks:[{type:'text',text:'输入两个整数 $a$ 和 $b$，输出它们的差 $a - b$。'}]},
             {title:'输入格式',blocks:[{type:'text',text:'一行两个整数 a 和 b。'}]},
             {title:'输出格式',blocks:[{type:'text',text:'输出 a - b。'}]},
+            {title:'数据范围与提示',blocks:[{type:'text',text:'$$\\\\frac{a+b}{2}$$\\n保证 **1 ≤ a, b ≤ 100**。'}]},
             {title:'样例',blocks:[{type:'code',text:'5 3\\n2'}]}] };
         if(o.mode==='submission_list') return { ok:true, mode:'submission_list', url:o.url, rows:[
           { id:'102', account:'wc202', username:'wc202', probId:'2', probText:'B.减法', status:'Wrong Answer', score:'30', time:'2026-12-14 11:00',
@@ -1507,6 +1508,9 @@ const server = http.createServer((req, res) => {
     await wait(`document.querySelector('#reader-root .reader-view') && !document.querySelector('#reader-root .reader-spin')`, '题面阅读页加载', 60);
     const probRead = await ev(`const v=document.querySelector('#reader-root'); return {title:v.querySelector('.reader-title')?.textContent.trim(), secs:[...v.querySelectorAll('.reader-sec-t')].map(x=>x.textContent), text:v.querySelector('.reader-body').textContent, sample:!!v.querySelector('.reader-sample'), noExpand:window.__YS.V.probSel===${JSON.stringify(selBefore)}};`);
     assert(probRead.title.includes('减法') && probRead.secs.length >= 3 && probRead.text.includes('输入两个整数') && probRead.sample && probRead.noExpand, '点题目标题联网读取题面并进入手机重排新页，且不误触发题目卡折叠' + JSON.stringify(probRead));
+    const mathRead = await ev(`const v=document.querySelector('#reader-root'); const body=v.querySelector('.reader-body'); return { katex:v.querySelectorAll('.katex').length, display:v.querySelectorAll('.md-math-d .katex-display').length, raw:body.textContent.includes('$a$') || body.textContent.includes('$$'), strong:v.querySelectorAll('.reader-text strong').length, txt:body.textContent.replace(/\\s+/g,' ').trim().slice(0,160) };`);
+    assert(mathRead.katex >= 3 && mathRead.display >= 1 && !mathRead.raw && mathRead.strong >= 1,
+      '题面正文的 Markdown 公式用本机 KaTeX 渲染（行内 $a$ / $a - b$、块级 \\frac），粗体按 Markdown 处理，不残留 $ 源码 ' + JSON.stringify(mathRead));
     await takeShot('reader-problem');
     assert(await ev(`return window.__ysHandleBack()==='handled' && !document.querySelector('#reader-root .reader-view')`), '题面阅读页按返回键关闭');
     await ev(`document.querySelector('.hw-item[data-hw="9001"] .prob-attempt-row').click(); return true;`);
@@ -1701,14 +1705,14 @@ const server = http.createServer((req, res) => {
     const pv34 = await ev(`return (async()=>{
       const OJ=window.__YS.OJ, k='p:tester:99';
       await OJ.readerCacheSet(k,'problem',{title:'旧缓存',sections:[{title:'题面描述',blocks:[]}],url:''},{hwId:'tester',probId:'99'});
-      const rec=window.__YS.DB.state.ojReaderCache.find(x=>x.key===k); rec.pv=3;
+      const rec=window.__YS.DB.state.ojReaderCache.find(x=>x.key===k); rec.pv=4;
       const miss=OJ.readerCacheGet(k)===null;
       await OJ.readerCacheSet(k,'problem',{title:'新缓存',sections:[{title:'题目描述',blocks:[{type:'text',text:'计算两数之和'}]}],url:''},{hwId:'tester',probId:'99'});
       const hit=OJ.readerCacheGet(k);
       await OJ.readerCacheClear();
       return {miss, title:hit && hit.data.title, pv:hit && hit.pv};
     })()`);
-    assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 4, '旧版题面缓存（pv<4）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
+    assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 5, '旧版题面缓存（pv<5）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
 
     console.log('35. 顶栏版本号角标 / 主动检查绕过缓存 / 设置页分组布局');
     await ev(`return (async()=>{
@@ -3566,6 +3570,55 @@ const server = http.createServer((req, res) => {
     assert(b53.ok && b53.titles.join(',') === '题目描述,输入格式' && b53.descTxt === prob53.desc && !junk53.test(b53.all),
       '卡片头为 h4 标题 + 「进入 IDE 模式」按钮同容器时按钮文字不进正文 ' + JSON.stringify({ titles: b53.titles, desc: b53.descTxt.slice(0, 30) }));
     assert(!oh53.ok || (!junk53.test(oh53.all) && !oh53.descTxt), '只有头部元信息、没有题面卡片时不会把元信息/按钮当成题目描述 ' + JSON.stringify({ ok: oh53.ok, reason: oh53.reason, titles: oh53.titles }));
+
+    console.log('53b. 题面公式与元信息：KaTeX / MathJax 公式抽取为 $...$、作业题面的上传者 / 公开者过滤、MDMATH 渲染');
+    const prob53b = await ev(`return (async()=>{
+      const src=await (await fetch('js/oj-parser.js')).text();
+      const run=html=>new Promise(res=>{
+        const f=document.createElement('iframe'); f.style.display='none'; document.body.appendChild(f);
+        f.onload=()=>{ try { f.contentWindow.eval(src); res(f.contentWindow.YUNYU_OJ_PARSE('problem_detail')); } catch(e){ res({ok:false,reason:String(e)}); } f.remove(); };
+        f.srcdoc=html;
+      });
+      const bs=String.fromCharCode(92), Q=String.fromCharCode(39);
+      const katexInline='<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><annotation encoding="application/x-tex">a+b</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">a+b</span></span>';
+      const katexBlock='<span class="katex-display"><span class="katex"><span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">'+bs+'sum_{i=1}^n i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">∑i</span></span></span>';
+      const mjx='<mjx-container display="false"><mjx-math><mi>x</mi></mjx-math><mjx-assistive-mml><math><semantics><annotation encoding="application/x-tex">'+bs+'lim_{x'+bs+'to0} f(x)</annotation></semantics></math></mjx-assistive-mml></mjx-container>';
+      const oldMj='<span class="MathJax"><span class="MathJax_CHTML">E=mc^2</span></span><script type="math/tex">E=mc^2<'+'/script>';
+      const html='<!doctype html><title>作业题 - Liuser'+Q+'s OJ</title><body><div class="ui main container">'+
+        '<div class="u2-card problem-header"><h1>A. 公式题</h1><div class="meta-row"><span class="ui label">上传者：Liuser</span><span class="ui label">公开者：Liuser</span></div><div class="meta-row"><span class="ui label">上传者 张三 公开者 李四</span></div></div>'+
+        '<div class="u2-card"><div class="u2-head"><span class="u2-title">题目描述</span></div><div class="markdown-body"><p>上传者：Liuser 公开者：Liuser</p><p>求 '+katexInline+' 的值。</p><p>公式：</p><p>'+katexBlock+'</p><p>极限 '+mjx+' 存在。</p><p>旧版 '+oldMj+' 结束。</p><p>原样 $x^2$ 与 $$'+bs+'frac{1}{2}$$ 以及 '+bs+'(y'+bs+')。</p></div></div>'+
+        '<div class="u2-card"><div class="u2-head"><span class="u2-title">数据范围与提示</span></div><div class="markdown-body"><p>上传者 张三</p><p>保证 1 ≤ a, b ≤ 100。</p></div></div>'+
+        '</div></body>';
+      const r=await run(html);
+      const desc=(r.sections||[]).filter(s=>s.key==='description').map(s=>s.blocks.map(b=>b.text||'').join(' ')).join(' ');
+      const range=(r.sections||[]).filter(s=>s.key==='range').map(s=>s.blocks.map(b=>b.text||'').join(' ')).join(' ');
+      const all=(r.sections||[]).map(s=>s.title+'|'+s.blocks.map(b=>b.text||'').join(' ')).join(' § ');
+      return { ok:r.ok, title:r.title, titles:(r.sections||[]).map(s=>s.title), desc, range, all };
+    })()`);
+    const p53b = prob53b;
+    assert(p53b.ok && p53b.title === 'A. 公式题' && p53b.titles.join(',') === '题目描述,数据范围与提示', '作业题面（上传者 / 公开者行 + 卡片）仍正确切分小节与标题 ' + JSON.stringify({ title: p53b.title, titles: p53b.titles }));
+    assert(p53b.desc.includes('求 $a+b$ 的值。') && p53b.desc.includes('$$\\sum_{i=1}^n i$$') && p53b.desc.includes('$\\lim_{x\\to0} f(x)$') && p53b.desc.includes('$E=mc^2$') && p53b.desc.includes('旧版 $E=mc^2$ 结束。'),
+      'KaTeX 行内 / 块级、MathJax v3（mjx-container）、MathJax v2（script math/tex）公式均抽成 $...$ / $$...$$，不重复不乱码 ' + JSON.stringify(p53b.desc.slice(0, 180)));
+    assert(p53b.desc.includes('原样 $x^2$ 与 $$\\frac{1}{2}$$ 以及 \\(y\\)。'), '题面里本来就是 Markdown 公式的文本原样保留 ' + JSON.stringify(p53b.desc.slice(-50)));
+    assert(!/上传者|公开者/.test(p53b.all) && !p53b.desc.includes('a+ba+b') && !/katex-html|MathJax_CHTML|∑i/.test(p53b.all),
+      '上传者 / 公开者（带冒号、无冒号、成行）都不进题面正文，KaTeX 的 HTML / MathML 副本不重复计入 ' + JSON.stringify({ all: p53b.all.slice(0, 160) }));
+    assert(!/上传者|公开者/.test(p53b.range) && p53b.range.includes('保证 1 ≤ a, b ≤ 100。'), '数据范围小节里的单独「上传者 张三」行同样被过滤 ' + JSON.stringify(p53b.range));
+
+    const md53 = await ev(`const M=window.MDMATH, bs=String.fromCharCode(92);
+      const box=t=>{ const d=document.createElement('div'); d.innerHTML=M.render(t); return { k:d.querySelectorAll('.katex').length, disp:d.querySelectorAll('.md-math-d .katex-display').length, txt:d.textContent, strong:d.querySelectorAll('strong').length, code:d.querySelectorAll('code.md-code').length, html:d.innerHTML }; };
+      const a=box('求 $a+b$ 的值。');
+      const b=box('$$'+bs+'frac{a}{b}$$ 结束');
+      const c=box('行内 '+bs+'(x^2'+bs+') 与块级 '+bs+'['+bs+'sqrt{2}'+bs+']');
+      const d=box('价格 '+bs+'$5 美元，不是公式。');
+      const e=box('价格 $5 和 $10，不是公式。');
+      const f=box('**粗体** 与 '+String.fromCharCode(96)+'int a'+String.fromCharCode(96)+' 以及 <img src=x onerror=alert(1)>');
+      return {a:{k:a.k,disp:a.disp,txt:a.txt,raw:a.txt.includes('$')},b:{k:b.k,disp:b.disp,txt:b.txt,raw:b.txt.includes('$')},c:{k:c.k,disp:c.disp,txt:c.txt},d:{k:d.k,txt:d.txt},e:{k:e.k,txt:e.txt},f:{strong:f.strong,code:f.code,hasImg:f.html.includes('<img')}};`);
+    assert(md53.a.k >= 1 && md53.a.raw === false && md53.a.txt.includes('求') && md53.b.k >= 1 && md53.b.disp >= 1 && md53.b.txt.includes('结束'),
+      'MDMATH：行内 $a+b$ 与块级 $$…$$ 用本机 KaTeX 渲染成 HTML，不残留 $ 定界符 ' + JSON.stringify({ a: md53.a, b: md53.b }));
+    assert(md53.c.k >= 2 && md53.c.disp >= 1, 'MDMATH：支持 \\(…\\) 行内与 \\[…\\] 块级公式 ' + JSON.stringify(md53.c));
+    assert(md53.d.k === 0 && md53.d.txt.includes('$5 美元') && md53.e.k === 0 && md53.e.txt.includes('$5 和 $10'),
+      'MDMATH：转义 \\$ 与金额「$5 和 $10」不会被误当公式 ' + JSON.stringify({ d: md53.d, e: md53.e }));
+    assert(md53.f.strong >= 1 && md53.f.code >= 1 && md53.f.hasImg === false, 'MDMATH：**粗体** 与 `行内代码` 按 Markdown 渲染，原始 HTML 一律转义 ' + JSON.stringify(md53.f));
 
     console.log('54. 课程计划：默认阶段 / 三路合并与冲突 / 共享盘条件写 / 资料上传下载 / 界面与截图 / 使用流程');
     /* 54-A 纯数据层：默认六阶段、规范化防注入、三路合并（字段级 / 使用次数相加 / 同字段冲突默认取远端） */

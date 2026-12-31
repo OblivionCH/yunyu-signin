@@ -259,17 +259,88 @@
     ['range', /^(?:数据范围与提示|数据范围|数据规模与约定|数据规模|数据说明)(?:\s*[-—/（(]?\s*(?:constraints?|hint|note))?$/i]
   ];
   const SAMPLE_HEAD_RE = /^(样例|样例\s*\d+|例子|examples?|samples?)$/i;
-  const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|题目类型|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
-  const META_LINE_RE = /^(?:时间限制|内存限制|题目类型|评测方式|评测说明|来源|出题人|标签|评分|难度|通过率|提交数|时间|内存)\s*[:：]/i;
+  /* ---------- 公式与元信息处理 ----------
+   * 公式：OJ 题面用 KaTeX / MathJax 把 $...$ 渲染成带 MathML 副本的 DOM，直接取 textContent 会拿到
+   * 重复且乱码的字符（这就是「公式的值没取到 / 无法显示」的原因）。这里只取 annotation 里的 TeX 源码，
+   * 还原成 $...$ / $$...$$，交给阅读器用本机 KaTeX 重新排版。 */
+  const TEX_ATTRS = ['data-tex', 'data-latex', 'data-formula', 'data-katex', 'data-math'];
+  const texAnnotation = el => {
+    if (!el || !el.querySelector) return '';
+    const a = el.querySelector('annotation[encoding="application/x-tex"]') || el.querySelector('annotation');
+    return a ? String(a.textContent || '').trim() : '';
+  };
+  const mathSource = el => {
+    if (!el || el.nodeType !== 1) return null;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'SCRIPT') {
+      const ty = String(el.getAttribute('type') || '');
+      if (!/^math\/tex/i.test(ty)) return null;
+      const tex = String(el.textContent || '').trim();
+      if (!tex) return null;
+      return { tex: tex, display: /display/i.test(ty) || String(el.getAttribute('mode') || '') === 'display' };
+    }
+    const cls = ' ' + String(el.className || '') + ' ';
+    if (/\bkatex-display\b/.test(cls)) return { tex: texAnnotation(el), display: true };
+    if (/\bkatex\b/.test(cls)) return { tex: texAnnotation(el), display: false };
+    if (tag === 'MATH') { const t = texAnnotation(el); return { tex: t, display: false }; }
+    if (tag === 'MJX-CONTAINER') {
+      let tex = texAnnotation(el);
+      if (!tex) for (const k of TEX_ATTRS) { const v = el.getAttribute(k); if (v && String(v).trim()) { tex = String(v).trim(); break; } }
+      const display = String(el.getAttribute('display') || '').toLowerCase() === 'true' || /\bdisplay\b/.test(cls);
+      return { tex: tex, display: display };
+    }
+    for (const k of TEX_ATTRS) {
+      const v = el.getAttribute(k);
+      if (v && String(v).trim()) {
+        const display = String(el.getAttribute('data-display') || '') === 'true' || /\b(math-display|display)\b/.test(cls);
+        return { tex: String(v).trim(), display: display };
+      }
+    }
+    return null;
+  };
+  const mathMark = m => (m && m.tex) ? ((m.display ? '$$' : '$') + m.tex + (m.display ? '$$' : '$')) : '';
+  /* 取节点文字，但公式节点改写为 $...$ / $$...$$；渲染副本（MathJax HTML / MathML 无障碍副本 / KaTeX MathML）整块跳过防重复 */
+  const textWithMath = root => {
+    let out = '';
+    const walk = n => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1) return;
+      const tag = (n.tagName || '').toUpperCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+        const sm = mathSource(n);
+        if (sm && sm.tex) out += mathMark(sm);
+        return;
+      }
+      if (tag === 'BR') { out += '\n'; return; }
+      const cls = String(n.className || '');
+      if (/mjx-assistive-mml|katex-mathml/i.test(cls)) return;
+      if (/MathJax_(SVG|CHTML|Preview)/.test(cls)) return;
+      if (/(^|\s)MathJax(\s|$)/.test(cls) && n.querySelector && n.querySelector('script[type^="math/tex"]')) return;
+      const mm = mathSource(n);
+      if (mm) { if (mm.tex) out += mathMark(mm); return; }
+      for (const ch of n.childNodes) walk(ch);
+    };
+    walk(root);
+    return out;
+  };
+  /* 元信息标签：作业题目页比题库页多出「上传者 / 公开者 / 上传时间 / 公开时间 / 可见性」等，一律不进入题面正文 */
+  const META_LABELS = '上传者|公开者|出题人|题目来源|来源|作者|创建者|发布者|题目类型|评测方式|评测说明|时间限制|内存限制|标签|评分|难度|通过率|提交数|时间|内存|可见性|公开范围|上传时间|公开时间|更新时间|最后更新|题目编号|题目\\s*ID';
+  const META_BARE = '上传者|公开者|出题人|题目来源|来源|作者|创建者|发布者|可见性|公开范围|上传时间|公开时间|更新时间|最后更新';
+  const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|题目类型|上传者|公开者|作者|创建者|发布者|上传时间|公开时间|可见性|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
+  const META_LINE_RE = new RegExp('^(?:' + META_LABELS + ')\\s*[:：]', 'i');
   /* 「题目类型：传统 评测方式：文本比较」「时间限制：1000 ms 内存限制：128 MiB 标准输入输出」这类元信息行整行过滤 */
-  const META_UNIT_SRC = '(?:时间限制|内存限制|题目类型|评测方式|评测说明|来源|出题人|标签|评分|难度|通过率|提交数|时间|内存)\\s*[:：]\\s*[^\\s:：]+(?:\\s+(?:ms|s|MB|MiB|KB|KiB|M|K))?';
+  const META_UNIT_SRC = '(?:' + META_LABELS + ')\\s*[:：]\\s*[^\\s:：]+(?:\\s+(?:ms|s|MB|MiB|KB|KiB|M|K))?';
+  /* 不带冒号的「上传者 Liuser 公开者 Liuser」形式 */
+  const META_BARE_SRC = '(?:^|\\s)(?:' + META_BARE + ')\\s+[^\\s:：]+';
+  const META_LABEL_ONLY_RE = new RegExp('^(?:' + META_BARE + '|题目类型|评测方式|评测说明|时间限制|内存限制|标签|评分|难度|通过率|提交数|题目\\s*ID)$', 'i');
   const isMetaText = s => {
     const t = String(s || '').replace(/\s+/g, ' ').trim();
     if (!t || /[。！？!?]/.test(t)) return false;
     let hit = false;
     const rest = t.replace(new RegExp(META_UNIT_SRC, 'gi'), () => { hit = true; return ' '; })
+      .replace(new RegExp(META_BARE_SRC, 'gi'), () => { hit = true; return ' '; })
       .replace(/标准输入输出/g, () => { hit = true; return ' '; });
-    return hit && !rest.replace(/\s+/g, '').length;
+    return hit && !rest.replace(/[\s，,、·|/]+/g, '').length;
   };
   /* 纯操作按钮文字（编辑 / 管理 / 提交 / 提交记录 / 返回作业 / 进入 IDE 模式 …） */
   const UI_NOISE_WORDS = ['提交记录', '返回作业', '进入 IDE 模式', '标准输入输出', '提交', '编辑', '管理', '复制', '下载', '收藏', '分享', '全屏', '原题', '刷新', '重置', '展开', '收起', '查看', '返回'];
@@ -294,7 +365,10 @@
   const cleanTitle = s => String(s || '')
     .replace(/^#\d+\.\s*/, '')
     .replace(/\s*-\s*Liuser'?s\s*OJ\s*$/i, '')
+    /* 作业题面标题行可能夹带上传者 / 公开者标签 */
+    .replace(/[\s,，;；]*[（(【\[]?\s*(?:上传者|公开者|出题人|作者|发布者)\s*[:：]\s*[^\s,，;；)）】\]]+\s*[)）】\]]?/g, ' ')
     .replace(/[\s\u3000]+(入门|普及[−\-]?|提高|省选|NOI|IOI|特级|简单|中等|困难)$/, '')
+    .replace(/\s+/g, ' ')
     .trim();
   const BLOCK_TAGS = { DIV: 1, P: 1, SECTION: 1, ARTICLE: 1, MAIN: 1, HEADER: 1, UL: 1, OL: 1, LI: 1, DL: 1, DT: 1, DD: 1,
     H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, TABLE: 1, PRE: 1, BLOCKQUOTE: 1, DETAILS: 1, SUMMARY: 1, FIGURE: 1, FIGCAPTION: 1,
@@ -322,9 +396,9 @@
     if (el.querySelector && el.querySelector('button, .ui.button')) {
       const c = el.cloneNode(true);
       c.querySelectorAll('button, .ui.button').forEach(x => x.remove());
-      return cleanText(String(c.textContent || '').replace(/\u00a0/g, ' '));
+      return cleanText(textWithMath(c).replace(/\u00a0/g, ' '));
     }
-    return cleanText(String(el.innerText || el.textContent || '').replace(/\u00a0/g, ' '));
+    return cleanText(textWithMath(el).replace(/\u00a0/g, ' '));
   };
   const HEAD_QUERY = 'h1,h2,h3,h4,h5,h6,p,div,span,strong,b,summary,dt,li,header';
   const countStatementHeads = el => {
@@ -378,6 +452,7 @@
       if (!s || s === '复制') return;
       if (isUiNoiseText(s) || isMetaText(s)) return;
       if (META_LINE_RE.test(normHead(s)) && !/[。！？!?]/.test(s)) return;
+      if (META_LABEL_ONLY_RE.test(normHead(s))) return;
       if (/^[\w.\-]+\.(in|out|ans)$/i.test(s)) return;
       push({ type: 'text', text: s });
     };
@@ -390,6 +465,9 @@
       if (!el || el.nodeType !== 1 || depth > 40) return;
       const tag = (el.tagName || '').toUpperCase();
       if (noiseEl(el)) return;
+      /* 公式容器（KaTeX / MathJax / data-tex）：取 TeX 源码还原为 $...$ / $$...$$，不再遍历渲染副本 */
+      const mm = mathSource(el);
+      if (mm) { const mk = mathMark(mm); if (mk) push({ type: 'text', text: mk }); return; }
       const isH = /^H[1-6]$/.test(tag);
       const label = headingLabel(el);
       const m = label ? matchSection(label, isH) : null;
@@ -399,12 +477,12 @@
         return;   /* 页内主标题不归入任何小节 */
       }
       if (m === 'skip') {
-        /* 元信息行（题目类型 / 评测方式 / 时间限制…）与纯按钮行只忽略自身，不影响后续描述归属 */
-        if (isMetaText(label) || META_LINE_RE.test(normHead(label)) || isUiNoiseText(label)) return;
+        /* 元信息行（题目类型 / 评测方式 / 时间限制 / 上传者 / 公开者…）与纯按钮行只忽略自身，不影响后续描述归属 */
+        if (isMetaText(label) || META_LINE_RE.test(normHead(label)) || META_LABEL_ONLY_RE.test(normHead(label)) || isUiNoiseText(label)) return;
         applyHead('skip'); return;
       }
       if (m) { applyHead(m); return; }
-      if (label && (isMetaText(label) || isUiNoiseText(label))) return;
+      if (label && (isMetaText(label) || isUiNoiseText(label) || META_LABEL_ONLY_RE.test(normHead(label)))) return;
       if (tag === 'PRE') {
         const code = cleanCode(el.innerText || el.textContent || '');
         if (code) {
@@ -433,9 +511,10 @@
         if (ch.nodeType !== 1) continue;
         const ct = (ch.tagName || '').toUpperCase();
         if (ct === 'BR') { buf += '\n'; continue; }
+        if (ct === 'SCRIPT') { const sm = mathSource(ch); if (sm && sm.tex) buf += mathMark(sm); continue; }
         if (ct === 'BUTTON' || noiseEl(ch)) continue;
         if (BLOCK_TAGS[ct]) { flush(); visit(ch, depth + 1); continue; }
-        buf += (ch.innerText || ch.textContent || '');
+        buf += textWithMath(ch);
       }
       flush();
     };
