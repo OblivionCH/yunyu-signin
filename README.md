@@ -3,7 +3,7 @@
 面向信息学/学科课堂老师的 **Android 单机版课堂签到与学情记录工具**。
 
 - 应用名：云屿签到 ｜ 包名：`club.yunyu.signin`
-- 当前版本：**v2.15.19**（versionCode 61）
+- 当前版本：**v2.15.20**（versionCode 62）
 - 形态：Capacitor 7 + 无框架 H5 + 本机 IndexedDB，业务数据以本机为唯一可写源
 - OJ 联动：按班级号读取 `st.cpolar.cn`（Liuser's OJ）的班级名单、作业与完成情况，**只读，不写回网站**
 - 团队共享盘：通过坚果云 WebDAV 手动存入 / 只读查看加密的整班签到快照，老师无需登录坚果云
@@ -86,6 +86,12 @@
   - 统计页头部「导出」按钮弹出导出面板，先选好分类，点「下载所选报表」并确认后才生成文件。
 - 全量备份：导出 `.yunyusignin`（JSON 快照，含设置、UI 与全部业务数据），换机或升级前可恢复；清空全部数据需二次确认。最近删除回收站 `trash` 仅存本机，不进备份、不触发共享盘待存入标记。
 
+### 使用说明（老师速查手册）
+
+- 入口：设置页 hero 下方第一张卡片「使用说明」（单行 `老师速查手册 + 打开 ›`，不折叠），点开为独立子页（`web/js/help.js` 离线内容，随 APK 打包，无需联网）。
+- 共 12 节：三分钟上手 / 每天点名 / 历史记录与更正 / 删错了怎么办 / 上课表现与快速编辑 / 学生档案 / 统计与导出 / 班号与 OJ 同步 / 存云盘与共享班级 / 备份与换机 / 常见问题 / 数据与隐私。
+- 页面顶部为两列目录按钮，点一下平滑跳到对应章节；子页隐藏班级条，顶栏返回键或系统返回键回到设置页原位置（沿用 `NAV_STACK` 现场恢复）。
+
 ### 应用内更新
 
 - 版本清单 `releases/version.json` 与 APK 托管在 GitHub Release，APK 只走内置 GitHub 镜像站。
@@ -132,6 +138,7 @@ yunyu-signin/
 │     ├─ exporter.js            # Excel 报表、备份恢复、六张 Canvas 截图
 │     ├─ share.js               # 坚果云 WebDAV：加密快照、存入、列目录、只读缓存
 │     ├─ updater.js             # 检查更新、镜像测速、下载安装
+│     ├─ help.js                # 使用说明（老师速查手册）离线内容与页面渲染
 │     └─ app.js                 # 页面渲染与全部交互
 ├─ android/                     # Capacitor Android 工程（含原生插件）
 │  └─ app/src/main/java/club/yunyu/signin/
@@ -140,7 +147,7 @@ yunyu-signin/
 │     ├─ OjBridgePlugin.java
 │     └─ OjWebViewActivity.java
 ├─ tools/
-│  ├─ test-web.js               # 网页端端到端回归测试（50 组）
+│  ├─ test-web.js               # 网页端端到端回归测试（51 组）
 │  ├─ gen-share-config.mjs      # 由本机机密或 CI Secrets 生成 web/share.config.js
 │  ├─ fixtures/                 # OJ 真实页面 HTML 夹具（本地保留，未入库）
 │  ├─ build-apk.sh              # 生成共享盘凭证 + cap sync + gradle assembleRelease

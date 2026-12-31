@@ -140,6 +140,7 @@
     else if (V.sub === 'students') view.innerHTML = renderStudents();
     else if (V.sub === 'shared-list') view.innerHTML = renderSharedList();
     else if (V.sub === 'shared-view') view.innerHTML = renderSharedView();
+    else if (V.sub === 'help') view.innerHTML = (window.HELP_PAGE && window.HELP_PAGE.render) ? window.HELP_PAGE.render() : '<div class="card empty">使用说明缺失</div>';
     else if (V.tab === 'home') view.innerHTML = renderHome();
     else if (V.tab === 'stats') view.innerHTML = renderStats();
     else if (V.tab === 'settings') view.innerHTML = renderSettings();
@@ -148,7 +149,7 @@
   }
   function renderClassBar() {
     const bar = $('#class-bar');
-    if (V.sub === 'shared-list' || V.sub === 'shared-view') { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
+    if (V.sub === 'shared-list' || V.sub === 'shared-view' || V.sub === 'help') { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     if (!S.classes.length) { bar.innerHTML = ''; bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
     bar.innerHTML = S.classes.map(c => {
@@ -2451,7 +2452,8 @@
     users: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5.5"/><path d="M18 15c2 .8 3 2.2 3 4"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
-    share: '<path d="M12 16V7"/><path d="M8 11l4-4 4 4"/><path d="M20 16.5a4.5 4.5 0 0 1-2.5 4.5h-11A4.5 4.5 0 0 1 4 16.5a4.5 4.5 0 0 1 3.4-4.4"/><path d="M12 16v-5"/>'
+    share: '<path d="M12 16V7"/><path d="M8 11l4-4 4 4"/><path d="M20 16.5a4.5 4.5 0 0 1-2.5 4.5h-11A4.5 4.5 0 0 1 4 16.5a4.5 4.5 0 0 1 3.4-4.4"/><path d="M12 16v-5"/>',
+    book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5z"/><path d="M8 7.5h8"/><path d="M8 11h6"/>'
   };
   function setCard(id, icon, tone, title, extra, body) {
     return `<div class="card set-card" ${id ? `id="${id}"` : ''}>
@@ -2484,6 +2486,11 @@
       <div class="set-hero-s">教学偏好 · OJ 联动 · 本机数据，全部保存在本机</div>
       <button type="button" class="set-hero-ver" id="set-hero-ver" title="点击检查更新">v${ver} · 点击检查更新</button>
     </div>
+    ${setCard('help-card', 'book', 'teal', '使用说明', '', `
+      <div class="srow">
+        <div class="srow-main"><div class="srow-t">老师速查手册</div><div class="srow-s">点名 / 历史更正 / 最近删除 / 统计导出 / 班号同步 / 存云盘与常见问题</div></div>
+        <button class="link-btn" data-act="open-help">打开 ›</button>
+      </div>`)}
     <div class="set-group">教学设置</div>
     ${setCard('', 'teacher', '', '老师署名与偏好', '', `
       <div class="srow">
@@ -2937,6 +2944,12 @@
         U.confirm('拉取学生名单', `将按班号 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
       }
       else if (a === 'open-students') { pushNav(); V.sub = 'students'; V.stuQ = ''; render(); }
+      else if (a === 'open-help') { pushNav(); V.sub = 'help'; render(); window.scrollTo(0, 0); }
+      else if (a === 'help-jump') {
+        const sec = document.getElementById('help-' + id);
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
       else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.correctSid = ''; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
         /* 防抖：首次点卡需异步创建课次，期间连点同一张卡会重复触发（建课后立刻被第二次点击取消） */

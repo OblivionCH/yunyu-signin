@@ -1730,8 +1730,8 @@ const server = http.createServer((req, res) => {
       cards:document.querySelectorAll('.set-card').length, updater:!!document.querySelector('#updater-body'),
       ojAcc:!!document.querySelector('#oj-acc-card'), cache:!!document.querySelector('#oj-cache-card'),
       hasUpdate:document.querySelector('#set-hero-ver')?.classList.contains('has-update')};`);
-    assert(s35.hero && s35.groups === 3 && s35.cards === 7 && s35.icons === 7 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
-      '设置页重排为分组 + 图标徽章卡片布局（检查更新并入「关于与更新」、新增「共享盘」卡），保留原有功能入口 ' + JSON.stringify(s35));
+    assert(s35.hero && s35.groups === 3 && s35.cards === 8 && s35.icons === 8 && s35.updater && s35.ojAcc && s35.cache && s35.hasUpdate,
+      '设置页重排为分组 + 图标徽章卡片布局（顶部「使用说明」卡 + 检查更新并入「关于与更新」、新增「共享盘」卡），保留原有功能入口 ' + JSON.stringify(s35));
     const s35c = await ev(`return {mode:!!document.querySelector('#se-mode'), more:!!document.querySelector('#se-more'),
       subjectInMore:!!document.querySelector('#se-more #se-subject'), sw:!!document.querySelector('#se-mask.sw'),
       nameRow:!!document.querySelector('#se-name')?.closest('.srow'), adv:!!document.querySelector('#oj-adv'),
@@ -1743,7 +1743,7 @@ const server = http.createServer((req, res) => {
       stat:document.querySelector('#upd-status-text')?.textContent};`);
     assert(!s35c.mode && s35c.more && s35c.subjectInMore && s35c.sw && s35c.nameRow && s35c.adv && !s35c.noInAdv
       && s35c.linkHint && s35c.saveOjInAdv && s35c.rows >= 5
-      && s35c.rowActs.join(',') === 'cache-clear,cache-clear,open-students,backup,restore,wipe'
+      && s35c.rowActs.join(',') === 'open-help,cache-clear,cache-clear,open-students,backup,restore,wipe'
       && s35c.approw && s35c.mini && (s35c.stat || '').length > 0,
       '设置页行式布局：教师姓名一行、更多折叠收科目/教学点、脱敏开关、默认点名模式下拉已删、OJ 卡改「OJ 账号」（班号输入移除，绑定走班级详情）、数据按钮行化、关于与更新合并 ' + JSON.stringify(s35c));
     const swOn = await ev(`document.querySelector('#se-mask').click(); return document.querySelector('#se-mask').classList.contains('on');`);
@@ -3438,6 +3438,42 @@ const server = http.createServer((req, res) => {
       await DB.saveUi();
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.V.filter='all'; window.__YS.V.q=''; window.__YS.V.stuQ='';
       window.__YS.render(); return true; })()`);
+    await sleep(150);
+
+    console.log('51. 使用说明：设置页顶部入口 / 独立子页 / 目录跳转 / 返回恢复');
+    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await wait(`window.__YS.V.tab === 'settings' && !!document.querySelector('#help-card')`, '设置页含使用说明卡', 40);
+    await sleep(150);
+    const hlp51a = await ev(`const wrap=document.querySelector('.settings-wrap'); const first=wrap.querySelector('.set-card'); const card=document.querySelector('#help-card'); const btn=card.querySelector('[data-act="open-help"]'); const hero=wrap.querySelector('.set-hero'); return {firstId:first&&first.id, title:card.querySelector('.card-t')?.textContent.trim()||'', sub:card.querySelector('.srow-s')?.textContent||'', btn:btn?.textContent.trim()||'', afterHero: hero && card ? (hero.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) > 0 : false, beforeGroups: hero && card ? [...wrap.children].indexOf(card) === [...wrap.children].indexOf(hero) + 1 : false, cardCount:wrap.querySelectorAll('.set-card').length};`);
+    assert(hlp51a.firstId === 'help-card' && hlp51a.title === '使用说明' && hlp51a.btn === '打开 ›' && hlp51a.beforeGroups && hlp51a.sub.includes('常见问题'), '设置页顶部（hero 下方第一张卡片）为「使用说明」入口卡 ' + JSON.stringify(hlp51a));
+    await takeShot('settings-help-entry');
+
+    await ev(`document.querySelector('#help-card [data-act="open-help"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'help' && !!document.querySelector('.help-sec')`, '使用说明子页', 40);
+    await sleep(150);
+    const hlp51b = await ev(`const secs=[...document.querySelectorAll('#view .help-sec')]; const toc=[...document.querySelectorAll('#view .help-toc-btn')]; const ids=secs.map(s=>s.id); const back=document.querySelector('#btn-back'); return {sub:window.__YS.V.sub, tab:window.__YS.V.tab, head:document.querySelector('#view .page-head h2')?.textContent.trim()||'', count:secs.length, pageCount:window.HELP_PAGE.count, toc:toc.length, sameOrder:toc.every((b,i)=>b.dataset.id===ids[i].replace('help-','')), titles:secs.map(s=>s.querySelector('.help-sec-t')?.textContent.trim()||''), barHidden:document.querySelector('#class-bar').classList.contains('hidden'), backVisible:back && !back.classList.contains('hidden'), cards:[...document.querySelectorAll('.help-sec')].every(s=>s.classList.contains('card'))};`);
+    assert(hlp51b.sub === 'help' && hlp51b.tab === 'settings' && hlp51b.head.startsWith('使用说明') && hlp51b.count === hlp51b.pageCount && hlp51b.count >= 10 && hlp51b.toc === hlp51b.count && hlp51b.sameOrder, '使用说明页为独立子页：目录与章节一一对应（' + hlp51b.count + ' 节） ' + JSON.stringify(hlp51b));
+    assert(hlp51b.titles.some(t => t.includes('三分钟上手')) && hlp51b.titles.some(t => t.includes('历史记录与更正')) && hlp51b.titles.some(t => t.includes('常见问题')) && hlp51b.barHidden && hlp51b.backVisible, '使用说明页隐藏班级条、显示返回键，含上手 / 更正 / 常见问题章节 ' + JSON.stringify(hlp51b.titles));
+    const helpText51 = await ev(`return document.querySelector('#view').textContent`);
+    assert(helpText51.length > 1500 && !helpText51.includes('undefined') && !helpText51.includes('NaN'), '使用说明正文完整渲染（' + helpText51.length + ' 字，无 undefined / NaN）');
+    await takeShot('help-page');
+
+    await ev(`document.querySelector('.help-toc-btn[data-id="trash"]').click(); return true;`);
+    await sleep(650);
+    const hlp51c = await ev(`const sec=document.getElementById('help-trash'); return {y:window.scrollY||0, top:Math.round(sec.getBoundingClientRect().top), visible: sec.getBoundingClientRect().top >= 0 && sec.getBoundingClientRect().top < window.innerHeight};`);
+    assert(hlp51c.y > 200 && hlp51c.visible && hlp51c.top >= 0 && hlp51c.top < 160, '点目录跳到对应章节（最近删除在可视区顶部附近） ' + JSON.stringify(hlp51c));
+    await takeShot('help-jump');
+
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await wait(`window.__YS.V.sub === null && window.__YS.V.tab === 'settings' && !!document.querySelector('#help-card')`, '顶栏返回恢复设置页', 40);
+    assert(await ev(`return window.__YS.navDepth() === 0 && !!document.querySelector('#set-hero-ver') && document.querySelector('.help-sec') === null`), '顶栏返回键回到设置页（使用说明页已关闭）');
+
+    await ev(`document.querySelector('#help-card [data-act="open-help"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'help' && !!document.querySelector('.help-sec')`, '再次打开使用说明', 40);
+    const hb51 = await ev(`return window.__ysHandleBack ? window.__ysHandleBack() : 'none'`);
+    await wait(`window.__YS.V.sub === null && window.__YS.V.tab === 'settings' && !!document.querySelector('#help-card')`, '系统返回键回到设置页', 40);
+    assert(hb51 === 'handled' && await ev(`return window.__YS.navDepth() === 0`), '系统返回键从使用说明回到设置页（不留挂起页）');
+    await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
     await sleep(150);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
