@@ -4347,6 +4347,104 @@ const server = http.createServer((req, res) => {
       '预填值写入页面表单并触发 input / change 事件，页面无提交按钮可点（不自动提交） ' + JSON.stringify(pr55.filled));
     assert(pr55.other.ok && pr55.other.filled === 0 && pr55.other.picked === 0 && pr55.other.tried === 0, '不在 /homework/create 页面时不执行任何预填 ' + JSON.stringify(pr55.other));
 
+    console.log('56. 软键盘适配：弹窗 / 底部面板抬到键盘上方，输入控件滚进可视区，底栏与底部操作栏跟随');
+    const kb56 = await ev(`return (async()=>{
+      const YS = window.__YS;
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const innerH = window.innerHeight;
+      const origVV = window.visualViewport;
+      const setVV = h => { Object.defineProperty(window, 'visualViewport', { configurable: true, value: { height: h, offsetTop: 0, width: window.innerWidth } }); };
+      const fireResize = () => window.dispatchEvent(new Event('resize'));
+      const out = { innerH };
+
+      /* 场景一：普通弹窗里有输入框，键盘占掉 320px */
+      window.U.modal('<h3>测试弹窗</h3><div style="height:640px"></div><div class="field"><input id="kb-in" class="input" value="x"></div>', m => {});
+      await sleep(280);
+      setVV(innerH - 320);
+      fireResize();
+      await sleep(160);
+      const mask = document.querySelector('#modal-root .modal-mask');
+      const modal = mask.querySelector('.modal');
+      const mr0 = mask.getBoundingClientRect();
+      const md0 = modal.getBoundingClientRect();
+      out.modal = { kb: getComputedStyle(document.documentElement).getPropertyValue('--kb').trim(), cls: document.body.classList.contains('kb-open'), maskBottom: Math.round(mr0.bottom), maskTop: Math.round(mr0.top), modalH: Math.round(md0.height), modalBottom: Math.round(md0.bottom), visibleBottom: innerH - 320 };
+      const inp = document.getElementById('kb-in');
+      inp.focus();
+      await sleep(220);
+      const mr1 = mask.getBoundingClientRect();
+      const ir = inp.getBoundingClientRect();
+      out.reveal = { scrollTop: Math.round(modal.scrollTop), inBottom: Math.round(ir.bottom), maskBottom: Math.round(mr1.bottom), visible: ir.bottom <= mr1.bottom - 8 && ir.top >= mr1.top };
+      /* 键盘收起：--kb 移除，弹窗回到底部 */
+      window.U.closeModal();
+      setVV(innerH);
+      fireResize();
+      await sleep(160);
+      out.closed = { kb: getComputedStyle(document.documentElement).getPropertyValue('--kb').trim(), cls: document.body.classList.contains('kb-open') };
+
+      /* 场景二：底部面板 .csheet（使用课程同款结构），键盘占掉 300px，输入框在可滚动 .cs-body 底部 */
+      const sr = document.getElementById('sheet-root') || (() => { const d = document.createElement('div'); d.id = 'sheet-root'; document.body.appendChild(d); return d; })();
+      sr.innerHTML = '<div class="csheet-mask"><div class="csheet"><div class="cs-head"><div class="cs-title">测试面板</div></div><div class="cs-body"><div style="height:520px"></div><textarea id="kb-ta" class="input" rows="2"></textarea></div><div class="cs-foot"><button class="btn">确定</button></div></div></div>';
+      await sleep(260);
+      setVV(innerH - 300);
+      fireResize();
+      await sleep(160);
+      const sm = sr.querySelector('.csheet-mask');
+      const cs = sr.querySelector('.csheet');
+      const sb = sr.querySelector('.cs-body');
+      const sr0 = sm.getBoundingClientRect();
+      const cr0 = cs.getBoundingClientRect();
+      out.sheet = { maskBottom: Math.round(sr0.bottom), sheetH: Math.round(cr0.height), sheetBottom: Math.round(cr0.bottom), visibleBottom: innerH - 300 };
+      const ta = document.getElementById('kb-ta');
+      ta.focus();
+      await sleep(220);
+      const sr1 = sm.getBoundingClientRect();
+      const tr = ta.getBoundingClientRect();
+      out.sheetReveal = { scrollTop: Math.round(sb.scrollTop), inBottom: Math.round(tr.bottom), maskBottom: Math.round(sr1.bottom), visible: tr.bottom <= sr1.bottom - 8 && tr.top >= 0 };
+      sr.innerHTML = '';
+      sr.remove();
+      setVV(innerH);
+      fireResize();
+      await sleep(140);
+
+      /* 场景三：原生 adjustResize 已把视口缩小（visualViewport == innerHeight）时不重复抬升；键盘高度很小（<100）忽略 */
+      setVV(innerH);
+      const ka = YS.applyKeyboardInset();
+      const small = (() => { setVV(innerH - 40); const k = YS.applyKeyboardInset(); return k; })();
+      setVV(innerH);
+      YS.applyKeyboardInset();
+      out.native = { k1: ka, k2: small, kb: getComputedStyle(document.documentElement).getPropertyValue('--kb').trim() };
+
+      /* 场景四：底栏 .nav 与课程添加页底部栏 .add-foot 随 --kb 抬起 */
+      setVV(innerH - 320);
+      const kk = YS.applyKeyboardInset();
+      const nav = document.querySelector('.nav');
+      const navR = nav ? nav.getBoundingClientRect() : null;
+      const af = document.createElement('div'); af.className = 'add-foot'; af.style.height = '10px';
+      document.body.appendChild(af);
+      const afR = af.getBoundingClientRect();
+      const sbPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom')) || 0;
+      out.bars = { k: kk, navBottom: navR ? Math.round(navR.bottom) : null, addFootBottom: Math.round(afR.bottom), expectNav: innerH - 320, expectFoot: innerH - 320 - 60 - sbPx, sb: sbPx };
+      af.remove();
+      setVV(innerH);
+      YS.applyKeyboardInset();
+
+      /* 还原真实 visualViewport */
+      try { delete window.visualViewport; } catch (_) {}
+      if (window.visualViewport !== origVV) { try { Object.defineProperty(window, 'visualViewport', { configurable: true, value: origVV }); } catch (_) {} }
+      window.U.closeModal();
+      return out;
+    })()`);
+    assert(kb56.modal.kb === '320px' && kb56.modal.cls && Math.abs(kb56.modal.maskBottom - kb56.modal.visibleBottom) <= 1 && kb56.modal.maskTop === 0 && kb56.modal.modalBottom <= kb56.modal.visibleBottom + 1 && kb56.modal.modalH <= kb56.modal.visibleBottom + 1,
+      '键盘弹出时遮罩下沿抬到键盘上方、弹窗高度不超过剩余可视区 ' + JSON.stringify(kb56.modal));
+    assert(kb56.reveal.scrollTop > 0 && kb56.reveal.visible, '聚焦弹窗底部输入框后自动滚进可视区（不被键盘/遮罩挡住） ' + JSON.stringify(kb56.reveal));
+    assert(kb56.closed.kb === '' && !kb56.closed.cls, '键盘收起后清除 --kb 与 kb-open ' + JSON.stringify(kb56.closed));
+    assert(Math.abs(kb56.sheet.maskBottom - kb56.sheet.visibleBottom) <= 1 && kb56.sheet.sheetBottom <= kb56.sheet.visibleBottom + 1 && kb56.sheet.sheetH <= kb56.sheet.visibleBottom + 1,
+      '底部面板（.csheet）同样抬到键盘上方并限制高度 ' + JSON.stringify(kb56.sheet));
+    assert(kb56.sheetReveal.scrollTop > 0 && kb56.sheetReveal.visible, '底部面板 .cs-body 内输入框自动滚进可视区 ' + JSON.stringify(kb56.sheetReveal));
+    assert(kb56.native.k1 === 0 && kb56.native.k2 === 0 && kb56.native.kb === '', '原生 adjustResize 已缩小时不重复抬升，键盘高度 <100px 忽略 ' + JSON.stringify(kb56.native));
+    assert(kb56.bars.k === 320 && kb56.bars.navBottom === kb56.bars.expectNav && Math.abs(kb56.bars.addFootBottom - kb56.bars.expectFoot) <= 1,
+      '底栏与课程添加页底部操作栏随键盘抬起 ' + JSON.stringify(kb56.bars));
+
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
     ws.close();

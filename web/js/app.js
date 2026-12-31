@@ -3494,6 +3494,84 @@
     safeAreaTimer = setTimeout(applySafeArea, 120);
   });
 
+  /* 软键盘适配：Android 15 边到边 / WebView 不随键盘缩放时，键盘会直接盖在弹窗上。
+   * 用 visualViewport 算出被键盘占掉的高度写进 --kb：弹窗遮罩与底部面板整体抬到键盘上方
+   * （原生 adjustResize 生效时 innerHeight 同步缩小，这里算出 0，不会重复抬）。 */
+  let kbTimers = [];
+  function keyboardHeight() {
+    const vv = window.visualViewport;
+    if (!vv) return 0;
+    const h = Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0));
+    return h > 100 ? h : 0;
+  }
+  function applyKeyboardInset() {
+    const kb = keyboardHeight();
+    const st = document.documentElement.style;
+    if (kb > 0) st.setProperty('--kb', kb + 'px'); else st.removeProperty('--kb');
+    document.body.classList.toggle('kb-open', kb > 0);
+    return kb;
+  }
+  function editableFocused() {
+    const ae = document.activeElement;
+    if (!ae || ae === document.body) return null;
+    const tag = ae.tagName;
+    return (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable) ? ae : null;
+  }
+  function scrollParentOf(el) {
+    let p = el.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      const cs = getComputedStyle(p);
+      if (/(auto|scroll)/.test(cs.overflowY)) return p;
+      p = p.parentElement;
+    }
+    return null;
+  }
+  /* 把正在输入的控件滚进它的滚动容器（弹窗本体 / 底部面板 .cs-body），避免被键盘挡在下面 */
+  function revealFocused() {
+    const ae = editableFocused();
+    if (!ae) return;
+    const margin = 16;
+    const sc = scrollParentOf(ae);
+    const r = ae.getBoundingClientRect();
+    if (sc) {
+      const pr = sc.getBoundingClientRect();
+      const limit = Math.min(pr.bottom, window.innerHeight - keyboardHeight()) - margin;
+      if (r.bottom > limit) sc.scrollTop += (r.bottom - limit);
+      else if (r.top < pr.top + margin) sc.scrollTop -= (pr.top + margin - r.top);
+      return;
+    }
+    if (ae.closest('.modal-mask, .csheet-mask, .reader-view, .landscape-view')) return; /* 固定浮层内不滚背景页 */
+    const vh = window.innerHeight - keyboardHeight();
+    if (r.bottom > vh - margin - 8) window.scrollBy(0, r.bottom - (vh - margin - 8));
+    else if (r.top < margin + 8) window.scrollBy(0, r.top - (margin + 8));
+  }
+  function onKeyboardChange() {
+    requestAnimationFrame(() => {
+      applyKeyboardInset();
+      revealFocused();
+    });
+    kbTimers.forEach(t => clearTimeout(t));
+    /* 键盘弹出/收起有动画，不同机型上报时机不同：几个时间点各补一次定位 */
+    kbTimers = [60, 220, 420].map(ms => setTimeout(() => { applyKeyboardInset(); revealFocused(); }, ms));
+  }
+  function initKeyboardFit() {
+    applyKeyboardInset();
+    const vv = window.visualViewport;
+    if (vv) {
+      vv.addEventListener('resize', onKeyboardChange);
+      vv.addEventListener('scroll', onKeyboardChange);
+    }
+    window.addEventListener('resize', onKeyboardChange);
+    window.addEventListener('orientationchange', () => setTimeout(onKeyboardChange, 200));
+    document.addEventListener('focusin', e => {
+      if (!e.target || !e.target.matches || !e.target.matches('input, textarea, select, [contenteditable="true"]')) return;
+      kbTimers.forEach(t => clearTimeout(t));
+      kbTimers = [80, 260, 480].map(ms => setTimeout(() => { applyKeyboardInset(); revealFocused(); }, ms));
+    });
+    document.addEventListener('focusout', () => { setTimeout(onKeyboardChange, 60); });
+  }
+  initKeyboardFit();
+
   DB.load().then(async () => {
     await applySafeArea();
     try { if (window.OJ && OJ.readerCacheMigrate) await OJ.readerCacheMigrate(); } catch (_) {}
@@ -3510,5 +3588,6 @@
     if (document.visibilityState === 'visible' && S.settings.teacherName) scheduleAutoSync(800);
   });
   window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, sessionLocked, trashList, setStatus, deleteSession, navDepth: () => NAV_STACK.length, clearNav,
-    pushNav, backFromSub, switchTab, openProblemReader, course: window.COURSE };
+    pushNav, backFromSub, switchTab, openProblemReader, course: window.COURSE,
+    applyKeyboardInset, revealFocused, keyboardHeight };
 })();
