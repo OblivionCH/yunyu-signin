@@ -4487,13 +4487,18 @@ const server = http.createServer((req, res) => {
         ops: c.querySelectorAll('.cc-ico').length,
         use: !!c.querySelector('[data-cact="course-use"]'),
         probs: !!c.querySelector('.cc-probs'),
-        meta: Array.from(c.querySelectorAll('.cc-meta span')).map(x => x.textContent.trim()).join('|')
+        meta: Array.from(c.querySelectorAll('.cc-meta span')).map(x => x.textContent.trim()).join('|'),
+        body: !!c.querySelector('.cc-body'),
+        parent: c.parentElement ? c.parentElement.className : '',
+        borderTop: parseFloat(getComputedStyle(c).borderTopWidth) || 0,
+        marginBottom: parseFloat(getComputedStyle(c).marginBottom) || 0
       });
       const out = {};
       out.all = cards().map(cardInfo);
       out.ids = cards().map(c => c.dataset.cid).join(',');
       out.openCount = document.querySelectorAll('.course-card.open').length;
       out.groups = Array.from(document.querySelectorAll('.stage-group-head')).map(g => g.querySelector('.sg-name').textContent.trim() + '/' + g.querySelector('.sg-count').textContent.trim()).join(';');
+      out.lists = Array.from(document.querySelectorAll('.course-list')).map(l => l.querySelectorAll('.course-card').length).join(',');
       out.classChips = Array.from(document.querySelectorAll('.class-chip')).map(b => b.textContent.trim().replace(/\\s+/g, ' ')).join('|');
       out.tools = Array.from(document.querySelectorAll('.course-tools button')).map(b => b.textContent.trim()).join(',');
       out.bottomNew = !!document.querySelector('.course-new-btn');
@@ -4542,12 +4547,14 @@ const server = http.createServer((req, res) => {
     assert(ce57.badge === '' && ce57.title === '自定义课程' && ce57.full === '自定义课程',
       '没有班型前缀的自建课程不显示徽章，标题原样显示 ' + JSON.stringify({ badge: ce57.badge, title: ce57.title }));
     assert(cp57.groups === '第1阶段 C++/4 门课程;第2阶段 算法/1 门课程', '阶段分组与课程数正常 ' + cp57.groups);
+    assert(cp57.lists === '4,1' && cp57.all.every(c => c.parent === 'course-list' && c.marginBottom === 0) && cp57.all[0].borderTop === 0 && cp57.all[1].borderTop === 1 && cp57.all[4].borderTop === 0,
+      '同一阶段课程合并进一个整体列表容器：行间 1px 分隔线、无独立卡片间距 ' + JSON.stringify({ lists: cp57.lists, parents: cp57.all.map(c => c.parent), borders: cp57.all.map(c => c.borderTop) }));
     assert(cp57.classChips.indexOf('全部班型') === 0 && cp57.classChips.includes('春季班 2') && cp57.classChips.includes('暑假班 1') && cp57.classChips.includes('寒假班 1') && !cp57.classChips.includes('秋季班'),
       '班型筛选行只列出当前范围出现过的班型与数量 ' + cp57.classChips);
     assert(cp57.tools === '＋ 新建课程,刷新,保存,分享' && !cp57.bottomNew, '「＋ 新建课程」搬到顶部工具栏，底部不再占位 ' + cp57.tools);
     assert(cp57.summer.ids === 't_c' && cp57.summer.filter === '暑假班' && cp57.summer.groups === '第1阶段 C++' && cp57.summer.active.includes('暑假班'),
       '选「暑假班」只列出该班型课程，空阶段分组自动隐藏 ' + JSON.stringify(cp57.summer));
-    assert(cp57.aOpen.open === 't_a' && cp57.aOpen.a.expanded === 'true' && cp57.aOpen.a.note && cp57.aOpen.a.ops === 2 && cp57.aOpen.a.use && cp57.aOpen.a.probs && cp57.aOpen.a.meta === '' && !cp57.aOpen.bOpen && cp57.aOpen.a.h > 120,
+    assert(cp57.aOpen.open === 't_a' && cp57.aOpen.a.expanded === 'true' && cp57.aOpen.a.note && cp57.aOpen.a.body && cp57.aOpen.a.ops === 2 && cp57.aOpen.a.use && cp57.aOpen.a.probs && cp57.aOpen.a.meta === '' && !cp57.aOpen.bOpen && cp57.aOpen.a.h > 120,
       '展开后显示备注、编辑与更多、使用、资料与题目；从未使用不显示使用次数 ' + JSON.stringify({ open: cp57.aOpen.open, meta: cp57.aOpen.a.meta, h: cp57.aOpen.a.h }));
     assert(cp57.bOpen.open === 't_b' && !cp57.bOpen.aOpen && cp57.bOpen.b.meta.includes('用过 2 次') && cp57.bOpen.b.meta.includes('周末一班') && cp57.bOpen.b.note,
       '点另一张时上一张自动收起（一次只展开一张），用过的显示「用过 N 次」与最近班级 ' + JSON.stringify({ open: cp57.bOpen.open, meta: cp57.bOpen.b.meta }));
@@ -4557,6 +4564,9 @@ const server = http.createServer((req, res) => {
     await ev(`const c=document.querySelector('.course-card[data-cid="t_a"]'); c.querySelector('.cc-row').click(); return true;`);
     await sleep(160);
     await takeShot('course-compact-open');
+    await ev(`const c=document.querySelector('.course-card[data-cid="t_b"]'); c.querySelector('.cc-row').click(); return true;`);
+    await sleep(160);
+    await takeShot('course-compact-open-used');
     await ev(`const C=window.COURSE, YS=window.__YS; C._debug.state().plan = JSON.parse(window.__oldPlan57); delete window.__oldPlan57; C._debug.ui.stageFilter='all'; C._debug.ui.classFilter='all'; C._debug.ui.expanded={}; YS.render(); return true;`);
     await sleep(130);
 

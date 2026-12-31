@@ -806,10 +806,11 @@ window.COURSE = (() => {
     if (c.lastUsedAt) metaParts.push(`<span>最近 ${fmtTime(c.lastUsedAt)}${c.lastUse && c.lastUse.className ? ' ' + esc(c.lastUse.className) : ''}</span>`);
     let inner = '';
     if (expanded) {
-      inner = `${metaParts.length ? `<div class="cc-meta">${metaParts.join('')}</div>` : ''}
+      inner = `<div class="cc-body">
         ${c.note
           ? `<div class="cc-note" data-cact="course-edit" data-id="${c.id}">${esc(c.note)}</div>`
-          : `<div class="cc-note empty" data-cact="course-edit" data-id="${c.id}">添加备注</div>`}
+          : `<div class="cc-note empty" data-cact="course-edit" data-id="${c.id}">＋ 添加备注</div>`}
+        ${metaParts.length ? `<div class="cc-meta">${metaParts.join('')}</div>` : ''}
         <div class="cc-actions">
           <button class="cc-act" data-cact="course-materials" data-id="${c.id}">资料 ${c.materials.length}</button>
           <button class="cc-act primary" data-cact="course-use" data-id="${c.id}">使用</button>
@@ -834,6 +835,7 @@ window.COURSE = (() => {
           <button class="mini-btn" data-cact="course-prob-edit" data-id="${c.id}">${editing ? '完成' : '编辑题目'}</button>
           <button class="mini-btn primary" data-cact="course-add-problem" data-id="${c.id}">＋ 添加题目</button>
         </div>
+        </div>
       </div>`;
     }
     return `<div class="course-card${expanded ? ' open' : ''}" data-cid="${c.id}">
@@ -842,7 +844,7 @@ window.COURSE = (() => {
           ${badge}
           <span class="cc-title">${esc(shownTitle)}</span>
           <span class="cc-count${count ? '' : ' zero'}">${count} 题</span>
-          <span class="cc-caret">${expanded ? '▴' : '▾'}</span>
+          <span class="cc-caret">▾</span>
         </button>
         ${expanded ? `<div class="cc-ops">
           <button class="cc-ico" data-cact="course-edit" data-id="${c.id}" title="编辑课程" aria-label="编辑课程">✎</button>
@@ -895,12 +897,12 @@ window.COURSE = (() => {
         if (!list.length) return '';
         return `<div class="stage-group">
           <div class="stage-group-head"><span class="sg-name">${esc(s.name)}</span><span class="sg-count">${list.length} 门课程</span></div>
-          ${list.map(courseCardHtml).join('')}
+          <div class="course-list">${list.map(courseCardHtml).join('')}</div>
         </div>`;
       }).join('') || emptyFilter;
     } else {
       const list = sortCourses(scoped.filter(visible));
-      body = list.length ? list.map(courseCardHtml).join('')
+      body = list.length ? `<div class="course-list">${list.map(courseCardHtml).join('')}</div>`
         : (UI.classFilter !== 'all' ? emptyFilter
           : `<div class="course-empty"><div class="ce-t">这个阶段还没有课程</div><div class="ce-s">新建课程时会默认放进当前阶段</div><button class="btn" data-cact="course-new">＋ 新建课程</button></div>`);
     }
