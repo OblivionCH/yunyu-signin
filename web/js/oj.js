@@ -581,7 +581,7 @@ window.OJ = (() => {
   const CACHE_STORE = 'ojReaderCache';
   const CACHE_MAX = 400;
   const CACHE_TTL = { problem: 7 * 864e5, code: 3 * 864e5 };
-  const CACHE_PARSER_VERSION = 3;   /* 3: 修复题目描述漏抓后，旧题面缓存自动失效重抓 */
+  const CACHE_PARSER_VERSION = 4;   /* 4: 修复新版卡片题面把元信息/按钮行当成题目描述（根容器错选 + 元信息未过滤）后，旧题面缓存自动失效重抓 */
   const readerCacheKey = {
     problem: (hwId, probId) => 'p:' + String(hwId || '') + ':' + String(probId || ''),
     code: (hwId, probId, account) => 'c:' + String(hwId || '') + ':' + String(probId || '') + ':' + String(account || '').trim().toLowerCase()

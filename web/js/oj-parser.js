@@ -237,9 +237,9 @@
   };
   const noiseEl = el => {
     const tag = (el.tagName || '').toUpperCase();
-    if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|FOOTER|HEADER|ASIDE|SVG|IFRAME|FORM|BUTTON)$/.test(tag)) return true;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|FOOTER|ASIDE|SVG|IFRAME|FORM|BUTTON|SELECT|TEXTAREA|TEMPLATE)$/.test(tag)) return true;
     const cls = String(el.className || '');
-    return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|advertisement|copy)(-btn|-code)?(\s|$)/i.test(cls);
+    return /(^|\s)(menu|sidebar|popup|modal|footer|navbar|breadcrumb|ui secondary|ui vertical|ui buttons|advertisement|copy)(-btn|-code)?(\s|$)/i.test(cls);
   };
   const PROBLEM_SECTIONS = [
     { key: 'description', title: '题目描述', re: /^(题目描述|题面描述|题目|描述|题意|problem\s*(description|statement)|description|statement)$/i },
@@ -259,8 +259,22 @@
     ['range', /^(?:数据范围与提示|数据范围|数据规模与约定|数据规模|数据说明)(?:\s*[-—/（(]?\s*(?:constraints?|hint|note))?$/i]
   ];
   const SAMPLE_HEAD_RE = /^(样例|样例\s*\d+|例子|examples?|samples?)$/i;
-  const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
-  const META_LINE_RE = /^(?:时间限制|内存限制|来源|出题人|标签|评分|评测方式|评测说明|难度|通过率|提交数|时间|内存)\s*[:：]/i;
+  const SKIP_HEAD_RE = /^(注意|注意事项|样例解释\s*\d*|样例说明\s*\d*|附件下载|附件|时间限制|内存限制|题目类型|来源|出题人|标签|评分|评测方式|评测说明|subtasks?|time\s*limit|memory\s*limit|source|author|tags?|explanation|download)$/i;
+  const META_LINE_RE = /^(?:时间限制|内存限制|题目类型|评测方式|评测说明|来源|出题人|标签|评分|难度|通过率|提交数|时间|内存)\s*[:：]/i;
+  /* 「题目类型：传统 评测方式：文本比较」「时间限制：1000 ms 内存限制：128 MiB 标准输入输出」这类元信息行整行过滤 */
+  const META_UNIT_SRC = '(?:时间限制|内存限制|题目类型|评测方式|评测说明|来源|出题人|标签|评分|难度|通过率|提交数|时间|内存)\\s*[:：]\\s*[^\\s:：]+(?:\\s+(?:ms|s|MB|MiB|KB|KiB|M|K))?';
+  const isMetaText = s => {
+    const t = String(s || '').replace(/\s+/g, ' ').trim();
+    if (!t || /[。！？!?]/.test(t)) return false;
+    let hit = false;
+    const rest = t.replace(new RegExp(META_UNIT_SRC, 'gi'), () => { hit = true; return ' '; })
+      .replace(/标准输入输出/g, () => { hit = true; return ' '; });
+    return hit && !rest.replace(/\s+/g, '').length;
+  };
+  /* 纯操作按钮文字（编辑 / 管理 / 提交 / 提交记录 / 返回作业 / 进入 IDE 模式 …） */
+  const UI_NOISE_WORDS = ['提交记录', '返回作业', '进入 IDE 模式', '标准输入输出', '提交', '编辑', '管理', '复制', '下载', '收藏', '分享', '全屏', '原题', '刷新', '重置', '展开', '收起', '查看', '返回'];
+  const UI_NOISE_RE = new RegExp('^(?:(?:' + UI_NOISE_WORDS.map(w => w.replace(/\s+/g, '\\s*')).join('|') + ')\\s*)+$', 'i');
+  const isUiNoiseText = s => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return !!t && t.length <= 40 && UI_NOISE_RE.test(t); };
   const normHead = s => String(s || '').replace(/^[#*【\[\s]+|[\]】*:：\s]+$/g, '')
     .replace(/^(?:[一二三四五六七八九十\d]+[、.．)）]\s*)+/, '').replace(/\s+/g, ' ').trim();
   const matchSection = (s, isHeading) => {
@@ -282,35 +296,74 @@
     .replace(/\s*-\s*Liuser'?s\s*OJ\s*$/i, '')
     .replace(/[\s\u3000]+(入门|普及[−\-]?|提高|省选|NOI|IOI|特级|简单|中等|困难)$/, '')
     .trim();
+  const BLOCK_TAGS = { DIV: 1, P: 1, SECTION: 1, ARTICLE: 1, MAIN: 1, HEADER: 1, UL: 1, OL: 1, LI: 1, DL: 1, DT: 1, DD: 1,
+    H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, TABLE: 1, PRE: 1, BLOCKQUOTE: 1, DETAILS: 1, SUMMARY: 1, FIGURE: 1, FIGCAPTION: 1,
+    FORM: 1, FIELDSET: 1, HR: 1, NAV: 1, ASIDE: 1, ADDRESS: 1, IMG: 1 };
+  const hasBlockChild = el => {
+    for (const ch of Array.from(el.children || [])) if (BLOCK_TAGS[(ch.tagName || '').toUpperCase()]) return true;
+    return false;
+  };
+  /* 小节标题：去掉同一容器里的操作按钮（进入 IDE 模式 / 复制 等）后再看文字 */
+  const TRAIL_ACTION_RE = /(?:\s*(?:进入\s*IDE\s*模式|提交记录|返回作业|提交|编辑|管理|复制|全屏|下载|分享))+$/i;
+  const headingLabel = el => {
+    if (!el) return '';
+    const raw = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.length > 60) return '';
+    let out = raw;
+    if (el.querySelector && el.querySelector('button, .ui.button, i.icon, svg')) {
+      const c = el.cloneNode(true);
+      c.querySelectorAll('button, .ui.button, i.icon, svg').forEach(x => x.remove());
+      out = (c.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    const stripped = out.replace(TRAIL_ACTION_RE, '').trim();
+    return stripped || out;
+  };
+  const leafText = el => {
+    if (el.querySelector && el.querySelector('button, .ui.button')) {
+      const c = el.cloneNode(true);
+      c.querySelectorAll('button, .ui.button').forEach(x => x.remove());
+      return cleanText(String(c.textContent || '').replace(/\u00a0/g, ' '));
+    }
+    return cleanText(String(el.innerText || el.textContent || '').replace(/\u00a0/g, ' '));
+  };
+  const HEAD_QUERY = 'h1,h2,h3,h4,h5,h6,p,div,span,strong,b,summary,dt,li,header';
+  const countStatementHeads = el => {
+    let count = 0, hasDesc = false;
+    let nodes = [];
+    try { nodes = el.querySelectorAll(HEAD_QUERY); } catch (_) {}
+    for (const n of nodes) {
+      if (n.children && n.children.length > 6) continue;
+      const lab = headingLabel(n);
+      if (!lab) continue;
+      const m = matchSection(lab, /^H[1-6]$/.test((n.tagName || '').toUpperCase()));
+      if (!m || m === 'skip') continue;
+      count++;
+      if (m === 'description') hasDesc = true;
+    }
+    return { count, hasDesc };
+  };
+  const findSectionHead = (root, key) => {
+    let nodes = [];
+    try { nodes = root.querySelectorAll(HEAD_QUERY); } catch (_) {}
+    for (const n of nodes) {
+      if (n.children && n.children.length > 6) continue;
+      const lab = headingLabel(n);
+      if (!lab) continue;
+      const m = matchSection(lab, /^H[1-6]$/.test((n.tagName || '').toUpperCase()));
+      if (!m || m === 'skip') continue;
+      if (!key || m === key) return n;
+    }
+    return null;
+  };
 
-  function parseProblemDetail() {
-    const b = baseInfo();
-    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
-    const bodyClone = document.body ? document.body.cloneNode(true) : null;
-    if (!bodyClone) return fail('题面页面尚未加载');
-    const candidates = ['#problem-content', '.problem-content', '.problem-detail', '#problem', '.problem-statement',
-      '.ui.main.container', '#main-container', '.oj-content-wrap', '.content', 'main', 'article'];
-    let rootEl = null;
-    for (const sel of candidates) {
-      const found = bodyClone.querySelector(sel);
-      if (found && (found.innerText || found.textContent || '').trim().length > 40) { rootEl = found; break; }
-    }
-    if (!rootEl) {
-      const divs = Array.from(bodyClone.querySelectorAll('div, section')).filter(d => !noiseEl(d));
-      rootEl = divs.sort((a, c) => (c.innerText || c.textContent || '').length - (a.innerText || a.textContent || '').length)[0] || bodyClone;
-    }
-    const h1 = rootEl.querySelector('h1, h2, h3');
-    let titleText = '';
-    if (h1) {
-      const c = h1.cloneNode(true);
-      c.querySelectorAll('.ui.label, .label, small, .tag').forEach(x => x.remove());
-      titleText = txt(c);
-    }
-    const title = cleanTitle(titleText || b.title.replace(/\s*-\s*Liuser's OJ\s*$/i, '').trim()) || '题目详情';
+  /* 抓取题面：从最合适的根容器开始深度遍历，按小节标题切分内容。
+   * 新版 OJ 题面为「卡片 + 卡片头（标题 + 操作按钮）」结构，且页面里可能存在只包头部元信息的 #problem 等容器，
+   * 因此根容器优先选「真正含小节标题」的那个，避免把头部元信息当成题目描述。 */
+  function scanProblemSections(rootEl, requireHeading) {
     const buckets = {};
     PROBLEM_SECTIONS.forEach(s => { buckets[s.key] = []; });
-    /* 题名之后若没有可识别的「题目描述」小节标题，正文默认归入描述，避免整段漏掉 */
-    let curKey = 'description', inSample = 0, seenTitle = false;
+    let curKey = requireHeading ? '' : 'description';
+    let inSample = 0, seenTitle = false;
     const push = (block, forceKey) => {
       const k = forceKey || curKey;
       if (!k || !buckets[k]) return;
@@ -320,58 +373,139 @@
       if (block.type === 'code' && last && last.type === 'code') { last.text = (last.text + '\n' + block.text).trim(); return; }
       list.push(block);
     };
-    const walk = node => {
-      for (const el of Array.from(node.children || [])) {
-        if (noiseEl(el)) continue;
-        const tag = (el.tagName || '').toUpperCase();
-        if (/^H[1-5]$/.test(tag)) {
-          if (tag === 'H1' && !seenTitle) { seenTitle = true; curKey = 'description'; inSample = 0; continue; }
-          const m = matchSection(txt(el), true);
-          if (m === 'sample') { curKey = ''; inSample = 1; }
-          else if (m && m !== 'skip') { curKey = m; inSample = 0; }
-          else if (m === 'skip' || curKey !== 'description') { curKey = ''; inSample = 0; }
-          continue;
-        }
-        if (tag === 'P' || tag === 'DIV' || tag === 'STRONG' || tag === 'B' || tag === 'SPAN') {
-          if (!el.querySelector('pre, img, table, h1, h2, h3, h4, h5')) {
-            const t = txt(el);
-            const label = (tag === 'P' || tag === 'DIV') ? txt(el.querySelector('strong, b')) : '';
-            const m = (label && matchSection(label, false)) || (t.length <= 30 ? matchSection(t, false) : null);
-            if (m === 'sample') { curKey = ''; inSample = 1; continue; }
-            if (m && m !== 'skip') { curKey = m; inSample = 0; continue; }
-            if (m === 'skip') { curKey = ''; inSample = 0; continue; }
-            if (META_LINE_RE.test(normHead(t))) continue;   /* 只跳过元信息行，不影响后续描述归属 */
-          }
-        }
-        if (tag === 'PRE') {
-          const code = cleanCode(el.innerText || el.textContent || '');
-          if (code) {
-            if (curKey === 'sampleInput' || curKey === 'sampleOutput') push({ type: 'code', text: code });
-            else if (inSample) { push({ type: 'code', text: code }, inSample === 1 ? 'sampleInput' : 'sampleOutput'); inSample++; }
-            else push({ type: 'code', text: code });
-          }
-          continue;
-        }
-        if (tag === 'IMG') {
-          const src = absUrl(el.getAttribute('src'));
-          const small = (Number(el.getAttribute('width')) || 999) < 40 || (Number(el.getAttribute('height')) || 999) < 40;
-          if (src && !small) push({ type: 'image', src });
-          continue;
-        }
-        if (tag === 'TABLE') {
-          const t = Array.from(el.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).map(txt).join('  ')).filter(Boolean).join('\n');
-          if (t) push({ type: 'text', text: t });
-          continue;
-        }
-        if (el.querySelector('pre, img, h1, h2, h3, h4, h5, table, .ui.segment, .ui.grid')) { walk(el); continue; }
-        const raw = cleanText((el.innerText || el.textContent || '').replace(/\u00a0/g, ' '));
-        if (raw && raw !== '复制' && !META_LINE_RE.test(normHead(raw)) && !/^[\w.\-]+\.(in|out|ans)$/i.test(raw)) push({ type: 'text', text: raw });
-      }
+    const pushText = t => {
+      const s = cleanText(String(t || '').replace(/\u00a0/g, ' '));
+      if (!s || s === '复制') return;
+      if (isUiNoiseText(s) || isMetaText(s)) return;
+      if (META_LINE_RE.test(normHead(s)) && !/[。！？!?]/.test(s)) return;
+      if (/^[\w.\-]+\.(in|out|ans)$/i.test(s)) return;
+      push({ type: 'text', text: s });
     };
-    walk(rootEl);
+    const applyHead = m => {
+      if (m === 'sample') { curKey = ''; inSample = 1; return; }
+      if (m === 'skip') { curKey = ''; inSample = 0; return; }
+      curKey = m; inSample = 0;
+    };
+    const visit = (el, depth) => {
+      if (!el || el.nodeType !== 1 || depth > 40) return;
+      const tag = (el.tagName || '').toUpperCase();
+      if (noiseEl(el)) return;
+      const isH = /^H[1-6]$/.test(tag);
+      const label = headingLabel(el);
+      const m = label ? matchSection(label, isH) : null;
+      if (isH && !seenTitle) {
+        seenTitle = true;
+        if (m && m !== 'skip') applyHead(m);
+        return;   /* 页内主标题不归入任何小节 */
+      }
+      if (m === 'skip') {
+        /* 元信息行（题目类型 / 评测方式 / 时间限制…）与纯按钮行只忽略自身，不影响后续描述归属 */
+        if (isMetaText(label) || META_LINE_RE.test(normHead(label)) || isUiNoiseText(label)) return;
+        applyHead('skip'); return;
+      }
+      if (m) { applyHead(m); return; }
+      if (label && (isMetaText(label) || isUiNoiseText(label))) return;
+      if (tag === 'PRE') {
+        const code = cleanCode(el.innerText || el.textContent || '');
+        if (code) {
+          if (curKey === 'sampleInput' || curKey === 'sampleOutput') push({ type: 'code', text: code });
+          else if (inSample) { push({ type: 'code', text: code }, inSample === 1 ? 'sampleInput' : 'sampleOutput'); inSample++; }
+          else push({ type: 'code', text: code });
+        }
+        return;
+      }
+      if (tag === 'IMG') {
+        const src = absUrl(el.getAttribute('src'));
+        const small = (Number(el.getAttribute('width')) || 999) < 40 || (Number(el.getAttribute('height')) || 999) < 40;
+        if (src && !small) push({ type: 'image', src });
+        return;
+      }
+      if (tag === 'TABLE') {
+        const t = Array.from(el.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).map(txt).join('  ')).filter(Boolean).join('\n');
+        if (t) push({ type: 'text', text: t });
+        return;
+      }
+      if (!hasBlockChild(el)) { pushText(leafText(el)); return; }
+      let buf = '';
+      const flush = () => { const t = cleanText(buf); buf = ''; if (t) pushText(t); };
+      for (const ch of Array.from(el.childNodes)) {
+        if (ch.nodeType === 3) { buf += ch.textContent; continue; }
+        if (ch.nodeType !== 1) continue;
+        const ct = (ch.tagName || '').toUpperCase();
+        if (ct === 'BR') { buf += '\n'; continue; }
+        if (ct === 'BUTTON' || noiseEl(ch)) continue;
+        if (BLOCK_TAGS[ct]) { flush(); visit(ch, depth + 1); continue; }
+        buf += (ch.innerText || ch.textContent || '');
+      }
+      flush();
+    };
+    visit(rootEl, 0);
     const clean = PROBLEM_SECTIONS
       .map(s => ({ key: s.key, title: s.title, blocks: (buckets[s.key] || []).filter(x => (x.type === 'image' ? x.src : (x.text || '').trim()).length > 0) }))
       .filter(s => s.blocks.length);
+    return clean;
+  }
+
+  function parseProblemDetail() {
+    const b = baseInfo();
+    if (b.isLogin || b.isVerify) return fail(b.isVerify ? '需要完成 OJ 安全验证' : '需要先登录 OJ');
+    if (!document.body) return fail('题面页面尚未加载');
+    const rootSels = ['#problem-content', '.problem-content', '.problem-detail', '#problem', '.problem-statement',
+      '.ui.main.container', '#main-container', '.oj-content-wrap', '.content', 'main', 'article'];
+    const cands = [];
+    for (const sel of rootSels) {
+      let list = [];
+      try { list = Array.from(document.querySelectorAll(sel)); } catch (_) {}
+      for (const el of list) {
+        if (!el || cands.includes(el)) continue;
+        if ((el.textContent || '').trim().length <= 40) continue;
+        cands.push(el);
+      }
+    }
+    if (!cands.length) {
+      const divs = Array.from(document.querySelectorAll('div, section')).filter(d => !noiseEl(d));
+      divs.sort((a, c) => (c.textContent || '').length - (a.textContent || '').length);
+      if (divs[0]) cands.push(divs[0]);
+    }
+    /* 优先选「真正包含小节标题（题目描述 / 输入格式 / 样例…）」的容器，而不是只看优先级顺序 */
+    let rootEl = null, bestScore = 0;
+    for (const el of cands) {
+      const hs = countStatementHeads(el);
+      if (!hs.count) continue;
+      const score = hs.count * 1000 + (hs.hasDesc ? 500 : 0) + Math.min((el.textContent || '').length, 800);
+      if (score > bestScore) { bestScore = score; rootEl = el; }
+    }
+    if (!rootEl) rootEl = cands[0] || document.body;
+
+    const h1 = rootEl.querySelector ? rootEl.querySelector('h1, h2, h3') : null;
+    let titleText = '';
+    if (h1) {
+      const c = h1.cloneNode(true);
+      c.querySelectorAll('.ui.label, .label, small, .tag').forEach(x => x.remove());
+      titleText = txt(c);
+    }
+    const title = cleanTitle(titleText || b.title.replace(/\s*-\s*Liuser's OJ\s*$/i, '').trim()) || '题目详情';
+
+    let clean = scanProblemSections(rootEl, false);
+    const descOk = list => {
+      const d = (list || []).find(s => s.key === 'description');
+      if (!d) return false;
+      return d.blocks.some(x => x.type === 'image' || (x.text || '').replace(/\s+/g, '').length >= 4);
+    };
+    if (!descOk(clean)) {
+      /* 兜底：整页找不到像样的题目描述时，定位「题目描述」标题所在卡片单独再抓一次 */
+      const head = findSectionHead(document.body, 'description') || findSectionHead(document.body, null);
+      if (head) {
+        let box = null, p = head.parentElement;
+        for (let i = 0; i < 5 && p && p !== document.body && p !== document.documentElement; i++, p = p.parentElement) {
+          if ((p.textContent || '').length > (head.textContent || '').length + 15) { box = p; break; }
+        }
+        if (box && box !== rootEl) {
+          const fb = scanProblemSections(box, false);
+          if (descOk(fb) || fb.length > clean.length) clean = fb;
+        }
+      }
+    }
     if (!clean.length) return fail('未找到题面内容，可点「在 OJ 打开」查看原页');
     return Object.assign({}, b, { ok: true, mode: 'problem_detail', title, hwId: b.homeworkId,
       probId: pathNum(/\/problem\/(\d+)$/, b.pathname), sections: clean });

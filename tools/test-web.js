@@ -1690,14 +1690,14 @@ const server = http.createServer((req, res) => {
     const pv34 = await ev(`return (async()=>{
       const OJ=window.__YS.OJ, k='p:tester:99';
       await OJ.readerCacheSet(k,'problem',{title:'旧缓存',sections:[{title:'题面描述',blocks:[]}],url:''},{hwId:'tester',probId:'99'});
-      const rec=window.__YS.DB.state.ojReaderCache.find(x=>x.key===k); rec.pv=2;
+      const rec=window.__YS.DB.state.ojReaderCache.find(x=>x.key===k); rec.pv=3;
       const miss=OJ.readerCacheGet(k)===null;
       await OJ.readerCacheSet(k,'problem',{title:'新缓存',sections:[{title:'题目描述',blocks:[{type:'text',text:'计算两数之和'}]}],url:''},{hwId:'tester',probId:'99'});
       const hit=OJ.readerCacheGet(k);
       await OJ.readerCacheClear();
       return {miss, title:hit && hit.data.title, pv:hit && hit.pv};
     })()`);
-    assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 3, '旧版题面缓存（pv<3）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
+    assert(pv34.miss && pv34.title === '新缓存' && pv34.pv === 4, '旧版题面缓存（pv<4）自动失效重抓，新缓存带版本号 ' + JSON.stringify(pv34));
 
     console.log('35. 顶栏版本号角标 / 主动检查绕过缓存 / 设置页分组布局');
     await ev(`return (async()=>{
@@ -3529,6 +3529,32 @@ const server = http.createServer((req, res) => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await ev(`window.dispatchEvent(new Event('resize')); return true;`);
     await sleep(180);
+
+    console.log('53. 新版卡片题面：头容器只包元信息时不选错根 / 题目类型·评测方式·编辑·管理 不进题目描述 / 进入 IDE 模式按钮');
+    const prob53 = await ev(`return (async()=>{
+      const src=await (await fetch('js/oj-parser.js')).text();
+      const run=html=>new Promise(res=>{
+        const f=document.createElement('iframe'); f.style.display='none'; document.body.appendChild(f);
+        f.onload=()=>{ try { f.contentWindow.eval(src); res(f.contentWindow.YUNYU_OJ_PARSE('problem_detail')); } catch(e){ res({ok:false,reason:String(e)}); } f.remove(); };
+        f.srcdoc=html;
+      });
+      const desc='读入一个字符，一个整数，一个单精度浮点数，一个双精度浮点数，然后按顺序输出它们，并且要求在他们之间用一个空格分隔。输出浮点数时保留6位小数。';
+      const head='<div class="u2-card problem-header"><h1>A. 【例13.1】空格分隔输出</h1><div class="meta-row"><span class="ui label">时间限制：1000 ms</span><span class="ui label">内存限制：128 MiB</span><span class="ui label">标准输入输出</span></div><div class="meta-row"><span class="ui label">题目类型：传统</span><span class="ui label">评测方式：文本比较</span></div><div class="ui buttons"><a class="ui button">提交</a><a class="ui button">提交记录</a><a class="ui button">返回作业</a><a class="ui button">编辑</a><a class="ui button">管理</a></div></div>';
+      const cards='<div class="u2-card"><div class="u2-head"><span class="u2-title">题目描述</span><button class="ui blue button">进入 IDE 模式</button></div><div class="markdown-body"><p>'+desc+'</p></div></div><div class="u2-card"><div class="u2-head"><span class="u2-title">输入格式</span></div><div class="markdown-body"><p>一行四个数。</p></div></div>';
+      const prefix='<!doctype html><title>A. 【例13.1】空格分隔输出 - Liuser\\'s OJ</title><body>';
+      const d=await run(prefix+'<div class="ui main container" id="main-container"><div id="problem">'+head+'</div>'+cards+'</div></body>');
+      const b=await run(prefix+'<div class="ui main container">'+head+'<div class="u2-card"><div class="u2-head"><h4>题目描述</h4><button class="ui blue button">进入 IDE 模式</button></div><div class="markdown-body"><p>'+desc+'</p></div></div><div class="u2-card"><div class="u2-head"><span class="u2-title">输入格式</span></div><div class="markdown-body"><p>一行四个数。</p></div></div></div></body>');
+      const onlyHead=await run(prefix+'<div class="ui main container">'+head+'</div></body>');
+      const info=r=>({ok:r.ok,reason:r.reason||'',title:r.title||'',titles:(r.sections||[]).map(s=>s.title),descTxt:(r.sections||[]).filter(s=>s.key==='description').map(s=>s.blocks.map(b=>b.text||'').join(' ')).join(' '),all:(r.sections||[]).map(s=>s.title+'|'+s.blocks.map(b=>b.text||'').join(' ')).join(' § ')});
+      return {d:info(d), b:info(b), onlyHead:info(onlyHead), desc};
+    })()`);
+    const d53 = prob53.d, b53 = prob53.b, oh53 = prob53.onlyHead;
+    const junk53 = /题目类型|评测方式|提交记录|返回作业|进入\\s*IDE\\s*模式|标准输入输出|时间限制|内存限制|编辑|管理/;
+    assert(d53.ok && d53.title === 'A. 【例13.1】空格分隔输出' && d53.titles.join(',') === '题目描述,输入格式' && d53.descTxt === prob53.desc && !junk53.test(d53.all),
+      '头部只包在 #problem 里时仍选含小节标题的主容器，题目描述为正文且不混入题目类型/评测方式/编辑/管理 ' + JSON.stringify({ title: d53.title, titles: d53.titles, desc: d53.descTxt.slice(0, 30) }));
+    assert(b53.ok && b53.titles.join(',') === '题目描述,输入格式' && b53.descTxt === prob53.desc && !junk53.test(b53.all),
+      '卡片头为 h4 标题 + 「进入 IDE 模式」按钮同容器时按钮文字不进正文 ' + JSON.stringify({ titles: b53.titles, desc: b53.descTxt.slice(0, 30) }));
+    assert(!oh53.ok || (!junk53.test(oh53.all) && !oh53.descTxt), '只有头部元信息、没有题面卡片时不会把元信息/按钮当成题目描述 ' + JSON.stringify({ ok: oh53.ok, reason: oh53.reason, titles: oh53.titles }));
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
