@@ -3700,7 +3700,7 @@ const server = http.createServer((req, res) => {
     const pg54 = await ev(`const chips=[...document.querySelectorAll('.stage-chip')]; const ce=document.querySelector('.course-empty'); return { nav:[...document.querySelectorAll('.nav-item')].map(b=>b.dataset.tab).join(','), active:document.querySelector('.nav-item.active')?.dataset.tab, barHidden:document.querySelector('#class-bar').classList.contains('hidden'), chips: chips.map(x=>x.dataset.cact==='course-stage-pick' ? (x.dataset.id + ':' + x.textContent.trim().replace(/\\s+/g,' ')) : ('manage:' + x.textContent.trim())).join('|'), hasEmpty: !!ce && ce.textContent.includes('还没有课程'), hasNew: !!ce.querySelector('[data-cact="course-new"]'), sync: document.querySelector('.course-sync')?.textContent.trim(), banner: document.querySelectorAll('.course-banner').length, title: document.querySelector('.course-h')?.textContent.trim(), tools:[...document.querySelectorAll('.course-tools button')].map(b=>b.textContent.trim()).join(','), tip: document.querySelector('.course-tip')?.textContent.includes('courses/') };`);
     assert(pg54.nav === 'home,stats,course' && pg54.active === 'course' && pg54.barHidden && pg54.title === '课程计划', '底栏「课程」进入课程计划页：班级条隐藏、标题为「课程计划」 ' + JSON.stringify({ nav: pg54.nav, active: pg54.active, bar: pg54.barHidden }));
     assert(pg54.chips === 'all:全部 0|l0:零基础 0|l1:入门 0|l2:基础 0|l3:进阶 0|l4:提高 0|l5:竞赛 0|manage:管理', '阶段标签：全部 + 六个默认阶段 + 管理 ' + pg54.chips);
-    assert(pg54.hasEmpty && pg54.hasNew && pg54.sync === '尚未同步到共享盘' && pg54.banner === 0 && pg54.tools === '刷新,保存,分享' && pg54.tip, '空状态引导新建课程；工具栏为刷新 / 保存 / 分享；共享盘还没有清单时显示「尚未同步到共享盘」 ' + JSON.stringify({ sync: pg54.sync, tools: pg54.tools }));
+    assert(pg54.hasEmpty && pg54.hasNew && pg54.sync === '尚未同步到共享盘' && pg54.banner === 0 && pg54.tools === '＋ 新建课程,刷新,保存,分享' && pg54.tip, '空状态引导新建课程；工具栏为新建课程 / 刷新 / 保存 / 分享；共享盘还没有清单时显示「尚未同步到共享盘」 ' + JSON.stringify({ sync: pg54.sync, tools: pg54.tools }));
     await takeShot('course-empty');
 
     /* 新建课程 → 卡片（展开、题数 / 使用次数 / 最近使用、备注、操作行） */
@@ -3712,9 +3712,9 @@ const server = http.createServer((req, res) => {
     await ev(`const t=document.querySelector('#cf-title'); t.value='第3讲 循环结构'; const n=document.querySelector('#cf-note'); n.value='记得带练习本'; document.querySelector('#cf-stage').value='l2'; document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`!!document.querySelector('.course-card') && window.COURSE._debug.state().dirty === true`, '创建课程并标脏', 40);
     await sleep(150);
-    const card54 = await ev(`const c=document.querySelector('.course-card'); const st=window.COURSE._debug.state(); const cc=st.plan.courses[0]; return { cid:cc.id, stage:cc.stageId, title:c.querySelector('.cc-title')?.textContent.trim(), meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), note:c.querySelector('.cc-note')?.textContent.trim(), act:[...c.querySelectorAll('.cc-act')].map(b=>b.textContent.trim()).join(','), probs: !!c.querySelector('.cc-probs'), empty: c.querySelector('.cp-empty')?.textContent.includes('还没有题目'), sync:document.querySelector('.course-sync')?.textContent.trim(), syncCls:document.querySelector('.course-sync')?.className, saveCls:document.querySelector('[data-cact="course-save"]')?.className, expanded:c.querySelector('.cc-title')?.getAttribute('aria-expanded'), groups:[...document.querySelectorAll('.stage-group')].map(g=>g.querySelector('.sg-name')?.textContent.trim()+'/'+g.querySelector('.sg-count')?.textContent.trim()).join(';'), cards:document.querySelectorAll('.course-card').length };`);
-    assert(card54.title === '第3讲 循环结构' && card54.stage === 'l2' && card54.meta === '基础|0 题|已使用 0 次|未使用' && card54.note === '记得带练习本', '课程卡片：标题 / 所属阶段 / 题数 / 使用次数 / 最近使用 / 备注 ' + JSON.stringify({ title: card54.title, meta: card54.meta }));
-    assert(card54.probs && card54.empty && card54.act === '收起题目 ▴,资料 0,使用' && card54.expanded === 'true' && card54.groups === '基础/1 门课程', '新建后自动展开：空题目提示、「收起题目 / 资料 / 使用」操作行、按阶段分组计数 ' + JSON.stringify({ act: card54.act, groups: card54.groups }));
+    const card54 = await ev(`const c=document.querySelector('.course-card'); const st=window.COURSE._debug.state(); const cc=st.plan.courses[0]; return { cid:cc.id, stage:cc.stageId, title:c.querySelector('.cc-title')?.textContent.trim(), count:c.querySelector('.cc-count')?.textContent.trim(), badge:c.querySelector('.cc-badge')?.textContent.trim() || '', meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), note:c.querySelector('.cc-note')?.textContent.trim(), act:[...c.querySelectorAll('.cc-act')].map(b=>b.textContent.trim()).join(','), probs: !!c.querySelector('.cc-probs'), empty: c.querySelector('.cp-empty')?.textContent.includes('还没有题目'), sync:document.querySelector('.course-sync')?.textContent.trim(), syncCls:document.querySelector('.course-sync')?.className, saveCls:document.querySelector('[data-cact="course-save"]')?.className, expanded:c.querySelector('.cc-row')?.getAttribute('aria-expanded'), openCls:c.classList.contains('open'), ops:c.querySelectorAll('.cc-ops .cc-ico').length, groups:[...document.querySelectorAll('.stage-group')].map(g=>g.querySelector('.sg-name')?.textContent.trim()+'/'+g.querySelector('.sg-count')?.textContent.trim()).join(';'), cards:document.querySelectorAll('.course-card').length };`);
+    assert(card54.title === '第3讲 循环结构' && card54.stage === 'l2' && card54.count === '0 题' && card54.badge === '' && card54.note === '记得带练习本' && card54.meta === '', '课程卡片：标题 / 题数 / 备注；未使用时不显示使用次数与「未使用」 ' + JSON.stringify({ title: card54.title, count: card54.count, meta: card54.meta }));
+    assert(card54.probs && card54.empty && card54.act === '资料 0,使用' && card54.expanded === 'true' && card54.openCls && card54.ops === 2 && card54.groups === '基础/1 门课程', '新建后自动展开：空题目提示、「资料 / 使用」操作行、编辑与更多按钮、按阶段分组计数 ' + JSON.stringify({ act: card54.act, groups: card54.groups, ops: card54.ops }));
     assert(card54.sync === '有未保存修改' && card54.syncCls.includes('dirty') && card54.saveCls.includes('primary'), '创建后顶部同步状态显示「有未保存修改」，保存按钮高亮 ' + JSON.stringify({ sync: card54.sync }));
     await takeShot('course-card');
 
@@ -3745,7 +3745,7 @@ const server = http.createServer((req, res) => {
       await window.__dav54PutPlan(o);
       return { etag: window.__dav54.files['courses/plan.dat'].etag };
     })()`);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('.modal #cf-title')`, '编辑课程弹窗', 30);
     await sleep(130);
     const edit54 = await ev(`return { title: document.querySelector('#cf-title').value, note: document.querySelector('#cf-note').value, stage: document.querySelector('#cf-stage').value, h: document.querySelector('.modal h3')?.textContent.trim() };`);
@@ -3774,7 +3774,7 @@ const server = http.createServer((req, res) => {
       await window.__dav54PutPlan(o);
       return true;
     })()`);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('.modal #cf-title')`, '再次编辑课程', 30);
     await sleep(100);
     await ev(`document.querySelector('#cf-title').value='我要的课程名'; document.querySelector('.modal [data-ok]').click(); return true;`);
@@ -3803,7 +3803,7 @@ const server = http.createServer((req, res) => {
     assert(cf54c.title === '我要的课程名' && cf54c.note === '远端备注二' && cf54c.cardTitle === '我要的课程名' && !cf54c.sheet, '选「用我的」确认后写入共享盘；未冲突的备注仍取共享盘最新 ' + JSON.stringify(cf54c));
 
     /* 保存失败：保留草稿 + 错误横幅，重试成功后清除 */
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('.modal #cf-note')`, '编辑备注弹窗（失败前）', 30);
     await sleep(90);
     await ev(`document.querySelector('#cf-note').value='失败测试备注'; document.querySelector('.modal [data-ok]').click(); return true;`);
@@ -3829,7 +3829,7 @@ const server = http.createServer((req, res) => {
       await window.__dav54PutPlan(o);
       return true;
     })()`);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-edit"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('.modal #cf-title')`, '本地改标题弹窗（草稿）', 30);
     await sleep(90);
     await ev(`document.querySelector('#cf-title').value='草稿标题'; document.querySelector('.modal [data-ok]').click(); return true;`);
@@ -3859,7 +3859,7 @@ const server = http.createServer((req, res) => {
       if (!card.querySelector('.cc-probs')) card.querySelector('.cc-title').click();
       return true; })()`);
     await sleep(180);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-add-problem"]').click(); return true;`);
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-add-problem"]').click(); return true;})(); return true;`);
     await wait(`window.__YS.V.sub === 'course-add' && !!document.querySelector('#course-add-q')`, '添加题目子页', 40);
     await sleep(180);
     const add54a = await ev(`return { head: document.querySelector('.course-sub-head .course-h')?.textContent.trim(), sub: document.querySelector('.course-sub-head .muted')?.textContent || '', count: document.querySelector('#course-add-count')?.textContent.trim(), candidates:[...document.querySelectorAll('#course-add-results .add-row')].map(r=>r.querySelector('.add-title')?.textContent.trim().replace(/\\s+/g,' ').trim()), focused: document.activeElement && document.activeElement.id, back: !document.querySelector('#btn-back').classList.contains('hidden'), empty: !!document.querySelector('.course-empty') };`);
@@ -3881,8 +3881,8 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-cact="course-add-done"]').click(); return true;`);
     await wait(`window.__YS.V.sub === null && window.__YS.V.tab === 'course' && document.querySelectorAll('.course-card[data-cid="${card54.cid}"] .cp-row').length === 2`, '完成添加返回课程页', 40);
     await sleep(150);
-    const probs54 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:[...c.querySelectorAll('.cp-row')].map(r=>r.querySelector('.cp-pid')?.textContent.trim() + ' ' + r.querySelector('.cp-title')?.textContent.trim().replace(/\\s+/g,' ').trim()).join(' ; '), as:[...c.querySelectorAll('.cp-as')].map(b=>b.textContent.trim()).join(','), meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), act:c.querySelector('[data-cact="course-materials"]')?.textContent.trim() };`);
-    assert(probs54.rows.includes('#1001 A+B') && probs54.rows.includes('#2048 题目 2048') && probs54.as === '题解 +,题解 +' && probs54.meta.includes('2 题'), '展开后的题目行显示序号 / 题号 / 标题 / 题解入口，课程题数更新为 2 ' + JSON.stringify({ rows: probs54.rows, meta: probs54.meta }));
+    const probs54 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:[...c.querySelectorAll('.cp-row')].map(r=>r.querySelector('.cp-pid')?.textContent.trim() + ' ' + r.querySelector('.cp-title')?.textContent.trim().replace(/\\s+/g,' ').trim()).join(' ; '), as:[...c.querySelectorAll('.cp-as')].map(b=>b.textContent.trim()).join(','), count:c.querySelector('.cc-count')?.textContent.trim(), act:c.querySelector('[data-cact="course-materials"]')?.textContent.trim() };`);
+    assert(probs54.rows.includes('#1001 A+B') && probs54.rows.includes('#2048 题目 2048') && probs54.as === '题解 +,题解 +' && probs54.count === '2 题', '展开后的题目行显示序号 / 题号 / 标题 / 题解入口，课程题数更新为 2 ' + JSON.stringify({ rows: probs54.rows, count: probs54.count }));
     await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
     await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving && !!window.__dav54.files['courses/plan.dat']`, '保存新增题目', 80);
     await sleep(150);
@@ -4030,7 +4030,7 @@ const server = http.createServer((req, res) => {
     /* 课程资料面板 */
     await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
     await sleep(90);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;`);
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;})(); return true;`);
     await wait(`!!document.querySelector('#sheet-root .csheet .mat-kind-row')`, '课程资料面板', 30);
     await sleep(100);
     const sh54c = await ev(`const sh=document.querySelector('#sheet-root .csheet'); const sel=sh.querySelector('#course-mat-kind'); const out={ title:sh.querySelector('.cs-title')?.textContent.replace(/\\s+/g,' ').trim(), rows:[...sh.querySelectorAll('.as-row')].map(r=>r.querySelector('.as-name').textContent.trim() + '|' + (r.querySelector('.as-kind')?.textContent.trim() || '') + '|' + r.querySelector('.as-meta').textContent.trim()).join(';'), kinds:[...sel.options].map(o=>o.value + ':' + o.textContent.trim()).join(','), up:sh.querySelector('[data-cact="asset-upload"]')?.textContent.trim() }; sel.value='notes'; sel.dispatchEvent(new Event('change', { bubbles:true })); out.matKind = window.COURSE._debug.ui.matKind; return out;`);
@@ -4068,7 +4068,7 @@ const server = http.createServer((req, res) => {
     await sleep(90);
 
     /* 编辑题目：上移 / 下移 / 删除需二次确认（只从清单移除，保存后生效） */
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;`);
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;})(); return true;`);
     await sleep(140);
     const ed54a = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { editing: c.querySelectorAll('.cp-row.editing').length, rows: c.querySelectorAll('.cp-row').length, pids:[...c.querySelectorAll('.cp-row .cp-pid')].map(x=>x.textContent.trim()).join(','), btn:c.querySelector('[data-cact="course-prob-edit"]')?.textContent.trim(), mini:[...c.querySelectorAll('.cp-row')].map(r=>[...r.querySelectorAll('.cp-mini')].map(b=>b.textContent.trim()+(b.disabled?'(禁用)':'')).join('/')).join(' ; ') };`);
     assert(ed54a.editing === 2 && ed54a.rows === 2 && ed54a.btn === '完成' && ed54a.mini === '↑(禁用)/↓/删除 ; ↑/↓(禁用)/删除', '「编辑题目」进入编辑模式：每题出现上移 / 下移 / 删除，首行上移、末行下移禁用 ' + JSON.stringify({ editing: ed54a.editing, mini: ed54a.mini }));
@@ -4093,9 +4093,9 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cp-row [data-cact="course-prob-del-ok"]').click(); return true;`);
     await wait(`window.COURSE._debug.state().plan.courses.find(c=>c.id==='${card54.cid}').problems.map(p=>p.pid).join(',') === '1001'`, '确认删除题目', 30);
     await sleep(130);
-    const del54a3 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:c.querySelectorAll('.cp-row').length, meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|'), dirty: window.COURSE._debug.state().dirty, toast: document.querySelector('#toast-root')?.textContent.trim() || '' };`);
-    assert(del54a3.rows === 1 && del54a3.meta.includes('1 题') && del54a3.dirty && del54a3.toast.includes('已删除题目'), '确认后题目从清单移除（点保存后生效），题数变为 1 ' + JSON.stringify({ rows: del54a3.rows, meta: del54a3.meta }));
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;`);
+    const del54a3 = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { rows:c.querySelectorAll('.cp-row').length, count:c.querySelector('.cc-count')?.textContent.trim(), dirty: window.COURSE._debug.state().dirty, toast: document.querySelector('#toast-root')?.textContent.trim() || '' };`);
+    assert(del54a3.rows === 1 && del54a3.count === '1 题' && del54a3.dirty && del54a3.toast.includes('已删除题目'), '确认后题目从清单移除（点保存后生效），题数变为 1 ' + JSON.stringify({ rows: del54a3.rows, count: del54a3.count }));
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-prob-edit"]').click(); return true;})(); return true;`);
     await sleep(110);
     await ev(`document.querySelector('[data-cact="course-save"]').click(); return true;`);
     await wait(`window.COURSE._debug.state().dirty === false && !window.COURSE._debug.ui.saving`, '保存删除题目', 80);
@@ -4104,7 +4104,7 @@ const server = http.createServer((req, res) => {
     assert(savedDel54 === '1001', '保存后共享盘清单只剩 1001（删除按「保存」才生效） ' + savedDel54);
 
     /* 课程菜单：复制 / 删除 / 上移下移禁用态 */
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-menu"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${card54.cid}"] .cc-ico[data-cact="course-menu"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('#sheet-root .csheet .menu-list')`, '课程菜单', 30);
     await sleep(110);
     const mn54 = await ev(`const sh=document.querySelector('#sheet-root .csheet'); return { title: sh.querySelector('.cs-title')?.textContent.trim(), items:[...sh.querySelectorAll('.menu-item')].map(b=>b.textContent.trim()+(b.disabled?'(禁用)':'')).join('|'), foot: sh.querySelector('.cs-foot')?.textContent.trim() || '' };`);
@@ -4116,7 +4116,7 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     const dup54b = await ev(`const st=window.COURSE._debug.state(); const cp=st.plan.courses.find(c=>c.title.indexOf('副本') > 0); return { n:st.plan.courses.length, title:cp && cp.title, copyId: cp && cp.id, useCount: cp && cp.useCount, pids: cp && cp.problems.map(p=>p.pid).join(','), dirty:st.dirty, cards:document.querySelectorAll('.course-card').length };`);
     assert(dup54b.n === 3 && dup54b.title === '我要的课程名 副本' && dup54b.useCount === 0 && dup54b.pids === '1001' && dup54b.dirty && dup54b.cards === 3, '复制课程：生成「… 副本」，使用次数清零、题目一并复制 ' + JSON.stringify({ title: dup54b.title, pids: dup54b.pids }));
-    await ev(`document.querySelector('.course-card[data-cid="${dup54b.copyId}"] .cc-ico[data-cact="course-menu"]').click(); return true;`);
+    await ev(`const _c=document.querySelector('.course-card[data-cid="${dup54b.copyId}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); const _b=document.querySelector('.course-card[data-cid="${dup54b.copyId}"] .cc-ico[data-cact="course-menu"]'); if(_b) _b.click(); return !!_b;`);
     await wait(`!!document.querySelector('#sheet-root .csheet .menu-list')`, '副本菜单', 30);
     await sleep(90);
     await ev(`document.querySelector('#sheet-root [data-cact="course-del"]').click(); return true;`);
@@ -4193,7 +4193,7 @@ const server = http.createServer((req, res) => {
       window.OJ.verifyNewHomework = async (c, t, known) => { window.__use54v = { classNo:String(c), title:t, known:(known||[]).slice() }; return { ok:true, found:true, hw:{ hwId:'hw_made54', name:t }, newCount:1, total:2 }; };
       return true;
     })()`);
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;`);
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;})(); return true;`);
     await wait(`!!document.querySelector('#sheet-root .csheet .use-body')`, '使用课程面板', 30);
     await sleep(140);
     const use54a = await ev(`const sh=document.querySelector('#sheet-root .csheet'); const sel=sh.querySelector('#use-class'); const d=new Date(Date.now()+7*86400000); const pad=n=>String(n).padStart(2,'0'); const exp=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); return { title:sh.querySelector('.cs-title')?.textContent.replace(/\\s+/g,' ').trim(), opts:[...sel.options].map(o=>o.value + ':' + o.textContent.trim()).join('|'), optCls: sel.value, titleVal: sh.querySelector('#use-title')?.value, endVal: sh.querySelector('#use-end')?.value, exp, endMin: sh.querySelector('#use-end')?.getAttribute('min'), today: window.U.today(), descVal: sh.querySelector('#use-desc')?.value, probs: sh.querySelector('.use-probs')?.textContent.replace(/\\s+/g,' ').trim(), unbound: sh.querySelector('.use-body .muted.small')?.textContent || '', manual: !!sh.querySelector('.use-manual'), openBtn: sh.querySelector('[data-cact="use-open"]')?.textContent.trim(), openDisabled: sh.querySelector('[data-cact="use-open"]')?.disabled, note: sh.querySelector('.use-body > .muted.small:last-of-type')?.textContent || '' };`);
@@ -4227,10 +4227,10 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('#sheet-root [data-cact="sheet-close"]').click(); return true;`);
     await sleep(120);
     const cardAfterUse = await ev(`const c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); return { meta:[...c.querySelectorAll('.cc-meta span')].map(x=>x.textContent.trim()).join('|') };`);
-    assert(cardAfterUse.meta.includes('已使用 1 次') && cardAfterUse.meta.includes('课程使用班'), '课程卡片显示已使用次数与最近使用的班级 ' + cardAfterUse.meta);
+    assert(cardAfterUse.meta.includes('用过 1 次') && cardAfterUse.meta.includes('课程使用班'), '课程卡片展开后显示用过次数与最近使用的班级 ' + cardAfterUse.meta);
 
     /* 同名作业二次确认 → 再次打开 → 手动标记已使用 */
-    await ev(`window.__use54List.push({ hwId:'hw_made54', name:'我要的课程名', classNo:'420' }); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;`);
+    await ev(`window.__use54List.push({ hwId:'hw_made54', name:'我要的课程名', classNo:'420' }); (()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-use"]').click(); return true;})(); return true;`);
     await wait(`!!document.querySelector('#sheet-root .csheet .use-body')`, '再次打开使用面板', 30);
     await sleep(120);
     await ev(`const sel=document.querySelector('#use-class'); sel.value='cls_t54'; sel.dispatchEvent(new Event('change', { bubbles:true })); document.querySelector('[data-cact="use-open"]').click(); return true;`);
@@ -4259,7 +4259,7 @@ const server = http.createServer((req, res) => {
     await ev(`const O=window.OJ, o=window.__ojOrig54; O.isNative=o.isNative; O.searchProblems=o.searchProblems; O.fetchStandaloneProblem=o.fetchStandaloneProblem; O.fetchHomeworkList=o.fetchHomeworkList; O.openHomeworkCreate=o.openHomeworkCreate; O.verifyNewHomework=o.verifyNewHomework; return true;`);
 
     /* 54-G 三 tab 适配与返回：面板优先关闭 / 设置返回课程 / 子页返回 / 滑动屏蔽 */
-    await ev(`document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;`);
+    await ev(`(()=>{const _c=document.querySelector('.course-card[data-cid="${card54.cid}"]'); if(_c && !_c.classList.contains('open')) _c.querySelector('.cc-row').click(); document.querySelector('.course-card[data-cid="${card54.cid}"] [data-cact="course-materials"]').click(); return true;})(); return true;`);
     await wait(`!!document.querySelector('#sheet-root .csheet')`, '打开资料面板（测试返回键）', 30);
     const hb54a = await ev(`const r=window.__ysHandleBack(); return { r, sheet: window.COURSE._debug.ui.sheet, root: document.querySelector('#sheet-root').innerHTML.length, tab: window.__YS.V.tab };`);
     assert(hb54a.r === 'handled' && hb54a.sheet === null && hb54a.root === 0 && hb54a.tab === 'course', '系统返回键先关闭课程底部面板，仍留在课程页 ' + JSON.stringify(hb54a));
@@ -4444,6 +4444,121 @@ const server = http.createServer((req, res) => {
     assert(kb56.native.k1 === 0 && kb56.native.k2 === 0 && kb56.native.kb === '', '原生 adjustResize 已缩小时不重复抬升，键盘高度 <100px 忽略 ' + JSON.stringify(kb56.native));
     assert(kb56.bars.k === 320 && kb56.bars.navBottom === kb56.bars.expectNav && Math.abs(kb56.bars.addFootBottom - kb56.bars.expectFoot) <= 1,
       '底栏与课程添加页底部操作栏随键盘抬起 ' + JSON.stringify(kb56.bars));
+
+    console.log('57. 课程列表紧凑模式：折叠行（班型徽章 + 短标题 + 题数）、点击展开、一次只展开一张、班型筛选');
+    const cp57 = await ev(`return (async()=>{
+      const YS = window.__YS, C = window.COURSE;
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      await C.init();
+      const rec = C._debug.state();
+      const oldPlan = JSON.stringify(rec.plan);
+      const now = Date.now();
+      rec.plan = {
+        schema: 1, kind: 'coursePlan', rev: 2, updatedAt: now,
+        stages: [
+          { id: 's1', name: '第1阶段 C++', desc: '语言基础', order: 1 },
+          { id: 's2', name: '第2阶段 算法', desc: '算法入门', order: 2 }
+        ],
+        courses: [
+          { id: 't_a', stageId: 's1', order: 1001, title: '春季班 第1次 竞赛入门介绍', note: '重点：什么是竞赛', createdAt: 1, updatedAt: now, useCount: 0, lastUsedAt: 0, lastUse: null, problems: [{ pid: '1001', title: 'A+B', assets: [] }], materials: [] },
+          { id: 't_b', stageId: 's1', order: 1002, title: '春季班 第2次 变量与数据类型', note: '重点：int / double / char', createdAt: 2, updatedAt: now, useCount: 2, lastUsedAt: now - 3600000, lastUse: { at: now, classId: 'c1', className: '周末一班', hwId: '1' }, problems: [], materials: [{ id: 'm1', name: '讲义.pdf', kind: 'handout' }] },
+          { id: 't_e', stageId: 's1', order: 1500, title: '自定义课程', note: '', createdAt: 3, updatedAt: now, useCount: 0, lastUsedAt: 0, lastUse: null, problems: [], materials: [] },
+          { id: 't_c', stageId: 's1', order: 2000, title: '暑假班 第16次 循环结构控制：break、continue', note: '重点：跳出循环', createdAt: 4, updatedAt: now, useCount: 0, lastUsedAt: 0, lastUse: null, problems: [], materials: [] },
+          { id: 't_d', stageId: 's2', order: 1001, title: '寒假班 第1次 链表', note: '', createdAt: 5, updatedAt: now, useCount: 0, lastUsedAt: 0, lastUse: null, problems: [], materials: [] }
+        ]
+      };
+      const ui = C._debug.ui;
+      ui.stageFilter = 'all'; ui.classFilter = 'all'; ui.expanded = {}; ui.editing = {}; ui.confirmDel = {};
+      YS.V.tab = 'course'; YS.V.sub = null; YS.render();
+      await sleep(170);
+      const cards = () => Array.from(document.querySelectorAll('.course-card'));
+      const byId = id => document.querySelector('.course-card[data-cid="' + id + '"]');
+      const cardInfo = c => ({
+        h: Math.round(c.getBoundingClientRect().height),
+        open: c.classList.contains('open'),
+        badge: (c.querySelector('.cc-badge') || {}).textContent || '',
+        badgeCls: c.querySelector('.cc-badge') ? c.querySelector('.cc-badge').className : '',
+        title: (c.querySelector('.cc-title') || {}).textContent || '',
+        full: c.querySelector('.cc-row') ? c.querySelector('.cc-row').getAttribute('title') : '',
+        count: (c.querySelector('.cc-count') || {}).textContent || '',
+        zero: c.querySelector('.cc-count') ? c.querySelector('.cc-count').classList.contains('zero') : false,
+        expanded: c.querySelector('.cc-row') ? c.querySelector('.cc-row').getAttribute('aria-expanded') : '',
+        note: !!c.querySelector('.cc-note'),
+        ops: c.querySelectorAll('.cc-ico').length,
+        use: !!c.querySelector('[data-cact="course-use"]'),
+        probs: !!c.querySelector('.cc-probs'),
+        meta: Array.from(c.querySelectorAll('.cc-meta span')).map(x => x.textContent.trim()).join('|')
+      });
+      const out = {};
+      out.all = cards().map(cardInfo);
+      out.ids = cards().map(c => c.dataset.cid).join(',');
+      out.openCount = document.querySelectorAll('.course-card.open').length;
+      out.groups = Array.from(document.querySelectorAll('.stage-group-head')).map(g => g.querySelector('.sg-name').textContent.trim() + '/' + g.querySelector('.sg-count').textContent.trim()).join(';');
+      out.classChips = Array.from(document.querySelectorAll('.class-chip')).map(b => b.textContent.trim().replace(/\\s+/g, ' ')).join('|');
+      out.tools = Array.from(document.querySelectorAll('.course-tools button')).map(b => b.textContent.trim()).join(',');
+      out.bottomNew = !!document.querySelector('.course-new-btn');
+
+      /* 按班型筛选：暑假班 */
+      Array.from(document.querySelectorAll('.class-chip')).find(b => b.textContent.indexOf('暑假班') >= 0).click();
+      await sleep(150);
+      out.summer = { ids: cards().map(c => c.dataset.cid).join(','), filter: ui.classFilter, groups: Array.from(document.querySelectorAll('.stage-group-head')).map(g => g.querySelector('.sg-name').textContent.trim()).join(';'), active: document.querySelector('.class-chip.active').textContent.trim().replace(/\\s+/g, ' ') };
+      /* 全部班型 → 点击 A 展开 */
+      Array.from(document.querySelectorAll('.class-chip')).find(b => b.dataset.id === 'all').click();
+      await sleep(140);
+      byId('t_a').querySelector('.cc-row').click();
+      await sleep(150);
+      out.aOpen = { open: cards().filter(c => c.classList.contains('open')).map(c => c.dataset.cid).join(','), a: cardInfo(byId('t_a')), bOpen: byId('t_b').classList.contains('open') };
+      /* 点 B：A 自动收起，一次只展开一张 */
+      byId('t_b').querySelector('.cc-row').click();
+      await sleep(150);
+      out.bOpen = { open: cards().filter(c => c.classList.contains('open')).map(c => c.dataset.cid).join(','), aOpen: byId('t_a').classList.contains('open'), b: cardInfo(byId('t_b')) };
+      /* 再点 B 收起 */
+      byId('t_b').querySelector('.cc-row').click();
+      await sleep(130);
+      out.closedAgain = document.querySelectorAll('.course-card.open').length;
+      /* 阶段筛选联动：选第2阶段（只有寒假班） */
+      Array.from(document.querySelectorAll('.stage-chip')).find(b => b.dataset.id === 's2').click();
+      await sleep(150);
+      out.stage2 = { ids: cards().map(c => c.dataset.cid).join(','), chips: Array.from(document.querySelectorAll('.class-chip')).map(b => b.textContent.trim().replace(/\\s+/g, ' ')).join('|'), filter: ui.classFilter };
+      /* 留在测试数据上供截图（还原放到截图之后） */
+      window.__oldPlan57 = oldPlan;
+      ui.stageFilter = 'all'; ui.classFilter = 'all'; ui.expanded = {};
+      YS.render();
+      await sleep(130);
+      return out;
+    })()`);
+    await takeShot('course-compact');
+    assert(cp57.ids === 't_a,t_b,t_e,t_c,t_d' && cp57.openCount === 0 && cp57.all.length === 5 && cp57.all.every(c => !c.open && c.expanded === 'false' && !c.note && c.ops === 0 && !c.use && !c.probs),
+      '默认全部折叠为单行：不显示重点 / 编辑与更多 / 使用，点标题才展开 ' + JSON.stringify(cp57.ids));
+    assert(cp57.all.every(c => c.h >= 42 && c.h <= 56),
+      '折叠行高度约 48px（一屏可看到 8~9 次课） ' + JSON.stringify(cp57.all.map(c => c.h)));
+    const ca57 = cp57.all[0], cb57 = cp57.all[1], ce57 = cp57.all[2], cc57 = cp57.all[3], cd57 = cp57.all[4];
+    assert(ca57.badge === '春01' && ca57.badgeCls.includes('se-spring') && ca57.title === '竞赛入门介绍' && ca57.full === '春季班 第1次 竞赛入门介绍' && ca57.count === '1 题' && !ca57.zero,
+      '「春季班 第1次 竞赛入门介绍」折叠为 春01 徽章 + 短标题 + 题数，悬停可见完整标题 ' + JSON.stringify(ca57));
+    assert(cb57.badge === '春02' && cb57.title === '变量与数据类型' && cb57.count === '0 题' && cb57.zero,
+      '同阶段下一课次徽章春02；0 题浅灰显示 ' + JSON.stringify({ badge: cb57.badge, count: cb57.count, zero: cb57.zero }));
+    assert(cc57.badge === '暑16' && cc57.badgeCls.includes('se-summer') && cc57.title === '循环结构控制：break、continue' && cd57.badge === '寒01' && cd57.badgeCls.includes('se-winter') && cd57.title === '链表',
+      '暑假班 / 寒假班解析为 暑16 / 寒01 并按班型着色 ' + JSON.stringify({ c: cc57.badge, d: cd57.badge }));
+    assert(ce57.badge === '' && ce57.title === '自定义课程' && ce57.full === '自定义课程',
+      '没有班型前缀的自建课程不显示徽章，标题原样显示 ' + JSON.stringify({ badge: ce57.badge, title: ce57.title }));
+    assert(cp57.groups === '第1阶段 C++/4 门课程;第2阶段 算法/1 门课程', '阶段分组与课程数正常 ' + cp57.groups);
+    assert(cp57.classChips.indexOf('全部班型') === 0 && cp57.classChips.includes('春季班 2') && cp57.classChips.includes('暑假班 1') && cp57.classChips.includes('寒假班 1') && !cp57.classChips.includes('秋季班'),
+      '班型筛选行只列出当前范围出现过的班型与数量 ' + cp57.classChips);
+    assert(cp57.tools === '＋ 新建课程,刷新,保存,分享' && !cp57.bottomNew, '「＋ 新建课程」搬到顶部工具栏，底部不再占位 ' + cp57.tools);
+    assert(cp57.summer.ids === 't_c' && cp57.summer.filter === '暑假班' && cp57.summer.groups === '第1阶段 C++' && cp57.summer.active.includes('暑假班'),
+      '选「暑假班」只列出该班型课程，空阶段分组自动隐藏 ' + JSON.stringify(cp57.summer));
+    assert(cp57.aOpen.open === 't_a' && cp57.aOpen.a.expanded === 'true' && cp57.aOpen.a.note && cp57.aOpen.a.ops === 2 && cp57.aOpen.a.use && cp57.aOpen.a.probs && cp57.aOpen.a.meta === '' && !cp57.aOpen.bOpen && cp57.aOpen.a.h > 120,
+      '展开后显示备注、编辑与更多、使用、资料与题目；从未使用不显示使用次数 ' + JSON.stringify({ open: cp57.aOpen.open, meta: cp57.aOpen.a.meta, h: cp57.aOpen.a.h }));
+    assert(cp57.bOpen.open === 't_b' && !cp57.bOpen.aOpen && cp57.bOpen.b.meta.includes('用过 2 次') && cp57.bOpen.b.meta.includes('周末一班') && cp57.bOpen.b.note,
+      '点另一张时上一张自动收起（一次只展开一张），用过的显示「用过 N 次」与最近班级 ' + JSON.stringify({ open: cp57.bOpen.open, meta: cp57.bOpen.b.meta }));
+    assert(cp57.closedAgain === 0, '再次点击展开卡片可收起 ' + cp57.closedAgain);
+    assert(cp57.stage2.ids === 't_d' && cp57.stage2.chips.includes('寒假班 1') && !cp57.stage2.chips.includes('春季班') && cp57.stage2.filter === 'all',
+      '切换阶段后班型筛选只显示该阶段出现的班型，失效的班型自动回到全部 ' + JSON.stringify(cp57.stage2));
+    await ev(`const c=document.querySelector('.course-card[data-cid="t_a"]'); c.querySelector('.cc-row').click(); return true;`);
+    await sleep(160);
+    await takeShot('course-compact-open');
+    await ev(`const C=window.COURSE, YS=window.__YS; C._debug.state().plan = JSON.parse(window.__oldPlan57); delete window.__oldPlan57; C._debug.ui.stageFilter='all'; C._debug.ui.classFilter='all'; C._debug.ui.expanded={}; YS.render(); return true;`);
+    await sleep(130);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

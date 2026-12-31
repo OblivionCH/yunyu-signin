@@ -149,7 +149,7 @@ window.COURSE = (() => {
   /* ======================= 本地状态 ======================= */
   let rec = null;
   const UI = {
-    stageFilter: 'all', expanded: {}, editing: {}, confirmDel: {},
+    stageFilter: 'all', classFilter: 'all', expanded: {}, editing: {}, confirmDel: {},
     add: null, addTimer: 0, addFocus: false, addSeq: 0,
     sheet: null, assetTab: 'solution', assetNote: '', upload: null,
     saving: false, refreshBusy: false, offlineErr: '', saveErr: '',
@@ -703,7 +703,7 @@ window.COURSE = (() => {
     nc.materials = (c.materials || []).map(a => Object.assign({}, a));
     nc.order = (c.order || 0) + 5;
     rec.plan.courses.push(nc);
-    UI.expanded[nc.id] = true;
+    UI.expanded = { [nc.id]: true };
     await markDirty(); redraw();
     U.toast('已复制课程');
   }
@@ -775,20 +775,46 @@ window.COURSE = (() => {
     return { cls: 'muted', text: '尚未同步到共享盘' };
   }
 
+  const SEASONS = [
+    { name: '春季班', short: '春', cls: 'se-spring' },
+    { name: '暑假班', short: '暑', cls: 'se-summer' },
+    { name: '秋季班', short: '秋', cls: 'se-autumn' },
+    { name: '寒假班', short: '寒', cls: 'se-winter' }
+  ];
+  const SEASON_MAP = {};
+  SEASONS.forEach(x => { SEASON_MAP[x.name] = x; });
+  /* 解析「春季班 第1次 竞赛入门介绍」→ 徽章「春01」+ 短标题「竞赛入门介绍」；普通课程返回 null */
+  function parseCourseTitle(title) {
+    const m = /^(春季班|暑假班|秋季班|寒假班)\s*第\s*(\d+)\s*次\s*(.*)$/.exec(String(title || '').trim());
+    if (!m) return null;
+    const sea = SEASON_MAP[m[1]];
+    const no = Math.min(999, Math.max(0, parseInt(m[2], 10) || 0));
+    return { season: m[1], short: sea.short + (no < 10 ? '0' : '') + no, cls: sea.cls, name: m[3].trim() || (m[1] + ' 第' + no + ' 次') };
+  }
+  const seasonOf = c => { const p = parseCourseTitle(c.title); return p ? p.season : ''; };
+
   function courseCardHtml(c) {
-    const st = stageOf(c.stageId);
     const expanded = !!UI.expanded[c.id];
     const editing = !!UI.editing[c.id];
     const count = c.problems.length;
-    const last = c.lastUsedAt
-      ? `最近 ${fmtTime(c.lastUsedAt)}${c.lastUse && c.lastUse.className ? ' ' + esc(c.lastUse.className) : ''}`
-      : '未使用';
-    const noteHtml = c.note
-      ? `<div class="cc-note" data-cact="course-edit" data-id="${c.id}">${esc(c.note)}</div>`
-      : `<div class="cc-note empty" data-cact="course-edit" data-id="${c.id}">添加备注</div>`;
+    const pt = parseCourseTitle(c.title);
+    const shownTitle = pt ? pt.name : c.title;
+    const badge = pt ? `<span class="cc-badge ${pt.cls}">${esc(pt.short)}</span>` : '';
+    const used = Number(c.useCount) || 0;
+    const metaParts = [];
+    if (used > 0) metaParts.push(`<span>用过 ${used} 次</span>`);
+    if (c.lastUsedAt) metaParts.push(`<span>最近 ${fmtTime(c.lastUsedAt)}${c.lastUse && c.lastUse.className ? ' ' + esc(c.lastUse.className) : ''}</span>`);
     let inner = '';
     if (expanded) {
-      inner = `<div class="cc-probs">
+      inner = `${metaParts.length ? `<div class="cc-meta">${metaParts.join('')}</div>` : ''}
+        ${c.note
+          ? `<div class="cc-note" data-cact="course-edit" data-id="${c.id}">${esc(c.note)}</div>`
+          : `<div class="cc-note empty" data-cact="course-edit" data-id="${c.id}">添加备注</div>`}
+        <div class="cc-actions">
+          <button class="cc-act" data-cact="course-materials" data-id="${c.id}">资料 ${c.materials.length}</button>
+          <button class="cc-act primary" data-cact="course-use" data-id="${c.id}">使用</button>
+        </div>
+        <div class="cc-probs">
         ${c.problems.length ? c.problems.map((p, i) => {
           const delConfirm = UI.confirmDel[c.id] === p.pid;
           return `<div class="cp-row${editing ? ' editing' : ''}">
@@ -810,20 +836,18 @@ window.COURSE = (() => {
         </div>
       </div>`;
     }
-    return `<div class="course-card" data-cid="${c.id}">
+    return `<div class="course-card${expanded ? ' open' : ''}" data-cid="${c.id}">
       <div class="cc-head">
-        <button class="cc-title" data-cact="course-toggle" data-id="${c.id}" aria-expanded="${expanded ? 'true' : 'false'}">${esc(c.title)}</button>
-        <div class="cc-ops">
+        <button class="cc-row" data-cact="course-toggle" data-id="${c.id}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(c.title)}">
+          ${badge}
+          <span class="cc-title">${esc(shownTitle)}</span>
+          <span class="cc-count${count ? '' : ' zero'}">${count} 题</span>
+          <span class="cc-caret">${expanded ? '▴' : '▾'}</span>
+        </button>
+        ${expanded ? `<div class="cc-ops">
           <button class="cc-ico" data-cact="course-edit" data-id="${c.id}" title="编辑课程" aria-label="编辑课程">✎</button>
           <button class="cc-ico" data-cact="course-menu" data-id="${c.id}" title="更多" aria-label="更多">⋯</button>
-        </div>
-      </div>
-      <div class="cc-meta"><span class="cc-stage">${esc(st ? st.name : '')}</span><span>${count} 题</span><span>已使用 ${c.useCount || 0} 次</span><span>${last}</span></div>
-      ${noteHtml}
-      <div class="cc-actions">
-        <button class="cc-act${expanded ? ' open' : ''}" data-cact="course-toggle" data-id="${c.id}">${expanded ? '收起题目 ▴' : '展开题目 ▾'}</button>
-        <button class="cc-act" data-cact="course-materials" data-id="${c.id}">资料 ${c.materials.length}</button>
-        <button class="cc-act primary" data-cact="course-use" data-id="${c.id}">使用</button>
+        </div>` : ''}
       </div>
       ${inner}
     </div>`;
@@ -838,6 +862,11 @@ window.COURSE = (() => {
     const counts = {};
     rec.plan.courses.forEach(c => { counts[c.stageId] = (counts[c.stageId] || 0) + 1; });
     const total = rec.plan.courses.length;
+    const scoped = rec.plan.courses.filter(c => UI.stageFilter === 'all' || c.stageId === UI.stageFilter);
+    const seasonCounts = {};
+    scoped.forEach(c => { const sn = seasonOf(c); if (sn) seasonCounts[sn] = (seasonCounts[sn] || 0) + 1; });
+    if (UI.classFilter !== 'all' && !seasonCounts[UI.classFilter]) UI.classFilter = 'all';
+    const visible = c => UI.classFilter === 'all' || seasonOf(c) === UI.classFilter;
     const banners = [];
     if (!cfgOk) banners.push('<div class="course-banner muted">未配置共享盘凭证，课程计划只保存在本机；资料上传与多设备共享不可用</div>');
     if (cfgOk && UI.offlineErr) banners.push(`<div class="course-banner warn">离线 · 显示上次同步${rec.savedAt ? ' ' + fmtTime(rec.savedAt) : ''} 的内容（${esc(UI.offlineErr)}）</div>`);
@@ -847,7 +876,12 @@ window.COURSE = (() => {
     const tabs = `<button class="stage-chip${UI.stageFilter === 'all' ? ' active' : ''}" data-cact="course-stage-pick" data-id="all">全部 <i>${total}</i></button>` +
       stages.map(s => `<button class="stage-chip${UI.stageFilter === s.id ? ' active' : ''}" data-cact="course-stage-pick" data-id="${s.id}">${esc(s.name)} <i>${counts[s.id] || 0}</i></button>`).join('') +
       `<button class="stage-chip stage-manage" data-cact="course-stages">管理</button>`;
+    const classBar = Object.keys(seasonCounts).length ? `<div class="class-tabs">
+      <button class="class-chip${UI.classFilter === 'all' ? ' active' : ''}" data-cact="course-class-pick" data-id="all">全部班型</button>
+      ${SEASONS.filter(x => seasonCounts[x.name]).map(x => `<button class="class-chip${UI.classFilter === x.name ? ' active' : ''}" data-cact="course-class-pick" data-id="${x.name}"><span class="cc-badge ${x.cls}">${x.short}</span>${x.name} <i>${seasonCounts[x.name]}</i></button>`).join('')}
+    </div>` : '';
 
+    const emptyFilter = `<div class="course-empty"><div class="ce-t">没有符合条件的课程</div><div class="ce-s">换个阶段或班型看看</div></div>`;
     let body = '';
     if (!total) {
       body = `<div class="course-empty">
@@ -856,14 +890,19 @@ window.COURSE = (() => {
           <button class="btn" data-cact="course-new">＋ 新建课程</button>
         </div>`;
     } else if (UI.stageFilter === 'all') {
-      body = stages.filter(s => counts[s.id]).map(s => `<div class="stage-group">
-          <div class="stage-group-head"><span class="sg-name">${esc(s.name)}</span><span class="sg-count">${counts[s.id]} 门课程</span></div>
-          ${sortCourses(rec.plan.courses.filter(c => c.stageId === s.id)).map(courseCardHtml).join('')}
-        </div>`).join('');
+      body = stages.map(s => {
+        const list = sortCourses(rec.plan.courses.filter(c => c.stageId === s.id && visible(c)));
+        if (!list.length) return '';
+        return `<div class="stage-group">
+          <div class="stage-group-head"><span class="sg-name">${esc(s.name)}</span><span class="sg-count">${list.length} 门课程</span></div>
+          ${list.map(courseCardHtml).join('')}
+        </div>`;
+      }).join('') || emptyFilter;
     } else {
-      const list = sortCourses(rec.plan.courses.filter(c => c.stageId === UI.stageFilter));
+      const list = sortCourses(scoped.filter(visible));
       body = list.length ? list.map(courseCardHtml).join('')
-        : `<div class="course-empty"><div class="ce-t">这个阶段还没有课程</div><div class="ce-s">新建课程时会默认放进当前阶段</div><button class="btn" data-cact="course-new">＋ 新建课程</button></div>`;
+        : (UI.classFilter !== 'all' ? emptyFilter
+          : `<div class="course-empty"><div class="ce-t">这个阶段还没有课程</div><div class="ce-s">新建课程时会默认放进当前阶段</div><button class="btn" data-cact="course-new">＋ 新建课程</button></div>`);
     }
     return `<div class="course-page">
       <div class="course-top">
@@ -872,6 +911,7 @@ window.COURSE = (() => {
           <div class="course-sync ${stt.cls}"><span class="dot"></span>${esc(stt.text)}</div>
         </div>
         <div class="course-tools">
+          <button class="mini-btn add" data-cact="course-new">＋ 新建课程</button>
           <button class="mini-btn" data-cact="course-refresh" ${!cfgOk || UI.refreshBusy ? 'disabled' : ''}>${UI.refreshBusy ? '刷新中…' : '刷新'}</button>
           <button class="mini-btn${rec.dirty ? ' primary' : ''}" data-cact="course-save" ${!cfgOk || UI.saving ? 'disabled' : ''}>${UI.saving ? '保存中…' : '保存'}</button>
           <button class="mini-btn" data-cact="course-share-stage">分享</button>
@@ -879,8 +919,8 @@ window.COURSE = (() => {
       </div>
       ${banners.join('')}
       <div class="stage-tabs">${tabs}</div>
+      ${classBar}
       <div class="course-body">${body}</div>
-      ${total ? '<button class="course-new-btn" data-cact="course-new">＋ 新建课程</button>' : ''}
       <div class="course-tip">课程计划与资料存在共享盘 courses/ 目录，所有老师共用一份。修改后点「保存」写入；多人同时改会自动合并，同一处改成不同内容时会询问你。</div>
     </div>`;
   }
@@ -1042,7 +1082,7 @@ window.COURSE = (() => {
           const nc = { id: genCourseId(), stageId, order: maxOrder + 10, title: title.slice(0, 40), note: note.slice(0, 500),
             createdAt: now(), updatedAt: now(), useCount: 0, lastUsedAt: 0, lastUse: null, problems: [], materials: [] };
           rec.plan.courses.push(nc);
-          UI.expanded[nc.id] = true;
+          UI.expanded = { [nc.id]: true };
           if (UI.stageFilter !== 'all' && UI.stageFilter !== stageId) UI.stageFilter = 'all';
         } else {
           const t = courseOf(c.id);
@@ -1857,6 +1897,7 @@ window.COURSE = (() => {
         return;
       }
       if (a === 'course-stage-pick') { UI.stageFilter = id || 'all'; redraw(); window.scrollTo(0, 0); return; }
+      if (a === 'course-class-pick') { UI.classFilter = id || 'all'; redraw(); window.scrollTo(0, 0); return; }
       if (a === 'course-stages') {
         if (!app.V) return;
         if (app.pushNav) app.pushNav();
@@ -1864,7 +1905,7 @@ window.COURSE = (() => {
       }
       if (a === 'course-new') { if (UI.sheet) closeSheet(); openCourseForm(null); return; }
       if (a === 'course-edit') { const c = courseOf(id); if (!c) return; if (UI.sheet) closeSheet(); openCourseForm(c); return; }
-      if (a === 'course-toggle') { UI.expanded[id] = !UI.expanded[id]; UI.confirmDel[id] = ''; redraw(); return; }
+      if (a === 'course-toggle') { UI.expanded = UI.expanded[id] ? {} : { [id]: true }; UI.confirmDel[id] = ''; redraw(); return; }
       if (a === 'course-menu') { openSheet({ type: 'menu', courseId: id }); return; }
       if (a === 'course-dup') { closeSheet(); await duplicateCourse(id); return; }
       if (a === 'course-up') { closeSheet(); await moveCourse(id, -1); return; }
@@ -1988,7 +2029,7 @@ window.COURSE = (() => {
   const _debug = {
     state: () => rec,
     ui: UI,
-    reset: () => { rec = null; UI.sheet = null; UI.use = null; UI.stageFilter = 'all'; UI.expanded = {}; UI.editing = {}; UI.confirmDel = {}; UI.add = null; UI.upload = null; UI.assetNote = ''; UI.offlineErr = ''; UI.conflictChoices = {}; closeSheet(); },
+    reset: () => { rec = null; UI.sheet = null; UI.use = null; UI.stageFilter = 'all'; UI.classFilter = 'all'; UI.expanded = {}; UI.editing = {}; UI.confirmDel = {}; UI.add = null; UI.upload = null; UI.assetNote = ''; UI.offlineErr = ''; UI.conflictChoices = {}; closeSheet(); },
     openSheet, closeSheet, openAsset, openExternally, doSearch, openAddPage, openUseSheet, openAssetMenu,
     searchCandidates: localProblemCandidates
   };
