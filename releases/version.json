@@ -1,12 +1,12 @@
 {
-  "version": "2.15.27",
-  "code": 69,
+  "version": "2.15.28",
+  "code": 70,
   "minAndroid": 8,
   "publishedAt": "2026-12-31",
-  "notes": "# v2.15.27 — 课程列表去大边距：两侧只留 6px 窄缝，接近通栏列表\n\n- **问题**：课程页外层 `.view` 已经有 14px 左右内边距，`.course-page` 又叠了 16px，列表容器再内缩 → 内容左右各空 30px（共 60px），整体像一张悬浮在屏幕中间的大卡片，可用来显示课名的宽度被白白浪费；同时 `.stage-group` 12px 与 `.course-list` 10px 两个底距叠加，阶段之间空隙也偏大。\n- **改动（整体观感出发）**：\n  - 课程页不再叠加左右内边距：标题「课程计划」、「＋ 新建课程」工具栏、阶段标签、班型筛选、底部提示统一与其它页面一致，距屏幕 14px；\n  - 列表容器横向再外扩 8px（`margin:0 -8px`），**两侧只留约 6px 窄缝**（宽 378 / 390），圆角 14 → 12px，观感接近通栏列表；\n  - 行内与展开区左右内边距 13 → 12px：行内文字距屏幕约 19px，与 14px 的标题只差 5px，基本共线；展开时的 ✎ / ⋯ 与箭头右侧留 12px，不再贴边；\n  - 去掉阶段间底距叠加：`.course-list` 不再自带 `margin-bottom`，统一由 `.stage-group` 的 12px 控制。\n- **兼容**：纯 CSS 数值调整，类名、DOM 结构、交互动作、数据与共享盘均不变。\n- **回归 57 组全部通过**：第 57 组补充窄缝断言（左右对称、各 2~8px）与共线断言（行内文字相对标题左边缩进 0~5px）；`SHOT=1` 目检 `.shots/course-compact.png / course-compact-open.png / course-compact-open-used.png`。",
+  "notes": "# v2.15.28 — 题面公式与作业题元信息修复\n\n- **问题**：\n  1. 从 OJ 拉取题面时，数学公式取不到或显示成乱码：OJ 用 KaTeX / MathJax 把 `$...$` 渲染成 DOM（KaTeX 同时含 HTML 与 MathML 两份副本），旧解析器直接取 `textContent`，拿到的是重复、残缺的字符；阅读页也只按纯文本显示，无法排版公式。\n  2. 作业题目页比题库题面多出「上传者 / 公开者」等信息行，未被元信息过滤规则覆盖，混进了题目描述正文与标题。\n- **改动**：\n  - **解析器**（`oj-parser.js`）：\n    - 公式节点只取 TeX 源码并还原为 `$...$` / `$$...$$`：KaTeX（`.katex` / `.katex-display` 的 `annotation[encoding=\"application/x-tex\"]`）、MathJax v3（`mjx-container`，含 `display` 属性、无障碍 MathML 里的 TeX annotation）、MathJax v2（`script[type=\"math/tex\"]`，含 `mode=display`）、带 `data-tex / data-latex / data-formula / data-katex / data-math` 的容器；渲染副本（`katex-html`、`MathJax_CHTML/SVG`、`mjx-assistive-mml`、`katex-mathml`）整块跳过，不重复不计乱码；\n    - 题面里本来就写着的 Markdown 公式（`$...$`、`$$...$$`、`\\(...\\)`、`\\[...\\]`）原样保留；\n    - 元信息过滤新增「上传者 / 公开者 / 上传时间 / 公开时间 / 可见性 / 公开范围 / 作者 / 创建者 / 发布者 / 题目编号」等标签，支持 `上传者：xxx`、`上传者 xxx 公开者 yyy`（无冒号）、单独成行、标题行夹带等形式，都不再出现在题面正文与标题里。\n  - **阅读页**（新增 `web/js/mdmath.js` + 随包 `web/vendor/katex/`）：\n    - 本机内置 KaTeX（仅 woff2 字体，完全离线、无外部请求），`MDMATH.render` 把题面文本中的 `$...$`、`$$...$$`、`\\(...\\)`、`\\[...\\]` 渲染成公式：行内随文、块级居中且过宽可横向滑动；\n    - 同时支持 `**粗体**`、`` `行内代码` ``、`[文字](链接)`、`![图片](链接)`，其余一律 HTML 转义；`\\$` 转义与「$5 和 $10」这类金额不误判为公式；公式库不可用或渲染失败时保留 `$…$` 源码；\n    - 题面正文容器改为 `div.reader-text`，公式节点适配窄屏。\n  - **缓存**：题面缓存解析版本 `pv=5`，旧缓存自动失效重抓（避免继续看到缺公式、带上传者信息的旧题面）。\n- **兼容**：OJ 抓取流程、缓存键、阅读页交互（返回 / 刷新 / 原页 / 复制样例）不变；仅题面块渲染方式与解析器抽取粒度变化。\n- **回归 57 组全部通过**：第 34 组校验题面阅读页公式渲染（行内 `$a$` / `$a - b$`、块级 `\\frac`、粗体 Markdown、不残留 `$`）与 `pv=5` 失效；第 53 组新增 53b 校验 KaTeX / MathJax v2·v3 公式抽取、`上传者 / 公开者` 过滤、MDMATH 转义与金额误判、XSS 转义；`SHOT=1` 目检 `.shots/reader-problem.png` 公式渲染效果。",
   "apk": {
-    "name": "yunyu-signin-2.15.27.apk",
-    "size": 4576169,
-    "sha256": "9e29504f039c72fb449a4984191a220c31f611a61fb16d2b3149c8cee326bf32"
+    "name": "yunyu-signin-2.15.28.apk",
+    "size": 4926897,
+    "sha256": "6c18ca5dd7154003da9ce6bf0f693c02bd699959adf83e0966904927bf001986"
   }
 }
