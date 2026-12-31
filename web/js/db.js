@@ -1,12 +1,12 @@
 window.DB = (() => {
   const NAME = 'yunyu_signin_v1';
-  const VERSION = 7;
+  const VERSION = 8;
   const STORES = ['meta', 'classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
     'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats', 'ojReaderCache',
-    'sharedClasses', 'shareState', 'trash', 'courseCache', 'courseAssetCache'];
+    'sharedClasses', 'shareState', 'trash', 'courseCache', 'courseAssetCache', 'ojProblemPack'];
   const KEYPATH = { meta: 'key', classes: 'id', students: 'id', sessions: 'id', attendance: 'key', performance: 'key', audit: 'id',
     ojClasses: 'id', ojMembers: 'key', ojHomeworks: 'id', ojRanks: 'key', ojRankHistory: 'id', ojSyncLogs: 'id', ojUserStats: 'key', ojReaderCache: 'key',
-    sharedClasses: 'file', shareState: 'classId', trash: 'id', courseCache: 'id', courseAssetCache: 'path' };
+    sharedClasses: 'file', shareState: 'classId', trash: 'id', courseCache: 'id', courseAssetCache: 'path', ojProblemPack: 'key' };
   const DATA_STORES = ['classes', 'students', 'sessions', 'attendance', 'performance', 'audit',
     'ojClasses', 'ojMembers', 'ojHomeworks', 'ojRanks', 'ojRankHistory', 'ojSyncLogs', 'ojUserStats'];
   const DEFAULT_SETTINGS = {
@@ -57,6 +57,8 @@ window.DB = (() => {
     const meta = all[0] || [];
     STORES.forEach((s, i) => {
       if (s === 'meta') return;
+      /* 共享盘题面包（ojProblemPack）体积大，启动时不整体载入内存，按题号按需从 IndexedDB 读取 */
+      if (s === 'ojProblemPack') return;
       if (s === 'ojReaderCache') state.ojReaderCache = all[i] || [];
       else state[s] = all[i] || [];
     });
@@ -95,6 +97,7 @@ window.DB = (() => {
       }
     } catch (_) {}
   }
+  async function get(store, key) { return reqP(tx(store).get(key)); }
   async function metaOf(key) {
     const row = await reqP(tx('meta').get(key));
     return row ? row.value : null;
@@ -138,6 +141,6 @@ window.DB = (() => {
   const attOf = (sid, stuid) => state.attendance.find(a => a.key === sid + ':' + stuid) || null;
   const perfOf = (sid, stuid) => state.performance.find(p => p.key === sid + ':' + stuid) || null;
   const sessionOf = sid => state.sessions.find(s => s.id === sid);
-  return { state, DEFAULT_SETTINGS, load, put, del, saveSettings, saveUi, log, clearAll, importSnapshot, snapshot, metaOf,
+  return { state, DEFAULT_SETTINGS, load, put, del, get, saveSettings, saveUi, log, clearAll, importSnapshot, snapshot, metaOf,
            activeClass, classStudents, sessionAttendance, attOf, perfOf, sessionOf };
 })();

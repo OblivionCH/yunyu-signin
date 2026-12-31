@@ -1321,18 +1321,80 @@ window.OJ = (() => {
       snapCount: snapped.length, totalHw: reports.length, hwCount: allHws.length, boundCount: bound.length, studentCount: students.length };
   }
 
+  /* ---------- 共享盘离线题面包（courses/problems.dat） ----------
+   * 共享盘里缓存了全部课程题目的题面（含公式源码与图片地址），按 ETag 增量同步到本机 IndexedDB（ojProblemPack）。
+   * 查看课程题目时优先读题包，不再临时打开 OJ 网页抓取；题包未配置/未下载/缺题时回退到原来的联网抓取。 */
+  const PACK_PATH = 'courses/problems.dat';
+  const PACK_AAD = 'yunyu-share:v1|problem-cache';
+  const PACK_STORE = 'ojProblemPack';
+  const PACK_KEY = 'pack';
+  let packBusy = null;
+  const packConfigured = () => !!(window.SHARE && typeof SHARE.configured === 'function' && SHARE.configured());
+  async function problemPackLocal() {
+    try { return await DB.get(PACK_STORE, PACK_KEY); } catch (_) { return null; }
+  }
+  async function problemPackEnsure(opts = {}) {
+    if (packBusy && !opts.force) return packBusy;
+    packBusy = (async () => {
+      const local = await problemPackLocal();
+      if (!packConfigured()) return local || null;
+      try {
+        const st = await SHARE.dav.stat(PACK_PATH);
+        if (!st.exists) return local || null;
+        if (!opts.force && local && local.etag && local.etag === st.etag) return local;
+        const bytes = await SHARE.dav.getPath(PACK_PATH, { timeoutMs: 60000 });
+        let env;
+        try { env = JSON.parse(new TextDecoder().decode(bytes)); } catch (_) { return local || null; }
+        const pack = await SHARE.crypto.decryptAs(env, PACK_AAD, 'problemCache');
+        if (!pack || !pack.items || typeof pack.items !== 'object') return local || null;
+        const rec = { key: PACK_KEY, etag: st.etag || '', planRev: Number(pack.planRev || pack.rev || 0) || 0,
+          updatedAt: Number(pack.updatedAt || 0) || 0, count: Object.keys(pack.items).length, fetchedAt: Date.now(), items: pack.items };
+        try { await DB.put(PACK_STORE, rec); } catch (_) {}
+        return rec;
+      } catch (_) { return local || null; }
+    })();
+    try { return await packBusy; } finally { packBusy = null; }
+  }
+  async function problemFromPack(probId) {
+    const pid = String(probId || '').trim();
+    if (!pid) return null;
+    const pack = await problemPackEnsure();
+    if (!pack || !pack.items) return null;
+    const it = pack.items[pid];
+    if (!it || !Array.isArray(it.sections) || !it.sections.length) return null;
+    return { ok: true, title: it.title || '', sections: it.sections, url: it.url || urlOf.standalone(pid),
+      fromPack: true, packAt: Number(pack.updatedAt || pack.fetchedAt || 0) || 0 };
+  }
+  async function problemPackInfo() {
+    const p = await problemPackLocal();
+    return p ? { count: p.count || Object.keys(p.items || {}).length, planRev: p.planRev || 0, updatedAt: p.updatedAt || 0,
+      fetchedAt: p.fetchedAt || 0, etag: p.etag || '' } : null;
+  }
+  async function problemPackClear() { try { await DB.del(PACK_STORE, PACK_KEY); } catch (_) {} }
+
   /* ---------- 课程计划用：独立题面、题目搜索、新建作业辅助（都在现有抓取总闸内）---------- */
-  /* 独立题号页 /problem/{pid}：直接抓取并写缓存 p::{pid}（课程里点题目看题面用） */
-  async function fetchStandaloneProblem(probId) {
+  /* 独立题号页 /problem/{pid}：优先读共享盘离线题包；题包里没有（或强制刷新）才联网抓取并写缓存 p::{pid} */
+  async function fetchStandaloneProblem(probId, opts = {}) {
     const pid = String(probId || '').trim();
     if (!pid) return { ok: false, reason: '缺少题号' };
     const url = urlOf.standalone(pid);
+    const key = readerCacheKey.problem('', pid);
+    if (!opts.force) {
+      try {
+        const pk = await problemFromPack(pid);
+        if (pk) {
+          await readerCacheSet(key, 'problem', { title: pk.title, sections: pk.sections, url: pk.url },
+            { hwId: '', probId: pid, src: 'pack' });
+          return pk;
+        }
+      } catch (_) {}
+    }
     try {
       const r = await fetchPage(url, 'problem_detail');
       if (r && r.ok) {
-        const out = Object.assign({}, r, { url });
-        await readerCacheSet(readerCacheKey.problem('', pid), 'problem',
-          { title: out.title || '', sections: out.sections || [], url }, { hwId: '', probId: pid });
+        const out = Object.assign({}, r, { url, fromPack: false });
+        await readerCacheSet(key, 'problem',
+          { title: out.title || '', sections: out.sections || [], url }, { hwId: '', probId: pid, src: 'oj' });
         return out;
       }
       if (r && (r.isLogin || r.isVerify)) { const e = new Error('需要先完成 OJ 登录验证'); e.code = 'NEED_LOGIN'; throw e; }
@@ -1400,6 +1462,7 @@ window.OJ = (() => {
            detect, fetchPage, listTeams, syncClass,
            fetchHomeworkSnapshot, fetchProblemDetail, fetchLatestCode, fetchCodeByUrl, openPage,
            fetchStandaloneProblem, searchProblems, openHomeworkCreate, verifyNewHomework, fetchHomeworkList,
+           problemFromPack, problemPackEnsure, problemPackInfo, problemPackClear,
            readerCacheKey, readerCacheGet, readerCacheSet, readerCacheClear, readerCacheStats, readerCacheMigrate,
            autoSyncClass, userStatsOf, fetchUserStats, seedUserStatsPassed, migrateUserStats, reqGate, autoBlockReason: autoBlockReason, reqStats: () => { const s = reqState(); return { day: s.ojReqDay, auto: s.ojReqAuto || 0, fail: s.ojReqFail || 0, blocked: s.ojReqBlockDay === s.ojReqDay ? (s.ojReqBlockReason || '') : '' }; },
            syncAllRanks, homeworkReport, cellSolved, cellAttempted, hwHasSnapshot,

@@ -2558,7 +2558,7 @@ const server = http.createServer((req, res) => {
     const sh43a = await ev(`return (async()=>{
       const SH=window.SHARE, DB=window.__YS.DB;
       const cfgOk = SH.configured();
-      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState'), hasTrash:db.objectStoreNames.contains('trash'), hasCourse:db.objectStoreNames.contains('courseCache'), hasCourseAsset:db.objectStoreNames.contains('courseAssetCache')}; db.close(); res(o); }; });
+      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState'), hasTrash:db.objectStoreNames.contains('trash'), hasCourse:db.objectStoreNames.contains('courseCache'), hasCourseAsset:db.objectStoreNames.contains('courseAssetCache'), hasPack:db.objectStoreNames.contains('ojProblemPack')}; db.close(); res(o); }; });
       const env = await SH.crypto.encrypt({ kind:'class', hello:'世界', n:1 });
       const round = await SH.crypto.decrypt(env);
       let tamper='', wrongKey='';
@@ -2571,7 +2571,7 @@ const server = http.createServer((req, res) => {
       return { cfgOk, dbInfo, envKeys:Object.keys(env).sort().join(','), envV:env.v, envAlg:env.alg, ivLen:atob(env.iv).length, ctLen:atob(env.ct).length, round, tamper, wrongKey,
         snapKind:snap.kind, snapStudents:snap.students.map(s=>s.name), snapSessions:snap.sessions.map(s=>s.id), snapAtt:snap.attendance.length,
         snapHasPerf:'performance' in snap, snapTxt:JSON.stringify(snap), fileNow:SH.fileNameFor('cls_t43') }; })()`);
-    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 7 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState && sh43a.dbInfo.hasTrash && sh43a.dbInfo.hasCourse && sh43a.dbInfo.hasCourseAsset, '共享盘已配置；IndexedDB 升级到 v7 并新增 sharedClasses / shareState / trash / courseCache / courseAssetCache ' + JSON.stringify(sh43a.dbInfo));
+    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 8 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState && sh43a.dbInfo.hasTrash && sh43a.dbInfo.hasCourse && sh43a.dbInfo.hasCourseAsset && sh43a.dbInfo.hasPack, '共享盘已配置；IndexedDB 升级到 v8 并新增 sharedClasses / shareState / trash / courseCache / courseAssetCache / ojProblemPack ' + JSON.stringify(sh43a.dbInfo));
     assert(sh43a.envKeys === 'alg,ct,iv,v' && sh43a.envV === 1 && sh43a.envAlg === 'A256GCM' && sh43a.ivLen === 12 && sh43a.ctLen > 10 && sh43a.round.hello === '世界' && sh43a.round.n === 1, 'AES-GCM 封套 {v,alg,iv,ct} 加解密往返一致（12 字节随机 IV）');
     assert(sh43a.tamper.includes('DECRYPT') && sh43a.wrongKey === 'DECRYPT', '密文被篡改或密钥不匹配时解密失败并抛出 DECRYPT ' + JSON.stringify({tamper:sh43a.tamper, wrongKey:sh43a.wrongKey}));
     assert(sh43a.snapKind === 'class' && sh43a.snapStudents.join(',') === '学生戊,学生己' && sh43a.snapSessions.join(',') === 'ses_t43a,ses_t43b' && sh43a.snapAtt === 4 && !sh43a.snapHasPerf && !sh43a.snapTxt.includes('秘密评语') && !sh43a.snapTxt.includes('积极发言'), '快照仅含在读学生 + 已结束课次 + 对应签到，不含退学生 / 进行中课次 / 课堂表现 ' + JSON.stringify({stu:sh43a.snapStudents, ses:sh43a.snapSessions, att:sh43a.snapAtt}));
@@ -4630,6 +4630,73 @@ const server = http.createServer((req, res) => {
     await takeShot('course-compact-open-used');
     await ev(`const C=window.COURSE, YS=window.__YS; C._debug.state().plan = JSON.parse(window.__oldPlan57); delete window.__oldPlan57; C._debug.ui.stageFilter='all'; C._debug.ui.classFilter='all'; C._debug.ui.expanded={}; YS.render(); return true;`);
     await sleep(130);
+
+    console.log('49. 课程题面优先读共享盘离线题面包：不再打开 OJ 网页抓取，题包缺失/损坏回退');
+    await ev(`(async()=>{
+      window.SHARE_CONFIG = { dav:'https://dav.jianguoyun.com/dav/yunyu-signin/', user:'tester@example.com', pass:'test-pass-abc' };
+      window.__dav49 = { files:{}, calls:[], etag:'"e49"' };
+      const b64 = window.__davB64 || (bytes => { let s=''; for (let i=0;i<bytes.length;i++) s+=String.fromCharCode(bytes[i]); return btoa(s); });
+      window.SHARE.http = async o => {
+        window.__dav49.calls.push(o.method + ' ' + o.url);
+        const xml = '<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/yunyu-signin/courses/problems.dat</d:href><d:propstat><d:prop><d:getetag>'+window.__dav49.etag+'</d:getetag><d:getlastmodified>Thu, 01 Jan 2027 00:00:00 GMT</d:getlastmodified><d:getcontentlength>'+(window.__dav49.files.body?window.__dav49.files.body.length:0)+'</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';
+        if (o.method === 'PROPFIND') return { status:207, headers:{}, bodyB64: b64(new TextEncoder().encode(xml)) };
+        if (o.method === 'GET') { if (!window.__dav49.files.body) return { status:404, headers:{}, bodyB64:'' }; return { status:200, headers:{ etag: window.__dav49.etag }, bodyB64: b64(window.__dav49.files.body) }; }
+        return { status:500, headers:{}, bodyB64:'' };
+      };
+      const pack = { schema:1, kind:'problemCache', planRev:4, updatedAt: 1798700000000, count:2, items:{
+        '2': { title:'A + B Problem', url:'https://st.cpolar.cn/problem/2', sections:[
+          { key:'description', title:'题目描述', blocks:[{ type:'text', text:'求 $a+b$ 的值' }] },
+          { key:'sampleInput', title:'样例输入', blocks:[{ type:'code', text:'1 2' }] } ] },
+        '6000': { title:'【例1.2】梯形面积', url:'https://st.cpolar.cn/problem/6000', sections:[
+          { key:'description', title:'题目描述', blocks:[{ type:'text', text:'求梯形面积' }, { type:'image', src:'https://st.cpolar.cn/img/6000.png', alt:'' }] } ] } } };
+      const env = await SHARE.crypto.encryptAs(pack, 'yunyu-share:v1|problem-cache');
+      window.__dav49.files.body = new TextEncoder().encode(JSON.stringify(env));
+      const DBx = window.__YS.DB;
+      await DBx.del('ojProblemPack', 'pack');
+      await window.__YS.OJ.readerCacheClear('problem');
+      return true;
+    })()`);
+    const pk49 = await ev(`return (async()=>{
+      const YS=window.__YS, OJ=YS.OJ;
+      const pk = await OJ.problemFromPack('2');
+      const calls1 = window.__dav49.calls.slice();
+      const info = await OJ.problemPackInfo();
+      window.__dav49.calls.length = 0;
+      const r1 = await YS.openProblemReader({ dataset:{ hw:'', prob:'2', title:'A + B Problem', short:'' } }, { course:true });
+      const callR1 = window.__dav49.calls.slice();
+      const V1 = Object.assign({}, YS.V.reader, { data: null });
+      const domTxt = (document.querySelector('#reader-root .reader-title')||{}).textContent || '';
+      const line = (document.querySelector('#reader-root .reader-cache-line')||{}).textContent || '';
+      const rec = OJ.readerCacheGet(OJ.readerCacheKey.problem('', '2'));
+      window.__dav49.calls.length = 0;
+      const r2 = await YS.openProblemReader({ dataset:{ hw:'', prob:'2', title:'A + B Problem', short:'' } }, { course:true });
+      const callR2 = window.__dav49.calls.slice();
+      const V2 = Object.assign({}, YS.V.reader, { data: null });
+      const r3 = await YS.openProblemReader({ dataset:{ hw:'', prob:'6000', title:'', short:'' } }, { course:true });
+      const sec = YS.V.reader.data && YS.V.reader.data.sections || [];
+      return { pk: pk && { ok:pk.ok, title:pk.title, fromPack:pk.fromPack, s:pk.sections.length }, calls1, info, r1, callR1, V1, domTxt, line, rec, r2, callR2, V2, r3,
+        blocks: sec.map(x=>x.blocks.map(b=>b.type).join('+')).join('|'),
+        mathInDom: !!document.querySelector('#reader-root .katex, #reader-root .md-math-i') };
+    })()`);
+    assert(pk49.pk && pk49.pk.ok && pk49.pk.fromPack && pk49.pk.title === 'A + B Problem' && pk49.pk.s === 2 && pk49.calls1.filter(c => c.startsWith('PROPFIND')).length === 1 && pk49.calls1.filter(c => c.startsWith('GET')).length === 1 && pk49.info && pk49.info.count === 2 && pk49.info.planRev === 4,
+      '题面包按 ETag 下载一次并缓存到本机 IndexedDB（ojProblemPack） ' + JSON.stringify({ pk: pk49.pk, calls: pk49.calls1, info: pk49.info }));
+    assert(pk49.r1 !== 'error' && pk49.V1.fromPack === true && pk49.callR1.every(c => c.startsWith('PROPFIND')) && !pk49.callR1.some(c => c.startsWith('GET')) && pk49.domTxt === 'A + B Problem' && pk49.line.includes('离线题包') && pk49.rec && pk49.rec.src === 'pack',
+      '课程点题先读共享盘题包（只查 ETag，不下载题包、不打开 OJ 网页），阅读器标记「来自共享盘离线题包」 ' + JSON.stringify({ r1: pk49.r1, calls: pk49.callR1, line: pk49.line, src: pk49.rec && pk49.rec.src }));
+    assert(pk49.r2 === 'cache' && pk49.V2.fromPack === true && pk49.callR2.length === 0,
+      '同一题再次打开直接命中本机缓存，继续不联网 ' + JSON.stringify({ r2: pk49.r2, calls: pk49.callR2 }));
+    assert(pk49.r3 !== 'error' && pk49.blocks === 'text+image' && pk49.V2.cacheAt > 0,
+      '带图片的题面按块还原（text+image），图片地址为绝对地址 ' + JSON.stringify({ r3: pk49.r3, blocks: pk49.blocks }));
+    const bad49 = await ev(`return (async()=>{
+      const env = await SHARE.crypto.encryptAs({ kind:'problemCache', items:{ '2': { title:'X', sections:[{ key:'description', title:'', blocks:[{ type:'text', text:'x' }] }] } } }, 'yunyu-share:v1|wrong-aad');
+      window.__dav49.files.body = new TextEncoder().encode(JSON.stringify(env));
+      window.__dav49.etag = '"e50"';
+      window.__dav49.calls.length = 0;
+      const pk = await window.__YS.OJ.problemFromPack('2');
+      return { ok: !!(pk && pk.ok), title: pk && pk.title, calls: window.__dav49.calls.slice() };
+    })()`);
+    assert(bad49.ok && bad49.title === 'A + B Problem' && bad49.calls.some(c => c.startsWith('GET')),
+      '远端题包被换掉/解不开（AAD 不符）时不崩溃，回退沿用本机已缓存的旧题包 ' + JSON.stringify(bad49));
+    await ev(`window.SHARE_CONFIG = null; window.__YS.OJ.problemPackClear(); await window.__YS.OJ.readerCacheClear('problem'); return true;`);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');

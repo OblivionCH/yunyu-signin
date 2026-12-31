@@ -1990,7 +1990,7 @@
     if (!r) { root.innerHTML = ''; return; }
     const isCode = r.kind === 'code';
     const d = r.data || {};
-    const body = r.loading ? '<div class="reader-state"><div class="reader-spin"></div><p>正在从 OJ 读取内容…</p></div>'
+    const body = r.loading ? '<div class="reader-state"><div class="reader-spin"></div><p>正在读取题面…</p></div>'
       : r.error ? `<div class="reader-state reader-error"><p>${U.esc(r.error)}</p>
           <div class="reader-state-btns"><button class="btn sm" data-act="reader-retry">重试</button>
           <button class="btn sm secondary" data-act="reader-open-oj">在 OJ 打开原页</button></div></div>`
@@ -2024,7 +2024,7 @@
           <button type="button" class="mini-btn" data-act="reader-open-oj" title="在 OJ 中打开原页面">原页</button>
         </div>
       </div>
-      <div class="reader-body">${r.cacheAt && !r.loading && !r.error ? `<div class="reader-cache-line">本机缓存于 ${U.esc(shortTime(r.cacheAt))}，重复查看不再请求网站；点右上「刷新」可联网更新</div>` : ''}${body}</div>
+      <div class="reader-body">${r.cacheAt && !r.loading && !r.error ? `<div class="reader-cache-line">${r.fromPack ? '题面来自共享盘离线题包（查看时无需联网临时抓取）；点右上「刷新」可联网更新' : `本机缓存于 ${U.esc(shortTime(r.cacheAt))}，重复查看不再请求网站；点右上「刷新」可联网更新`}</div>` : ''}${body}</div>
     </div>`;
     bindReader();
   }
@@ -2047,6 +2047,7 @@
     const titleOf = (pageTitle, fallback) => isCourse ? (pageTitle || fallback || ('题目 ' + probId))
       : (pageTitle ? (short ? short + '. ' + pageTitle : pageTitle) : (short ? short + '. 题目详情' : '题目详情'));
     V.reader = { kind: 'problem', hwId, probId, short, course: isCourse, cacheKey: key, cacheAt: cached ? cached.at : 0,
+      fromPack: !!(cached && cached.src === 'pack'),
       loading: !d, error: '',
       title: titleOf(cached && d && d.title, el.dataset.title || ''),
       url: (d && d.url) || (isCourse ? OJ.urlOf.standalone(probId) : OJ.urlOf.problemDetail(hwId, probId)), data: d || null };
@@ -2059,6 +2060,7 @@
         V.reader.data = { title: r.title, sections: r.sections || [], url: r.url || V.reader.url };
         V.reader.title = titleOf(r.title, el.dataset.title || '');
         V.reader.url = r.url || V.reader.url;
+        V.reader.fromPack = !!r.fromPack;
         const rec = OJ.readerCacheGet(key);
         V.reader.cacheAt = rec ? rec.at : 0;
       } else {
@@ -2070,6 +2072,7 @@
       const old = OJ.readerCacheGet(key);
       if (old && old.data && V.reader && V.reader.cacheKey === key) {
         V.reader.data = old.data; V.reader.cacheAt = old.at; V.reader.loading = false; V.reader.error = '';
+        V.reader.fromPack = old.src === 'pack';
         V.reader.title = titleOf(old.data.title, el.dataset.title || '');
         V.reader.url = old.data.url || V.reader.url;
         render(); U.toast('联网失败，已显示本机缓存');
