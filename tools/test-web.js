@@ -218,7 +218,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(120);
     assert(await ev(`return document.querySelectorAll('[data-act="tap-student"]').length === 4 && !window.__YS.V.sub`), '进入班级即显示 4 名学生（无需先点开始点名）');
-    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/重新拉取保留在课堂签到卡，学生档案按钮已删除');
+    assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-top-actions') && !document.querySelector('.sign-card [data-act="open-students"]')`), '课堂签到卡只保留标题与说明行（班号 / 人数 / 名单同步），无重新拉取与学生档案按钮');
     const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
     assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
     const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), footBtns:[...foot.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
@@ -417,13 +417,13 @@ const server = http.createServer((req, res) => {
     await ev(`return (async()=>{ await window.__YS.DB.put('ojSyncLogs', { id:'sync_t13', classNo:'306', at:Date.now(), mode:'class', ok:true, reason:'', url:'' }); window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); document.querySelector('.sign-top-main').click(); return true; })()`);
     await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗打开', 40);
     const cd = await ev(`const c=window.__YS.DB.activeClass(); const m=document.querySelector('.modal'); const t=m.textContent; const fold=m.querySelector('details.cd-fold');
-      const kpi=m.querySelector('.cd-kpi-btn[data-act="oj-sync"]'); const foot=[...m.querySelectorAll('.cd-foot .btn')];
-      return {name:t.includes(c.name), no:t.includes('OJ 班号 ' + (c.ojClassNo||'')), sync:!!kpi, kpiTxt:kpi?kpi.textContent.replace(/\\s+/g,' ').trim():'', noCard:!t.includes('OJ 同步'), noUnbind:!m.querySelector('[data-act="oj-del-bind"]')&&!t.includes('解除绑定'), linkUnderTitle:!!m.querySelector('.cd-hd-link .link'), titleCopy:!!m.querySelector('h3[data-act="copy-link"]'), noAcc:!m.querySelector('[data-act="oj-account-manager"]')&&!t.includes('账号凭证'), logsFold:!!fold&&!fold.open&&t.includes('最近同步记录'), aliasInput:!m.querySelector('#oj-alias'), footOrder:foot.length===2&&foot[0].dataset.act==='del-class'&&foot[1].dataset.act==='edit-class'};`);
-    assert(cd.name && cd.no && cd.sync && cd.kpiTxt.includes('名单同步') && cd.kpiTxt.includes('点击重新拉取') && cd.noCard && cd.noUnbind && cd.linkUnderTitle && cd.titleCopy && cd.noAcc && cd.logsFold && cd.aliasInput && cd.footOrder,
-      '班级详情：OJ 同步卡已删除、名单同步信息卡可点重新拉取、无独立解除绑定、底部按钮为 删除→编辑、链接在标题下且点标题复制、同步记录默认折叠、无账号管理、无别名输入 ' + JSON.stringify(cd));
+      const kpi=m.querySelector('.cd-kpi-btn[data-act="oj-sync"]'); const kpis=[...m.querySelectorAll('.cd-kpis > *')]; const foot=[...m.querySelectorAll('.cd-foot .btn')];
+      return {name:t.includes(c.name), no:t.includes('班号 ' + (c.ojClassNo||'')), sync:!!kpi, kpiTxt:kpi?kpi.textContent.replace(/\\s+/g,' ').trim():'', kpiCount:kpis.length, firstKpi:kpis[0]?kpis[0].textContent.replace(/\\s+/g,' ').trim():'', secondIsBtn:kpis[1]===kpi, noCard:!t.includes('OJ 同步'), noUnbind:!m.querySelector('[data-act="oj-del-bind"]')&&!t.includes('解除绑定'), linkUnderTitle:!!m.querySelector('.cd-hd-link .link'), titleCopy:!!m.querySelector('h3[data-act="copy-link"]'), noAcc:!m.querySelector('[data-act="oj-account-manager"]')&&!t.includes('账号凭证'), logsFold:!!fold&&!fold.open&&t.includes('最近同步记录'), aliasInput:!m.querySelector('#oj-alias'), footOrder:foot.length===2&&foot[0].dataset.act==='del-class'&&foot[1].dataset.act==='edit-class'};`);
+    assert(cd.name && cd.no && cd.sync && cd.kpiCount === 2 && cd.firstKpi.includes('已同步作业') && cd.secondIsBtn && /^\d+ 人 (\d{1,2}:\d{2}|未同步)$/.test(cd.kpiTxt) && cd.noCard && cd.noUnbind && cd.linkUnderTitle && cd.titleCopy && cd.noAcc && cd.logsFold && cd.aliasInput && cd.footOrder,
+      '班级详情：两张信息卡（已同步作业 + 可点人数卡「N 人」与时间/未同步），副标题用「班号」，无独立解除绑定、底部按钮为 删除→编辑、链接在标题下且点标题复制、同步记录默认折叠、无账号管理、无别名输入 ' + JSON.stringify(cd));
     await ev(`document.querySelector('.modal [data-act="oj-sync"]').click(); return true;`);
     await sleep(150);
-    assert(await ev(`const m=document.querySelector('.modal'); return !!m && m.textContent.includes('当前是浏览器预览') && m.querySelector('.cd-kpi-tap').textContent.includes('点击重新拉取') && !!m.querySelector('.cd-kpi-btn[data-act="oj-sync"]')`), '点名单同步信息卡触发重新拉取（浏览器预览提示需在 APK 内完成，弹窗就地刷新）');
+    assert(await ev(`const m=document.querySelector('.modal'); return !!m && m.textContent.includes('当前是浏览器预览') && !!m.querySelector('.cd-kpi-btn[data-act="oj-sync"]') && !!m.querySelector('.cd-kpi-tap')`), '点人数卡触发合并同步（浏览器预览提示需在 APK 内完成，弹窗就地刷新）');
     const lg13 = await ev(`const m=document.querySelector('.modal'); const d=m.querySelector('details.cd-fold'); const before=d.open; d.open=true; const rows=[...d.querySelectorAll('.cd-log')]; const txt=rows[0]?rows[0].textContent:''; d.open=false; return {before, rows:rows.length, txt, chev:!!d.querySelector('.chev')};`);
     assert(lg13.before === false && lg13.rows >= 1 && lg13.txt.includes('班号 306 · class') && lg13.chev, '同步记录默认折叠，展开后列出同步记录（时间/班号/模式/成功标记） ' + JSON.stringify(lg13));
     await takeShot('class-detail');
@@ -550,6 +550,7 @@ const server = http.createServer((req, res) => {
           if(mode==='teams'){ window.__teamsFetches++; return { ok:true, mode:'teams', created: window.__OJ_TEAMS.map(x=>Object.assign({},x)), joined: [{id:'2',name:'测试分组'}] }; }
           if(mode==='class') return { ok:true, mode:'class', className:window.__OJ_CLASS_NAME, classNo:'307',
             students: window.__OJ_MEMBERS.map(x=>Object.assign({},x)) };
+          if(mode==='class_homeworks') return { ok:true, mode:'class_homeworks', classNo:'307', page:1, totalPages:1, homeworks:[] };
           return { ok:false, reason:'unexpected mode '+mode };
         },
         openLogin: async(opts)=>{ window.__loginOpts=opts; return {ok:true}; }
@@ -569,17 +570,18 @@ const server = http.createServer((req, res) => {
     assert(cls307.names.every(n => n === '') && cls307.accounts.includes('wc201') && cls307.accounts.includes('wc202'), '网站没写真实姓名时姓名留空，保留 OJ 账号');
     assert(await ev(`return document.querySelectorAll('.stu-name .muted').length >= 2 && document.querySelector('#view').textContent.includes('未填姓名') && document.querySelector('#view').textContent.includes('OJ:wc201')`), '进入新班级首页直接显示学生列表，留空显示「未填姓名」');
     await ev(`window.__OJ_MEMBERS=[{name:'张三',ojUsername:'wc201',userId:'201'},{name:'李四',ojUsername:'wc202',userId:'202'}];
-      document.querySelector('[data-act="pull-class"]').click(); return true;`);
-    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('重新拉取学生名单')`, '重新拉取确认弹窗');
-    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
+      document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗（人数卡可点）', 40);
+    const kpi17a = await ev(`const k=document.querySelector('.modal .cd-kpi-btn'); return {txt:k.textContent.replace(/\\s+/g,' ').trim(), count:[...document.querySelectorAll('.modal .cd-kpis > *')].length};`);
+    assert(kpi17a.count === 2 && /^2 人 (\d{1,2}:\d{2}|未同步)$/.test(kpi17a.txt) && !kpi17a.txt.includes('名单同步') && !kpi17a.txt.includes('学生人数'), '班级详情两张卡：已同步作业 + 人数卡（「2 人」+ 时间/未同步） ' + JSON.stringify(kpi17a));
+    await ev(`document.querySelector('.modal [data-act="oj-sync"]').click(); return true;`);
+    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc201'&&s.name==='张三') && st.some(s=>s.ojAccount==='wc202'&&s.name==='李四') && !window.__YS.V.ojBusy;})()`, '点人数卡一次同步名单与作业目录', 80);
     await sleep(120);
-    assert(await ev(`return !document.querySelector('.modal') && !window.__YS.V.ojBusy && window.__YS.DB.state.students.some(s=>s.ojAccount==='wc201'&&!s.name)`), '重新拉取前先弹确认，取消不会拉取');
-    await ev(`document.querySelector('[data-act="pull-class"]').click(); return true;`);
-    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('开始拉取')`, '重新拉取确认弹窗');
-    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
-    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc201'&&s.name==='张三') && st.some(s=>s.ojAccount==='wc202'&&s.name==='李四') && !window.__YS.V.ojBusy;})()`, '网站补齐姓名后重新拉取');
-    assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2`), '网站后续补填/修改姓名，重新拉取自动更新本机姓名');
-    assert(await ev(`return window.__YS.V.homeMsg === '名单已同步：2 人'`), '拉取成功提示精简为「名单已同步：2 人」');
+    assert(await ev(`return window.__YS.DB.state.students.filter(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.localEdited===0 && s.name).length===2 && (window.__YS.V.ojMsg||'').includes('同步完成：成员 2') && window.__YS.V.ojMsg.includes('作业')`), '点人数卡同时同步名单与作业目录并提示同步完成（成员 2）');
+    const kpi17b = await ev(`const k=document.querySelector('.modal .cd-kpi-btn'); const b=window.__YS.DB.state.ojClasses.find(x=>x.id==='307'); return {txt:k.textContent.replace(/\\s+/g,' ').trim(), lastSyncAt:b.lastSyncAt||0, listCheckedAt:b.listCheckedAt||0, now:Date.now()};`);
+    assert(/\d{1,2}:\d{2}/.test(kpi17b.txt) && kpi17b.lastSyncAt > kpi17b.now - 60000 && kpi17b.listCheckedAt > kpi17b.now - 60000, '人数卡第二行刷新为同步时间，作业目录时间 listCheckedAt 一并刷新 ' + JSON.stringify(kpi17b));
+    await ev(`U.closeModal(); return true;`);
+    await sleep(100);
     await ev(`document.querySelector('[data-tab="settings"]').click();`);
     await sleep(120);
     await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
@@ -592,11 +594,14 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('[data-tab="home"]').click();`);
     await sleep(150);
     await ev(`window.__OJ_MEMBERS=[{name:'网站新名',ojUsername:'wc201',userId:'201'},{name:'李四改',ojUsername:'wc202',userId:'202'}];
-      document.querySelector('[data-act="pull-class"]').click(); return true;`);
-    await wait(`document.querySelector('.modal [data-yes]')`, '重新拉取确认弹窗');
-    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
-    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc202'&&s.name==='李四改') && !window.__YS.V.ojBusy;})()`, '网站改名后重新拉取');
-    assert(await ev(`return (()=>{const a=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc201'); const b=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc202'); const msg=window.__YS.V.homeMsg||''; return a.name==='张三丰' && b.name==='李四改' && msg==='名单已同步：2 人' && !msg.includes('保留本机姓名');})()`), '本机手改姓名不被覆盖，成功提示精简为一句');
+      document.querySelector('.sign-top-main').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-act="oj-sync"]')`, '班级详情弹窗', 40);
+    await ev(`document.querySelector('.modal [data-act="oj-sync"]').click(); return true;`);
+    await wait(`(()=>{const st=window.__YS.DB.state.students; return st.some(s=>s.ojAccount==='wc202'&&s.name==='李四改') && !window.__YS.V.ojBusy;})()`, '网站改名后再点人数卡同步');
+    await sleep(80);
+    assert(await ev(`return (()=>{const a=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc201'); const b=window.__YS.DB.state.students.find(s=>s.ojAccount==='wc202'); const msg=window.__YS.V.ojMsg||''; return a.name==='张三丰' && b.name==='李四改' && msg.includes('同步完成：成员 2');})()`), '本机手改姓名不被覆盖，提示显示同步完成与成员数');
+    await ev(`U.closeModal(); return true;`);
+    await sleep(100);
     await ev(`const rows=[...document.querySelectorAll('[data-act="tap-student"]')]; rows[0].click();`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId===window.__YS.DB.state.ui.activeClassId && s.status==='in_progress')`, '新班级点击学生直接签到');
     assert(await ev(`return window.__YS.DB.state.attendance.filter(a=>{const s=window.__YS.DB.sessionOf(a.sessionId); return s && s.classId===window.__YS.DB.state.ui.activeClassId && a.status==='present';}).length===1`), '新班级点学生姓名即记到课（自动建课次）');
@@ -894,8 +899,8 @@ const server = http.createServer((req, res) => {
       return c.id;
     })()`);
     await sleep(180);
-    const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); const rows=[...document.querySelectorAll('.recent-row')]; const histRow=rows.find(r=>r.querySelector('.stu-row-main[data-id="ses_hist_test"]')); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:rows.length, histDel:!!(histRow&&histRow.querySelector('[data-act="del-session"]')), todayDel:rows.some(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return !!s&&s.date===window.__YS.U.today()&&!!r.querySelector('[data-act="del-session"]');}), histBadge:histRow?histRow.querySelector('.badge')?.textContent:''};`);
-    assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 2 && !sess.histDel && sess.todayDel && sess.histBadge === '已完成', '最近课次包含今天的记录（带删除）与历史记录（只读无删除）');
+    const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); const rows=[...document.querySelectorAll('.recent-row')]; const histRow=rows.find(r=>r.querySelector('.stu-row-main[data-id="ses_hist_test"]')); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:rows.length, histDel:!!(histRow&&histRow.querySelector('[data-act="del-session"]')), todayDel:rows.some(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return !!s&&s.date===window.__YS.U.today()&&!!r.querySelector('[data-act="del-session"]');}), histBadge:histRow?histRow.querySelector('.stu-row-side .side-st')?.textContent:'', histSideLines:histRow?histRow.querySelector('.stu-row-side')?.children.length:0};`);
+    assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 2 && !sess.histDel && sess.todayDel && sess.histBadge === '已完成' && sess.histSideLines === 1, '最近课次包含今天的记录（右侧含删除）与历史记录（同位置单行已完成、只读无删除）');
     /* 课堂出勤：学生 × 签到日期 出勤统计表 */
     await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
     await sleep(150);
@@ -1144,13 +1149,13 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`document.querySelector('.sign-card.is-finished') && document.querySelector('.status-pill.done')`, '完成签到归档', 60);
     assert(await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; const r=bs[0]?bs[0].getBoundingClientRect():null; const card=document.querySelector('.sign-card').getBoundingClientRect(); return bs.length===1 && bs[0].textContent.trim()==='截图' && !!r && Math.round(r.height)===42 && r.width>=card.width-40 && !!document.querySelector('.sign-foot [data-act="shot-session"]') && !document.querySelector('.sign-foot [data-act="del-session"]') && !document.querySelector('.sign-foot [data-act="finish-panel"]')`), '完成后底栏只剩「截图」一个按钮（无删除/改签说明），删除入口移到最近课次列表');
-    assert(await ev(`const rows=[...document.querySelectorAll('.recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')&&window.__YS.DB.sessionOf(r.querySelector('.stu-row-main').dataset.id)?.date===window.__YS.U.today()); return !!row && row.querySelector('.badge')?.textContent==='今日已完成' && !!row.querySelector('[data-act="del-session"]')`), '完成签到后下方「最近课次」出现今日记录（标今日已完成，带删除）');
+    assert(await ev(`const rows=[...document.querySelectorAll('.recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')&&window.__YS.DB.sessionOf(r.querySelector('.stu-row-main').dataset.id)?.date===window.__YS.U.today()); const side=row&&row.querySelector('.stu-row-side'); return !!row && !!side && side.querySelector('.side-st')?.textContent==='已完成' && !row.querySelector('.badge') && !!side.querySelector('[data-act="del-session"]')`), '完成签到后最近课次出现今日记录：右侧竖格两行显示「已完成」与「删除」，主区不再放徽标');
 
     /* 完成后：点学生卡片弹出上课表现，记录后再次点开应回填 */
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag]')`, '完成后点学生卡片弹出上课表现');
-    const pf0 = await ev(`const m=document.querySelector('.modal'); return {avatar:!!m.querySelector('.perf-avatar'), card:!!m.querySelector('.perf-card'), inputs:!!m.querySelector('.perf-card .perf-inputs'), tags:m.querySelectorAll('.perf-tags [data-tag]').length, score:!!m.querySelector('[data-score]'), close:m.querySelector('[data-close]')?.textContent.trim()};`);
-    assert(pf0.avatar && pf0.card && pf0.inputs && pf0.tags >= 3 && pf0.score && pf0.close === '关闭', '上课表现弹窗重做样式：头像 + 表现卡片 + 标签胶囊 + 分数/评语输入 + 关闭/保存');
+    const pf0 = await ev(`const m=document.querySelector('.modal'); return {avatar:!!m.querySelector('.perf-avatar'), card:!!m.querySelector('.perf-card'), inputs:!!m.querySelector('.perf-card .perf-inputs'), tags:m.querySelectorAll('.perf-tags [data-tag]').length, score:!!m.querySelector('[data-score]'), close:m.querySelector('[data-close]')?.textContent.trim(), editLink:!!m.querySelector('[data-act="perf-edit-profile"]')||!!m.querySelector('.perf-profile-link'), foot:[...m.querySelectorAll('.modal-foot button')].map(b=>b.textContent.trim())};`);
+    assert(pf0.avatar && pf0.card && pf0.inputs && pf0.tags >= 3 && pf0.score && pf0.close === '关闭' && !pf0.editLink && pf0.foot.join(',') === '关闭,保存表现', '上课表现弹窗：头像 + 表现卡片 + 标签胶囊 + 分数/评语输入 + 仅关闭/保存（「编辑学生档案」按钮已去掉，入口在卡片「⋯」弹窗）');
     await ev(`const m=document.querySelector('.modal'); m.querySelectorAll('[data-tag]')[0].click(); m.querySelector('[data-score]').value='88'; m.querySelector('[data-comment]').value='积极发言'; return true;`);
     await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`window.__YS.DB.state.performance.some(p=>p.score==='88'&&p.comment==='积极发言'&&p.tags.length===1)`, '完成后记录课堂表现', 40);
@@ -1231,8 +1236,8 @@ const server = http.createServer((req, res) => {
     console.log('27. 签到卡按钮精简 / 修改签到状态弹窗 / 编辑档案内删除学生');
     await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
     await sleep(150);
-    const tb27 = await ev(`return {hasStudents:!!document.querySelector('.sign-top [data-act="open-students"]'), hasPull:!!document.querySelector('.sign-card [data-act="pull-class"]'), topText:document.querySelector('.sign-top')?.textContent || ''};`);
-    assert(!tb27.hasStudents && tb27.hasPull && !tb27.topText.includes('学生档案'), '签到卡右上角只剩「重新拉取」，「学生档案」按钮已删除');
+    const tb27 = await ev(`return {hasStudents:!!document.querySelector('.sign-top [data-act="open-students"]'), hasPull:!!document.querySelector('.sign-card [data-act="pull-class"]'), hasActions:!!document.querySelector('.sign-top-actions'), topText:document.querySelector('.sign-top')?.textContent || ''};`);
+    assert(!tb27.hasStudents && !tb27.hasPull && !tb27.hasActions && !tb27.topText.includes('学生档案') && !tb27.topText.includes('重新拉取'), '签到卡右上角不再有按钮（重新拉取与学生档案均已去掉，重新拉取在班级详情人数卡）');
     await ev(`return (async()=>{ const DB=window.__YS.DB; const cid=DB.activeClass().id; await DB.put('students',{id:'stu_del_test',classId:cid,name:'待删同学',ojAccount:'delme',createdAt:Date.now()});
       const ses=DB.state.sessions.filter(s=>s.classId===cid).sort((a,b)=>(b.date+b.startTime||'').localeCompare(a.date+a.startTime||''))[0];
       if (ses && !ses.rosterSnapshot.includes('stu_del_test')) { ses.rosterSnapshot.push('stu_del_test'); await DB.put('sessions', ses); }
@@ -1722,7 +1727,7 @@ const server = http.createServer((req, res) => {
     const ab35 = await ev(`const f=document.querySelector('#about-fold'); return {fold:!!f, open:f?.open, hint:f?.textContent.includes('IndexedDB')};`);
     assert(ab35.fold && ab35.open === false && ab35.hint, '关于信息独立为默认折叠的「关于」小节（版本形态与数据说明收起）' + JSON.stringify(ab35));
     await ev(`document.querySelector('#about-fold summary').click(); return true;`);
-    assert(await ev(`return document.querySelector('#about-fold').open && (document.querySelector('#about-fold').textContent || '').includes('单机版 + OJ 班级号联动')`), '展开「关于」小节可见版本形态与数据说明');
+    assert(await ev(`return document.querySelector('#about-fold').open && (document.querySelector('#about-fold').textContent || '').includes('单机版 + OJ 联动')`), '展开「关于」小节可见版本形态与数据说明');
     if (process.env.SHOT) {
       await ev(`window.scrollTo(0,0); return true;`);
       await takeShot('settings-redesign');
@@ -2685,13 +2690,13 @@ const server = http.createServer((req, res) => {
     await wait(`window.SHARE.info('cls_t43').dirty === true`, '班级详情打开前已标记未存入修改', 20);
     await ev(`document.querySelector('#class-bar .chip.active').click(); return true;`);
     await sleep(120);
-    const cd44a = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); const btn=sc&&sc.querySelector('[data-act="share-store"]'); return {has:!!sc, txt:sc?sc.textContent.replace(/\\s+/g,' '):'', badge:sc?sc.querySelector('badge')?sc.querySelector('badge').textContent:'':'' , badgeTxt:sc?[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(','):'', btnTxt:btn?btn.textContent.trim():'', btnDisabled:btn?btn.disabled:true, noSyncCard:!m.textContent.includes('OJ 同步'), modalTitle:m.querySelector('h3').textContent};`);
-    assert(cd44a.has && cd44a.badgeTxt.includes('有未存入的修改') && cd44a.btnTxt === '存入共享盘' && !cd44a.btnDisabled && cd44a.txt.includes('测试共享班_张明.dat') && cd44a.noSyncCard, '班级详情新增「共享盘」卡：显示有未存入的修改、文件名与「存入共享盘」按钮（OJ 同步卡保持删除） ' + JSON.stringify({badge:cd44a.badgeTxt, btn:cd44a.btnTxt}));
+    const cd44a = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); const btn=sc&&sc.querySelector('[data-act="share-store"]'); const ico=sc&&sc.querySelector('.cd-ico-btn[data-act="open-shared"]'); return {has:!!sc, main:sc?sc.querySelector('.cd-share-main')?.textContent.replace(/\\s+/g,' '):'', desc:sc?sc.querySelector('.cd-share-desc')?.textContent.replace(/\\s+/g,' '):'', badgeTxt:sc?[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(','):'', btnTxt:btn?btn.textContent.trim():'', btnDisabled:btn?btn.disabled:true, ico:!!ico, icoSvg:!!(ico&&ico.querySelector('svg')), noSyncCard:!m.textContent.includes('OJ 同步'), modalTitle:m.querySelector('h3').textContent};`);
+    assert(cd44a.has && cd44a.badgeTxt.includes('有未存入') && !cd44a.badgeTxt.includes('请求') && cd44a.btnTxt === '存云盘' && !cd44a.btnDisabled && cd44a.ico && cd44a.icoSvg && cd44a.desc.includes('测试共享班_张明.dat') && cd44a.main.includes('共享盘') && cd44a.noSyncCard, '班级详情「共享盘」卡简化：主行图标(可点)+标题+状态徽标「有未存入」+「存云盘」按钮，文件名与说明放下方 ' + JSON.stringify({badge:cd44a.badgeTxt, btn:cd44a.btnTxt, main:cd44a.main}));
     if (process.env.SHOT) await takeShot('class-detail-share-card');
     await ev(`window.__dav.calls=[]; document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
     await wait(`!window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty && document.querySelector('.modal .cd-share-card') && document.querySelector('.modal .cd-share-card .badge')?.textContent.includes('已存入') && !document.querySelector('.modal .cd-share-card [data-act="share-store"]').disabled`, '班级详情点存入共享盘完成', 50);
     const cd44b = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); return {calls:window.__dav.calls.map(c=>c.method), txt:sc.textContent.replace(/\\s+/g,' '), toast:document.querySelector('#toast-root').textContent, badge:[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(',')};`);
-    assert(cd44b.calls.join(',') === 'PUT' && cd44b.badge.includes('已存入') && cd44b.txt.includes('上次存入') && cd44b.toast.includes('已存入共享盘'), '点「存入共享盘」只 PUT 密文并就地刷新卡片：显示上次存入时间与已存入 ' + JSON.stringify({calls:cd44b.calls, badge:cd44b.badge, toast:cd44b.toast}));
+    assert(cd44b.calls.join(',') === 'PUT' && cd44b.badge.includes('已存入') && cd44b.txt.includes('上次存入') && cd44b.toast.includes('已存入共享盘'), '点「存云盘」只 PUT 密文并就地刷新卡片：显示上次存入时间与已存入 ' + JSON.stringify({calls:cd44b.calls, badge:cd44b.badge, toast:cd44b.toast}));
 
     /* 失败提示 */
     await ev(`return (async()=>{ const DB=window.__YS.DB; await DB.put('attendance', { key:'ses_t43b:stu_t43a', sessionId:'ses_t43b', studentId:'stu_t43a', status:'present', markType:'normal', markedAt:Date.now() }); return true; })()`);
@@ -2701,11 +2706,16 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
     await wait(`document.querySelector('#toast-root').textContent.includes('存入共享盘失败：共享盘服务异常（500）') && document.querySelector('.modal .cd-share-card .banner') && !document.querySelector('.modal .cd-share-card [data-act="share-store"]').disabled`, '存入失败提示与失败态', 50);
     const cd44c = await ev(`const m=document.querySelector('.modal'); const sc=m.querySelector('.cd-share-card'); return {badge:[...sc.querySelectorAll('.badge')].map(b=>b.textContent).join(','), banner:sc.querySelector('.banner')?.textContent||'', btn:sc.querySelector('[data-act="share-store"]').textContent.trim(), dirty:window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty};`);
-    assert(cd44c.badge.includes('存入失败') && cd44c.banner.includes('共享盘服务异常（500）') && cd44c.btn === '存入共享盘' && cd44c.dirty, '存入失败：卡片显示失败原因与状态，保留待存入标记，按钮可重试 ' + JSON.stringify(cd44c));
+    assert(cd44c.badge.includes('存入失败') && cd44c.banner.includes('共享盘服务异常（500）') && cd44c.btn === '存云盘' && cd44c.dirty, '存入失败：卡片显示失败原因与状态，保留待存入标记，按钮可重试 ' + JSON.stringify(cd44c));
     if (process.env.SHOT) await takeShot('class-detail-share-error');
     await ev(`window.__dav.fail=null; document.querySelector('.modal .cd-share-card [data-act="share-store"]').click(); return true;`);
     await wait(`document.querySelector('.modal .cd-share-card .badge')?.textContent.includes('已存入') && !window.__YS.DB.state.shareState.find(x=>x.classId==='cls_t43').dirty && !document.querySelector('.modal .cd-share-card .banner')`, '失败后重试成功', 50);
-    await ev(`window.__YS.U.closeModal(); return true;`);
+    /* 共享盘图标：点击关闭班级详情并进入共享班级只读列表，返回回到点名首页 */
+    await ev(`document.querySelector('.modal .cd-share-card .cd-ico-btn[data-act="open-shared"]').click(); return true;`);
+    await wait(`!document.querySelector('.modal') && window.__YS.V.sub === 'shared-list' && !!document.querySelector('.shl-row')`, '点共享盘图标进入共享班级列表', 60);
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await sleep(150);
+    assert(await ev(`return !window.__YS.V.sub && window.__YS.V.tab === 'home' && !!document.querySelector('.sign-card')`), '点共享盘图标关闭班级详情并进入共享班级只读列表，返回回到点名首页');
     await sleep(80);
 
     /* 设置页共享盘卡 + 全部存入 */
@@ -3092,8 +3102,8 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
     await wait(`!window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49') && document.querySelector('#toast-root').textContent.includes('已放弃本次点名')`, '确认放弃清空草稿', 60);
     await sleep(120);
-    const ab49 = await ev(`const S=window.__YS.DB.state; const tr=S.trash.find(t=>t.classId==='cls_t49'); const f=document.querySelector('.sign-card .sign-foot'); const fold=document.querySelector('.trash-fold'); const row=fold&&fold.querySelector('.recent-row'); return {foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), sess:S.sessions.filter(s=>s.classId==='cls_t49').length, attLeft:tr?S.attendance.filter(a=>a.sessionId===tr.sessionId).length:-1, trN:S.trash.filter(t=>t.classId==='cls_t49').length, trAtt:tr?tr.attendance.length:-1, hasSess:tr?!!tr.session:false, trashRows:fold?fold.querySelectorAll('.recent-row').length:0, restoreTxt:row?row.querySelector('[data-act="trash-restore"]')?.textContent.trim():'', trashMeta:row?row.querySelector('.stu-meta')?.textContent:'', recentFold:[...document.querySelectorAll('.section-fold:not(.trash-fold) summary')].some(x=>x.textContent.includes('最近课次'))};`);
-    assert(ab49.foot.join(',') === '完成签到' && ab49.sess === 0 && ab49.attLeft === 0 && ab49.trN === 1 && ab49.trAtt === 1 && ab49.hasSess && ab49.trashRows === 1 && ab49.restoreTxt === '恢复' && ab49.trashMeta.includes('删除') && !ab49.recentFold, '放弃本次点名：草稿移入最近删除（保留签到快照），列表不出现最近课次，底栏回到完成签到 ' + JSON.stringify(ab49));
+    const ab49 = await ev(`const S=window.__YS.DB.state; const tr=S.trash.find(t=>t.classId==='cls_t49'); const f=document.querySelector('.sign-card .sign-foot'); const fold=document.querySelector('.trash-fold'); const row=fold&&fold.querySelector('.recent-row'); return {foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), sess:S.sessions.filter(s=>s.classId==='cls_t49').length, attLeft:tr?S.attendance.filter(a=>a.sessionId===tr.sessionId).length:-1, trN:S.trash.filter(t=>t.classId==='cls_t49').length, trAtt:tr?tr.attendance.length:-1, hasSess:tr?!!tr.session:false, trashRows:fold?fold.querySelectorAll('.recent-row').length:0, restoreTxt:row?row.querySelector('[data-act="trash-restore"]')?.textContent.trim():'', trashMeta:row?row.querySelector('.stu-meta')?.textContent:'', trashBadge:row?!!row.querySelector('.badge'):false, trashState:fold?fold.querySelector('summary .sf-state')?.textContent.trim():'', trashBefore:fold&&fold.querySelector('summary .sf-state')?getComputedStyle(fold.querySelector('summary .sf-state'),'::before').content:'', hint:fold?fold.querySelector('.fold-hint')?.textContent.trim():'', recentFold:[...document.querySelectorAll('.section-fold:not(.trash-fold) summary')].some(x=>x.textContent.includes('最近课次'))};`);
+    assert(ab49.foot.join(',') === '完成签到' && ab49.sess === 0 && ab49.attLeft === 0 && ab49.trN === 1 && ab49.trAtt === 1 && ab49.hasSess && ab49.trashRows === 1 && ab49.restoreTxt === '恢复' && ab49.trashMeta.includes('删除') && !ab49.trashBadge && ab49.trashState === '1 条' && ab49.trashBefore.includes('展开') && ab49.trashBefore.includes('·') && ab49.hint.includes('7 天') && !ab49.recentFold, '放弃本次点名：草稿移入最近删除（标题右侧「展开 · 1 条」、内容顶部提示 7 天可恢复、行内无已删除徽标），底栏回到完成签到 ' + JSON.stringify(ab49));
 
     await ev(`document.querySelector('.trash-fold [data-act="trash-restore"]').click(); return true;`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='in_progress') && window.__YS.DB.state.trash.filter(t=>t.classId==='cls_t49').length===0`, '从最近删除恢复草稿', 60);
@@ -3106,8 +3116,8 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='finished') && document.querySelector('.sign-card.is-finished')`, '完成签到归档', 60);
     await sleep(120);
-    const fin49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const todayRow=rows.find(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return s&&s.classId==='cls_t49';}); const btns=[...f.querySelectorAll('.foot-btn')]; return {foot:btns.map(b=>b.textContent.trim()), shot:btns[0]?.dataset.act||'', todayRow:!!todayRow, badge:todayRow?.querySelector('.badge')?.textContent||'', del:todayRow?.querySelector('[data-act="del-session"]')?.textContent.trim()||'', delCount:rows.filter(r=>r.querySelector('[data-act="del-session"]')).length};`);
-    assert(fin49.foot.join(',') === '截图' && fin49.shot === 'shot-session' && fin49.todayRow && fin49.badge === '今日已完成' && fin49.del === '删除' && fin49.delCount === 1, '完成签到后底栏只剩「截图」，最近课次出现今日记录（今日已完成 + 删除） ' + JSON.stringify(fin49));
+    const fin49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const fold=document.querySelector('.section-fold:not(.trash-fold)'); const sum=fold.querySelector('summary'); const st=sum.querySelector('.sf-state'); const rows=[...fold.querySelectorAll('.recent-row')]; const todayRow=rows.find(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return s&&s.classId==='cls_t49';}); const btns=[...f.querySelectorAll('.foot-btn')]; const side=todayRow?.querySelector('.stu-row-side'); return {foot:btns.map(b=>b.textContent.trim()), shot:btns[0]?.dataset.act||'', todayRow:!!todayRow, badge:todayRow?.querySelector('.badge')?.textContent||'', sideSt:side?.querySelector('.side-st')?.textContent||'', sideLines:side?side.children.length:0, sideDel:!!side?.querySelector('[data-act="del-session"]'), del:side?.querySelector('[data-act="del-session"]')?.textContent.trim()||'', delCount:rows.filter(r=>r.querySelector('[data-act="del-session"]')).length, foldTitle:sum.textContent.replace(/\\s+/g,' ').trim(), foldState:st?st.textContent.trim():'', foldBefore:st?getComputedStyle(st,'::before').content:'', foldOpen:fold.open};`);
+    assert(fin49.foot.join(',') === '截图' && fin49.shot === 'shot-session' && fin49.todayRow && !fin49.badge && fin49.sideSt === '已完成' && fin49.sideLines === 2 && fin49.sideDel && fin49.del === '删除' && fin49.delCount === 1 && fin49.foldOpen && fin49.foldTitle.startsWith('最近课次') && /^\d+ 条$/.test(fin49.foldState) && fin49.foldBefore.includes('收起') && fin49.foldBefore.includes('·'), '完成签到后底栏只剩「截图」，最近课次标题右侧「收起 · N 条」，今日行右侧竖格两行：已完成 / 删除 ' + JSON.stringify(fin49));
     if (process.env.SHOT) { await ev(`window.scrollTo(0, document.body.scrollHeight); return true;`); await sleep(120); await takeShot('home-recent-today'); await ev(`window.scrollTo(0,0); return true;`); await sleep(80); }
 
     await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row .stu-row-main').click(); return true;`);
@@ -3147,8 +3157,8 @@ const server = http.createServer((req, res) => {
       await DB.put('performance', { key:'ses_t49_old:st49a', sessionId:'ses_t49_old', studentId:'st49a', tags:['积极发言'], score:'92', comment:'不错', updatedAt:1 });
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); return true; })()`);
     await sleep(150);
-    const list49 = await ev(`const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const hr=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49_old'); const todayRow=rows.find(r=>{const s=window.__YS.DB.sessionOf(r.querySelector('.stu-row-main')?.dataset.id); return s&&s.date===window.__YS.U.today();}); return {locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49_old')), todayLocked:window.__YS.sessionLocked(window.__YS.DB.sessionOf(todayRow.querySelector('.stu-row-main').dataset.id)), histDel:!!hr.querySelector('[data-act="del-session"]'), histBadge:hr.querySelector('.badge')?.textContent, todayDel:!!todayRow.querySelector('[data-act="del-session"]')};`);
-    assert(list49.locked && !list49.todayLocked && !list49.histDel && list49.histBadge === '已完成' && list49.todayDel, '列表只给今日记录删除入口，历史记录只读且无删除 ' + JSON.stringify(list49));
+    const list49 = await ev(`const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const hr=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49_old'); const todayRow=rows.find(r=>{const s=window.__YS.DB.sessionOf(r.querySelector('.stu-row-main')?.dataset.id); return s&&s.date===window.__YS.U.today();}); const hs=hr.querySelector('.stu-row-side'); return {locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49_old')), todayLocked:window.__YS.sessionLocked(window.__YS.DB.sessionOf(todayRow.querySelector('.stu-row-main').dataset.id)), histDel:!!hr.querySelector('[data-act="del-session"]'), histBadge:hs?.querySelector('.side-st')?.textContent, histLines:hs?hs.children.length:0, histRawBadge:!!hr.querySelector('.badge'), todayDel:!!todayRow.querySelector('.stu-row-side [data-act="del-session"]')};`);
+    assert(list49.locked && !list49.todayLocked && !list49.histDel && list49.histBadge === '已完成' && list49.histLines === 1 && !list49.histRawBadge && list49.todayDel, '列表只给今日记录删除入口，历史记录只读无删除（同位置单行「已完成」），今日行右侧两行含删除 ' + JSON.stringify(list49));
 
     await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row .stu-row-main[data-id="ses_t49_old"]').click(); return true;`);
     await wait(`window.__YS.V.sub==='session' && window.__YS.V.sid==='ses_t49_old'`, '打开历史记录详情', 40);
@@ -3211,8 +3221,8 @@ const server = http.createServer((req, res) => {
       S.ui.activeClassId='cls_t49b'; await DB.saveUi();
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.render(); return true; })()`);
     await sleep(150);
-    const pd49 = await ev(`const v=document.querySelector('.sign-card'); const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49p'); return {pill:v.querySelector('.status-pill')?.textContent||'', foot:[...v.querySelectorAll('.sign-foot .foot-btn')].map(b=>b.textContent.trim()), row:!!row, badge:row?.querySelector('.badge')?.textContent||'', del:!!row?.querySelector('[data-act="del-session"]'), locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49p'))};`);
-    assert(pd49.pill === '未开始' && pd49.foot.join(',') === '完成签到' && pd49.row && pd49.badge === '未完成' && !pd49.del && pd49.locked, '昨天的未完成草稿不阻塞今天：首页正常显示未开始草稿，旧草稿在列表标「未完成」只读且无删除 ' + JSON.stringify(pd49));
+    const pd49 = await ev(`const v=document.querySelector('.sign-card'); const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49p'); return {pill:v.querySelector('.status-pill')?.textContent||'', foot:[...v.querySelectorAll('.sign-foot .foot-btn')].map(b=>b.textContent.trim()), row:!!row, badge:row?.querySelector('.stu-row-side .side-st')?.textContent||'', warnCls:row?.querySelector('.stu-row-side .side-st')?.classList.contains('warn')||false, del:!!row?.querySelector('[data-act="del-session"]'), locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49p'))};`);
+    assert(pd49.pill === '未开始' && pd49.foot.join(',') === '完成签到' && pd49.row && pd49.badge === '未完成' && pd49.warnCls && !pd49.del && pd49.locked, '昨天的未完成草稿不阻塞今天：首页正常显示未开始草稿，旧草稿在列表标「未完成」只读且无删除 ' + JSON.stringify(pd49));
     await ev(`document.querySelector('.recent-row .stu-row-main[data-id="ses_t49p"]').click(); return true;`);
     await wait(`window.__YS.V.sub==='session' && window.__YS.V.sid==='ses_t49p'`, '打开过去未完成草稿', 40);
     const pv49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const v=document.querySelector('#view'); return {roTag:v.querySelector('.ro-tag')?.textContent||'', foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), finish:!!f.querySelector('[data-act="finish-panel"]')};`);

@@ -206,19 +206,16 @@
   /* ---------- 点名页（首页） ---------- */
   function classMetaText(c, stus) {
     const bind = c.ojClassNo ? S.ojClasses.find(b => b.id === String(c.ojClassNo)) : null;
-    const line1 = `${stus.length} 人 · ${c.ojClassNo ? 'OJ 班号 ' + c.ojClassNo : '未关联班号'}`;
+    const line1 = `${stus.length} 人 · ${c.ojClassNo ? '班号 ' + c.ojClassNo : '未关联班号'}`;
     const line2 = bind && bind.lastSyncAt ? `名单同步 ${shortTime(bind.lastSyncAt)}` : '名单未同步';
     return `${line1} · ${line2}`;
   }
   function signTopHtml(c, stus) {
     return `<div class="sign-top">
-      <button type="button" class="sign-top-main" data-act="open-class-detail" title="班级详情：OJ 班号、同步记录、重新拉取">
+      <button type="button" class="sign-top-main" data-act="open-class-detail" title="班级详情：班号、同步记录、重新拉取">
         <h3 class="sign-title">课堂签到</h3>
         <div class="sign-meta">${U.esc(classMetaText(c, stus))} <i class="chev"></i></div>
       </button>
-      <div class="sign-top-actions">
-        <button class="mini-btn" data-act="pull-class" ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '重新拉取'}</button>
-      </div>
     </div>`;
   }
   function homeBanner() {
@@ -230,7 +227,7 @@
     if (!c) return `<div class="home-empty">
       <img class="home-empty-icon" src="img/app-icon.png" alt="">
       <h2>还没有班级</h2>
-      <p>输入 OJ 班级号创建班级，或直接从当前 OJ 账号创建的班级里选一个</p>
+      <p>输入班号创建班级，或直接从当前 OJ 账号创建的班级里选一个</p>
       <div class="home-empty-actions">
         <button class="btn" data-act="new-class">＋ 创建班级</button>
         <button class="btn secondary" data-act="pick-oj-class">从我的 OJ 班级选择</button>
@@ -279,35 +276,40 @@
     if (!recent.length && !trash.length) return '';
     let html = '';
     if (recent.length) {
-      html += `<details class="section-fold" ${recent.length <= 4 ? 'open' : ''}>
-        <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
+      html += `<details class="section-fold fold-count" ${recent.length <= 4 ? 'open' : ''}>
+        <summary><span>最近课次</span><span class="sf-state">${recent.length} 条</span></summary>
         <div class="fold-body student-list">${recent.map(s => {
           const k = countOf(s.id);
           const isToday = s.date === today;
           const finished = s.status !== 'in_progress';
-          const badge = finished ? `<span class="badge present">${isToday ? '今日已完成' : '已完成'}</span>` : '<span class="badge late">未完成</span>';
           return `<div class="stu-row recent-row">
             <button class="stu-row-main" data-act="open-session" data-id="${s.id}">
               <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
               <div class="stu-meta">${U.esc(s.date)} ${U.esc(s.startTime || '')} · 到课 ${k.present + k.late} / ${s.rosterSnapshot.length}</div></div>
-              ${badge}
             </button>
-            ${isToday ? `<button class="stu-row-del" data-act="del-session" data-id="${s.id}" title="删除今天的签到记录（可在最近删除中恢复）" aria-label="删除今天的签到记录">删除</button>` : ''}
+            <div class="stu-row-side">
+              <span class="side-st ${finished ? 'ok' : 'warn'}">${finished ? '已完成' : '未完成'}</span>
+              ${isToday ? `<button type="button" class="side-act side-del" data-act="del-session" data-id="${s.id}" title="删除今天的签到记录（可在最近删除中恢复）" aria-label="删除今天的签到记录">删除</button>` : ''}
+            </div>
           </div>`;
         }).join('')}</div>
       </details>`;
     }
     if (trash.length) {
-      html += `<details class="section-fold trash-fold">
-        <summary>最近删除 <span class="muted small" style="font-weight:400">${trash.length} 条 · 7 天内可恢复</span></summary>
-        <div class="fold-body student-list">${trash.map(t => `<div class="stu-row recent-row">
+      html += `<details class="section-fold fold-count trash-fold">
+        <summary><span>最近删除</span><span class="sf-state">${trash.length} 条</span></summary>
+        <div class="fold-body">
+          <div class="fold-hint">删除后保留 7 天，可恢复</div>
+          <div class="student-list">${trash.map(t => `<div class="stu-row recent-row">
             <div class="stu-row-main">
               <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(t.course || '')}</div>
               <div class="stu-meta">${U.esc(t.date || '')} · ${U.esc(shortTime(t.at))} 删除</div></div>
-              <span class="badge late">已删除</span>
             </div>
-            <button class="stu-row-restore" data-act="trash-restore" data-id="${t.id}" title="恢复这条签到记录" aria-label="恢复这条签到记录">恢复</button>
+            <div class="stu-row-side">
+              <button type="button" class="side-act side-restore" data-act="trash-restore" data-id="${t.id}" title="恢复这条签到记录" aria-label="恢复这条签到记录">恢复</button>
+            </div>
           </div>`).join('')}</div>
+        </div>
       </details>`;
     }
     return html;
@@ -796,7 +798,7 @@
     let hwStat = null, hwNote = '';
     const cls = DB.activeClass();
     if (!st.ojAccount) hwNote = '未关联 OJ 账号，暂无作业统计';
-    else if (!cls || !cls.ojClassNo) hwNote = '当前班级未关联 OJ 班号，暂无作业统计';
+    else if (!cls || !cls.ojClassNo) hwNote = '当前班级未关联班号，暂无作业统计';
     else {
       try {
         let o = overall;
@@ -929,7 +931,6 @@
           <div><label class="label">评语</label><input class="input" data-comment placeholder="可选，例如 积极发言" value="${U.esc(p.comment || '')}"></div>
         </div>
       </div>
-      <button type="button" class="perf-profile-link" data-act="perf-edit-profile">编辑学生档案</button>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button><button type="button" class="btn" data-ok>保存表现</button></div>`,     m => {
       const box = m.querySelector('[data-status-box]');
       bindPerfInfo(m, st, info);
@@ -946,7 +947,6 @@
         box.classList.add('hidden');
       });
       m.querySelector('[data-close]').onclick = U.closeModal;
-      m.querySelector('[data-act="perf-edit-profile"]').onclick = () => { U.closeModal(); studentForm(st); };
       m.querySelector('[data-ok]').onclick = async () => {
         const active = [...m.querySelectorAll('[data-tag].active')].map(b => b.dataset.tag);
         const score = m.querySelector('[data-score]').value.trim();
@@ -1136,7 +1136,7 @@
       if (btn.disabled) return;
       if (!OJ.isNative()) { U.toast('当前是浏览器预览，实际更新需在 APK 内登录 OJ 后使用'); return; }
       const no = String(c.ojClassNo || '').trim();
-      if (!no || !/^\d+$/.test(no)) { U.toast('当前班级未关联 OJ 班号，无法更新'); return; }
+      if (!no || !/^\d+$/.test(no)) { U.toast('当前班级未关联班号，无法更新'); return; }
       const label = btn.textContent;
       btn.disabled = true; btn.textContent = '更新中…';
       let ok = false;
@@ -1492,7 +1492,7 @@
       </div>
       ${V.sharedMsg ? `<div class="banner ${V.sharedMsgOk ? 'info' : ''}">${U.esc(V.sharedMsg)}</div>` : ''}
       <div class="card shl-card">${rows ? `<div class="shl-list">${rows}</div>`
-        : `<div class="empty">${V.sharedBusy ? '正在读取共享盘目录…' : '共享盘里还没有班级数据；任课老师在班级详情里点「存入共享盘」后，这里就会出现该班。'}</div>`}</div>
+        : `<div class="empty">${V.sharedBusy ? '正在读取共享盘目录…' : '共享盘里还没有班级数据；任课老师在班级详情里点「存云盘」后，这里就会出现该班。'}</div>`}</div>
       <p class="stats-note">共享内容仅含签到信息（学生档案与出勤记录），不含课堂表现与 OJ 作业数据；只读查看，如需更新请授课老师在其手机重新存入。</p>`;
   }
   function renderSharedView() {
@@ -1629,10 +1629,10 @@
 
   function renderStatsHomework(c, mode) {
     const classNo = String(c.ojClassNo || '');
-    const noOj = `<div class="stats-sub-row"><div class="stats-sub">当前班级尚未关联 OJ 班号</div></div>
+    const noOj = `<div class="stats-sub-row"><div class="stats-sub">当前班级尚未关联班号</div></div>
       <div class="empty">
-        <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有关联 OJ 班号</p>
-        <p class="muted small" style="margin:0 0 10px">绑定本班的 OJ 班级号后，可同步该班全部作业的题目与完成情况。</p>
+        <p style="margin:0 0 6px;color:var(--text);font-weight:600">还没有关联班号</p>
+        <p class="muted small" style="margin:0 0 10px">绑定本班班号后，可同步该班全部作业的题目与完成情况。</p>
         <button class="btn sm" data-act="open-class-detail">绑定班号</button>
       </div>`;
     if (!classNo) return noOj;
@@ -2072,31 +2072,31 @@
         <span class="modal-avatar cd-av">${U.esc(initial)}</span>
         <div class="cd-hd-main">
           <h3 class="cd-title${no ? ' can-copy' : ''}"${no ? ` data-act="copy-link" title="点击复制班级链接"` : ''}>${U.esc(c.name)} · 班级详情</h3>
-          <div class="modal-sub">${no ? `OJ 班号 ${U.esc(no)}` : '未关联 OJ 班号'} · 学生 ${stus.length} 人</div>
+          <div class="modal-sub">${no ? `班号 ${U.esc(no)}` : '未关联班号'} · 学生 ${stus.length} 人</div>
           ${no ? `<div class="cd-hd-link" data-act="copy-link" title="点击复制班级链接"><span class="link cd-link-v">${U.esc(link)}</span><span class="cd-copy-tag">复制</span></div>` : ''}
         </div>
       </div>
       <div class="cd-kpis">
-        <div class="cd-kpi"><b>${stus.length}</b><span>学生人数</span></div>
         <div class="cd-kpi"><b>${no ? hws.length : '—'}</b><span>已同步作业</span></div>
-        <button type="button" class="cd-kpi cd-kpi-btn" data-act="${no ? 'oj-sync' : 'cd-bind-open'}"${no ? ` data-id="${U.esc(no)}"` : ''} ${V.ojBusy ? 'disabled' : ''} title="${no ? '点击重新拉取：同步 OJ 学生名单与作业目录' : '未关联 OJ 班号，点击绑定'}">
-          <b class="${synced && !V.ojBusy ? '' : 'cd-kpi-off'}">${V.ojBusy ? '拉取中…' : (synced ? U.esc(synced) : (no ? '未同步' : '—'))}</b>
-          <span>名单同步</span>
-          <em class="cd-kpi-tap">${V.ojBusy ? '请稍候' : (no ? '点击重新拉取' : '点击绑定班号')}</em>
+        <button type="button" class="cd-kpi cd-kpi-btn" data-act="${no ? 'oj-sync' : 'cd-bind-open'}"${no ? ` data-id="${U.esc(no)}"` : ''} ${V.ojBusy ? 'disabled' : ''} title="${no ? '点击重新拉取：同步学生名单与作业目录' : '未关联班号，点击绑定'}">
+          <b>${stus.length} 人</b>
+          <em class="cd-kpi-tap">${V.ojBusy ? '拉取中…' : (no ? (synced ? U.esc(synced) : '未同步') : '未关联班号')}</em>
         </button>
       </div>
       ${V.ojMsg ? `<div class="banner cd-banner${/(失败|需要|请先)/.test(V.ojMsg) ? '' : ' info'}">${U.esc(V.ojMsg)}</div>` : ''}
       ${no && diffs ? `<div class="cd-diffs-row"><button class="btn amber sm" data-act="oj-diffs" data-id="${U.esc(no)}">姓名差异 ${diffs}</button></div>` : ''}
       ${shInfo ? `<div class="cd-card cd-share-card">
-        <div class="cd-card-hd"><span class="cd-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS.share}</svg></span><b>共享盘</b><span class="badge ${shInfo.stored && !shInfo.dirty ? 'present' : (shInfo.lastError ? 'absent' : '')}">${shInfo.stored ? (shInfo.lastError ? '存入失败' : (shInfo.dirty ? '有未存入的修改' : '已存入')) : '未存入'}</span></div>
-        <div class="cd-card-bd">
+        <div class="cd-share-main">
+          <button type="button" class="cd-ico cd-ico-btn" data-act="open-shared" title="打开共享班级" aria-label="打开共享班级"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SET_ICONS.share}</svg></button>
+          <b>共享盘</b>
+          <span class="badge ${shInfo.stored && !shInfo.dirty && !shInfo.lastError ? 'present' : (shInfo.lastError ? 'absent' : '')}">${shInfo.stored ? (shInfo.lastError ? '存入失败' : (shInfo.dirty ? '有未存入' : '已存入')) : '未存入'}</span>
+          <button type="button" class="btn cd-share-btn" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存云盘'}</button>
+        </div>
+        <div class="cd-share-desc">
           ${shInfo.lastError ? `<div class="banner cd-banner">${U.esc(shInfo.lastError)}</div>` : ''}
           <p class="cd-desc">${shInfo.stored
-            ? `上次存入 ${U.esc(shortTime(shInfo.savedAt))}${shInfo.dirty ? ' · 之后本机数据有修改，需再次存入才会同步给其他老师' : ' · 其他老师可在「共享班级」只读查看本班签到表'}${shInfo.file ? `<br><span class="cd-share-file">文件：${U.esc(shInfo.file)}</span>` : ''}`
-            : '存入后其他老师可在「共享班级」只读查看本班签到表（学生档案与出勤记录）；本机数据仍保存在自己手机。'}</p>
-          <div class="cd-acts">
-            <button type="button" class="btn cd-sync-btn" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存入共享盘'}</button>
-          </div>
+            ? `上次存入 ${U.esc(shortTime(shInfo.savedAt))}${shInfo.dirty ? ' · 之后本机数据有修改，需再次存云盘才会同步给其他老师' : ' · 其他老师可在「共享班级」只读查看本班签到表'}${shInfo.file ? `<br><span class="cd-share-file">文件：${U.esc(shInfo.file)}</span>` : ''}`
+            : '存云盘后，其他老师可在「共享班级」只读查看本班签到表（学生档案与出勤记录）；本机数据仍保存在自己手机。'}</p>
         </div>
       </div>` : ''}
       <div class="cd-card cd-logs-card">
@@ -2115,15 +2115,15 @@
       </div>`,
     m => { m.querySelectorAll('[data-act]').forEach(el => el.onclick = e => { e.stopPropagation(); if (VIEW_ACT) VIEW_ACT(el); }); });
   }
-  /* 拉取等异步操作完成后若班级详情弹窗开着，就地刷新数据 */
+  /* 拉取 / 自动同步等异步操作完成后若班级详情弹窗开着，就地刷新数据 */
   function refreshClassDetail() { if (document.querySelector('.modal [data-act="oj-sync"], .modal [data-act="cd-bind-open"]')) openClassDetail(); }
 
-  /* 未绑定 OJ 班号时：点「名单同步」信息卡弹出绑定弹窗（原 OJ 同步卡已并入） */
+  /* 未绑定班号时：点人数信息卡弹出绑定弹窗 */
   function openClassBindDialog() {
     const c = DB.activeClass(); if (!c) return;
-    U.modal(`<h3>绑定 OJ 班级号</h3>
+    U.modal(`<h3>绑定班号</h3>
       <p class="muted small">绑定班号后可拉取本班学生名单、作业与完成情况，供统计页使用；绑定会自动关联当前班级「${U.esc(c.name || '班级')}」。</p>
-      <label class="label" for="cd-oj-no">OJ 班级号（纯数字）</label>
+      <label class="label" for="cd-oj-no">班号（纯数字）</label>
       <input class="input" id="cd-oj-no" inputmode="numeric" placeholder="例如：306">
       <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn" data-bind-ok ${V.ojBusy ? 'disabled' : ''}>${V.ojBusy ? '拉取中…' : '绑定并拉取数据'}</button></div>`, m => {
       m.querySelector('[data-no]').onclick = () => { U.closeModal(); openClassDetail(); };
@@ -2158,7 +2158,7 @@
     U.modal(`<h3>删除班级</h3>
       <p class="muted">确定删除「${U.esc(c.name)}」？将连带删除：学生 ${stus.length} 人、签到课次 ${sess.length} 次（含签到与表现记录）${bindId ? `、OJ 绑定与作业快照 ${hws.length} 项` : ''}。该操作不可恢复，重要数据请先在设置页导出备份。</p>
       ${bindId ? `<div class="cd-del-unbind">
-        <p class="cd-desc">只想解除 OJ 班号 ${U.esc(bindId)} 的绑定？点「解除绑定」只移除 OJ 关联，已拉取的本机学生、作业与排行榜快照都会保留，班级不会被删除。</p>
+        <p class="cd-desc">只想解除班号 ${U.esc(bindId)} 的绑定？点「解除绑定」只移除 OJ 关联，已拉取的本机学生、作业与排行榜快照都会保留，班级不会被删除。</p>
         <button type="button" class="btn danger block" data-unbind>解除绑定（保留本机数据）</button>
       </div>` : ''}
       <div class="modal-foot"><button class="btn secondary" data-no>取消</button><button class="btn danger" data-yes>确认删除</button></div>`, m => {
@@ -2479,7 +2479,7 @@
         </div>
         ${c ? `<div class="srow">
           <div class="srow-main"><div class="srow-t">存入当前班级</div><div class="srow-s">${U.esc(c.name || '班级')}${shInfo ? (shInfo.stored ? ` · 上次存入 ${U.esc(shortTime(shInfo.savedAt))}${shInfo.dirty ? ' · 有未存入的修改' : ''}` : ' · 尚未存入') : ''}${shInfo && shInfo.lastError ? ` · 上次失败：${U.esc(shInfo.lastError)}` : ''}</div></div>
-          <button class="btn secondary sm" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存入共享盘'}</button>
+          <button class="btn secondary sm" data-act="share-store" data-id="${U.esc(c.id)}" ${V.shareBusy ? 'disabled' : ''}>${V.shareBusy ? '存入中…' : '存云盘'}</button>
         </div>` : ''}
         <div class="srow">
           <div class="srow-main"><div class="srow-t">待存入班级</div><div class="srow-s">${U.esc(pendingDesc)}</div></div>
@@ -2520,14 +2520,14 @@
       <div id="updater-body"></div>
       <details class="set-fold" id="about-fold">
         <summary><span>关于</span><small>版本形态 · 数据说明</small><i class="chev"></i></summary>
-        <p class="set-hint" style="margin-top:4px">云屿签到 v${ver} · 单机版 + OJ 班级号联动。<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>
+        <p class="set-hint" style="margin-top:4px">云屿签到 v${ver} · 单机版 + OJ 联动。<br>数据保存在本机 IndexedDB，不依赖后台服务器，不修改 OJ 网站数据。</p>
       </details>`)}
     </div>`;
   }
 
   async function syncClassFromHome(classRec) {
     const c = classRec || DB.activeClass();
-    if (!c || !c.ojClassNo) { U.toast('该班级没有填写 OJ 班号'); return; }
+    if (!c || !c.ojClassNo) { U.toast('该班级没有填写班号'); return; }
     if (!OJ.isNative()) {
       V.homeMsg = '当前是浏览器预览，实际拉取名单需在 APK 内登录 OJ 后进行；这里可查看本机已有学生。';
       render(); return;
@@ -2545,7 +2545,7 @@
     } catch (e) {
       if (e.code === 'NEED_LOGIN') {
         needLogin = true;
-        V.homeMsg = `首次从 OJ 拉取需完成一次验证：已打开登录页（默认账号 ${S.settings.ojDefaultAccount || 'novice'} 已预填），完成后返回点「重新拉取」。`;
+        V.homeMsg = `首次从 OJ 拉取需完成一次验证：已打开登录页（默认账号 ${S.settings.ojDefaultAccount || 'novice'} 已预填），完成后返回重试拉取。`;
       } else V.homeMsg = '拉取名单失败：' + e.message;
     } finally { V.ojBusy = false; render(); }
     if (needLogin) { try { await OJ.openLogin(); } catch (_) {} }
@@ -2577,7 +2577,7 @@
     const s = c || {};
     const isNew = !c;
     U.modal(`<h3>${isNew ? '创建班级' : '编辑班级'}</h3>
-      <label class="label">OJ 班级号 *</label>
+      <label class="label">班号 *</label>
       <input class="input" id="c-oj" inputmode="numeric" placeholder="输入数字班号，例如 306" value="${U.esc(s.ojClassNo || '')}">
       <p class="muted small" style="margin:6px 0 0">保存后用默认账号 ${U.esc(S.settings.ojDefaultAccount || 'novice')} 自动拉取学生账号和姓名；首次需完成一次 OJ 验证，之后无需再登录。</p>
       ${isNew ? `<div class="pick-box">
@@ -2675,7 +2675,7 @@
         }));
         S.ui.activeClassId = rec.id; S.ui.ojClassNo = no; await DB.saveUi();
         V.homeMsg = ''; V.ojMsg = ''; V.sub = null; V.tab = 'home'; V.hwSel = ''; V.statsMsg = '';
-        DB.log(isNew ? '新建班级' : '编辑班级', `${rec.name}（OJ 班号 ${no}）`);
+        DB.log(isNew ? '新建班级' : '编辑班级', `${rec.name}（班号 ${no}）`);
         U.closeModal(); U.toast('班级已保存'); render();
         if (isNew || !s.lastPulled) await syncClassFromHome(rec);
       };
@@ -2773,6 +2773,7 @@
         }
       }
     } finally { V.autoSyncing = false; }
+    if (acted) { try { refreshClassDetail(); } catch (_) {} }
     if (!acted && !gateReason) return { skipped: 'idle', added: 0, refreshed: 0, failed: 0, total: 0 };
     const stamp = shortTime(Date.now()) || '刚刚';
     if (gateReason) {
@@ -2836,7 +2837,7 @@
       else if (a === 'pick-oj-class') classForm(null, { autoLoad: true });
       else if (a === 'pull-class') {
         const c = DB.activeClass(); if (!c) return;
-        U.confirm('重新拉取学生名单', `将按 OJ 班级 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
+        U.confirm('拉取学生名单', `将按班号 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
       }
       else if (a === 'open-students') { pushNav(); V.sub = 'students'; V.stuQ = ''; render(); }
       else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.correctSid = ''; V.filter = 'all'; V.q = ''; render(); }
@@ -3065,6 +3066,7 @@
       else if (a === 'att-profiles') { openProfilesSummary(); }
       else if (a === 'open-shared') {
         if (!sharedCfgReady()) { U.toast('未配置共享盘凭证'); return; }
+        U.closeModal();
         pushNav();
         V.sub = 'shared-list'; V.sharedMsg = ''; V.sharedMsgOk = true; V.sharedBusy = false;
         render();
@@ -3098,7 +3100,7 @@
       else if (a === 'hw-sync' || a === 'hw-sync-one') {
         const c = DB.activeClass();
         const no = c && c.ojClassNo ? String(c.ojClassNo) : '';
-        if (!no) { U.toast('请先绑定 OJ 班号'); return; }
+        if (!no) { U.toast('请先绑定班号'); return; }
         if (!OJ.isNative()) { V.statsMsg = '当前是浏览器预览，实际同步作业与完成情况需在 APK 内进行。'; V.statsMsgOk = false; render(); return; }
         const report = OJ.homeworkReport(no, c.id, V.hwSel);
         if (a === 'hw-sync-one') {

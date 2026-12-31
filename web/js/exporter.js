@@ -465,7 +465,7 @@ window.EX = (() => {
   async function matrixShotWide(classId) {
     const c = DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass());
     const classNo = c ? String(c.ojClassNo || '') : '';
-    if (!classNo) throw new Error('请先关联 OJ 班号');
+    if (!classNo) throw new Error('请先关联班号');
     if (!window.OJ || typeof window.OJ.homeworkReport !== 'function') throw new Error('统计模块未就绪');
     const report = window.OJ.homeworkReport(classNo, c.id, '');
     const hws = report.homeworks.filter(h => h.hasSnapshot);
@@ -593,7 +593,7 @@ window.EX = (() => {
     if (opts && opts.landscape) return matrixShotWide(classId);
     const c = DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass());
     const classNo = c ? String(c.ojClassNo || '') : '';
-    if (!classNo) throw new Error('请先关联 OJ 班号');
+    if (!classNo) throw new Error('请先关联班号');
     if (!window.OJ || typeof window.OJ.homeworkReport !== 'function') throw new Error('统计模块未就绪');
     const report = window.OJ.homeworkReport(classNo, c.id, '');
     const hws = report.homeworks.filter(h => h.hasSnapshot);
@@ -911,7 +911,7 @@ window.EX = (() => {
   /* ---------- 单次作业截图：题号/标题、各题通过情况、学生三态做题明细（保存相册 + 唤起微信） ---------- */
   async function homeworkShot(classId, hwId) {
     const c = DB.state.classes.find(x => x.id === classId) || DB.activeClass();
-    if (!c || !c.ojClassNo) throw new Error('当前班级尚未关联 OJ 班号');
+    if (!c || !c.ojClassNo) throw new Error('当前班级尚未关联班号');
     const report = OJ.homeworkReport(String(c.ojClassNo), c.id, String(hwId));
     const h = report.homeworks.find(x => x.hwId === String(hwId)) || report.selected;
     if (!h || !h.hasSnapshot) throw new Error('该次作业尚未同步，暂无可截图的数据');
@@ -1058,7 +1058,7 @@ window.EX = (() => {
   /* ---------- 单个学生各次作业完成情况截图（做题详情点姓名弹窗，保存相册 + 唤起微信） ---------- */
   async function studentHwShot(classId, studentId) {
     const c = DB.state.classes.find(x => x.id === classId) || (DB.activeClass && DB.activeClass());
-    if (!c || !c.ojClassNo) throw new Error('当前班级尚未关联 OJ 班号');
+    if (!c || !c.ojClassNo) throw new Error('当前班级尚未关联班号');
     if (!window.OJ || typeof window.OJ.homeworkReport !== 'function') throw new Error('统计模块未就绪');
     const report = window.OJ.homeworkReport(String(c.ojClassNo), c.id, '');
     const x = report.overall.find(o => o.student.id === studentId);
