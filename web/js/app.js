@@ -6,7 +6,8 @@
     autoSyncing: false,
     detailCompact: (() => { try { return localStorage.getItem('signin_detail_compact') === '1'; } catch (_) { return false; } })(),
     landscape: false, landscapeNative: false, reader: null, readerFont: 14,
-    sharedFile: '', sharedMsg: '', sharedMsgOk: true, sharedBusy: false, shareBusy: false };
+    sharedFile: '', sharedMsg: '', sharedMsgOk: true, sharedBusy: false, shareBusy: false,
+    correctSid: '' };
   const PRESET_TAGS = ['积极发言', '认真听讲', '完成练习', '走神', '纪律提醒', '未完成练习', '帮助同学', '表现突出'];
   const $ = sel => document.querySelector(sel);
   let draftPromise = null;
@@ -17,7 +18,7 @@
    * 返回时原样恢复，避免从设置页「打开」共享盘后返回却落到设置页顶部。 */
   const NAV_STACK = [];
   function navSnapshot() {
-    return { tab: V.tab, sub: V.sub, sid: V.sid, sharedFile: V.sharedFile,
+    return { tab: V.tab, sub: V.sub, sid: V.sid, sharedFile: V.sharedFile, correctSid: V.correctSid,
       filter: V.filter, q: V.q, stuQ: V.stuQ, statsTab: V.statsTab, hwSel: V.hwSel,
       y: window.scrollY || window.pageYOffset || 0 };
   }
@@ -29,6 +30,7 @@
   function restoreNav(snap) {
     if (!snap) return false;
     Object.assign(V, { tab: snap.tab, sub: snap.sub, sid: snap.sid, sharedFile: snap.sharedFile,
+      correctSid: snap.correctSid || '',
       filter: snap.filter, q: snap.q, stuQ: snap.stuQ, statsTab: snap.statsTab, hwSel: snap.hwSel });
     render();
     const y = Math.max(0, Number(snap.y) || 0);
@@ -40,7 +42,7 @@
     const snap = NAV_STACK.length ? NAV_STACK.pop() : null;
     if (snap && snap.tab === V.tab && (!targetSub || snap.sub === targetSub)) return restoreNav(snap);
     if (snap) NAV_STACK.push(snap);
-    V.sub = targetSub || null; V.sid = null; render(); window.scrollTo(0, 0);
+    V.sub = targetSub || null; V.sid = null; V.correctSid = ''; render(); window.scrollTo(0, 0);
     return true;
   }
   /* 点版本角标检查更新：发现新版本时把更新条幅滚到可视区，不用手动往上滑 */
@@ -151,7 +153,7 @@
     bar.classList.remove('hidden');
     bar.innerHTML = S.classes.map(c => {
       const active = DB.activeClass() && DB.activeClass().id === c.id;
-      const running = S.sessions.some(s => s.classId === c.id && s.status === 'in_progress');
+      const running = S.sessions.some(s => s.classId === c.id && s.status === 'in_progress' && s.date === U.today());
       return `<button class="chip ${active ? 'active' : ''}" data-act="pick-class" data-id="${c.id}">${U.esc(c.name)}${running ? '<span class="dot"></span>' : ''}</button>`;
     }).join('') + `<button class="chip" data-act="new-class">＋ 班级</button>`;
   }
@@ -236,11 +238,10 @@
       <p class="home-empty-tip">默认使用 OJ 账号 novice，可在「设置」页添加并切换 OJ 账号</p>
     </div>`;
     const stus = DB.classStudents(c.id);
-    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0] || null;
-    /* 一天只点名一次：当天已有记录（即使已完成）时首页直接显示当天记录，不再生成新草稿 */
-    const today = running || findSessionOn(c.id, U.today());
+    /* 一天只点名一次：只认今天已有的记录（进行中或已完成）；过去未完成的旧草稿不阻塞今天，作为只读历史留在最近课次 */
+    const today = findSessionOn(c.id, U.today());
     V.sid = today ? today.id : null;
-    if (today) return `${sessionPanel(today, { embedded: true })}${renderRecentSessions(c, today.id)}`;
+    if (today) return `${sessionPanel(today, { embedded: true })}${renderRecentSessions(c)}`;
     return `${renderDraftSession(c, stus)}${renderRecentSessions(c)}`;
   }
 
@@ -250,23 +251,66 @@
     return list.find(s => s.status === 'in_progress') || list[0] || null;
   }
 
-  function renderRecentSessions(c, excludeId) {
-    const recent = S.sessions.filter(s => s.classId === c.id && s.id !== excludeId).sort((a, b) => (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || ''))).slice(0, 12);
-    if (!recent.length) return '';
-    return `<details class="section-fold" ${recent.length <= 4 ? 'open' : ''}>
-      <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
-      <div class="fold-body student-list">${recent.map(s => {
-        const k = countOf(s.id);
-        return `<div class="stu-row recent-row">
-          <button class="stu-row-main" data-act="open-session" data-id="${s.id}">
-            <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
-            <div class="stu-meta">${s.date} ${U.esc(s.startTime || '')} · 到课 ${k.present + k.late} / ${s.rosterSnapshot.length}</div></div>
-            ${s.status === 'in_progress' ? '<span class="badge late">进行中</span>' : '<span class="badge present">已完成</span>'}
-          </button>
-          <button class="stu-row-del" data-act="del-session" data-id="${s.id}" title="删除该条签到记录" aria-label="删除该条签到记录">删除</button>
-        </div>`;
-      }).join('')}</div>
-    </details>`;
+  /* 历史记录锁定规则：课次日期早于今天即只读（当天可改可删）。
+   * 历史记录不提供删除，误操作需要走「更正模式」显式解锁并留痕；当天误删可从「最近删除」恢复。 */
+  function sessionLocked(s) { return !!s && String(s.date || '') < U.today(); }
+  function correctedCount(sid) {
+    return S.attendance.filter(a => a.sessionId === sid && a.correctedAt).length
+      + S.performance.filter(p => p.sessionId === sid && p.correctedAt).length;
+  }
+  /* 最近删除：保留最近 7 天内、每班最近 5 条（独立 store，不进备份与共享快照） */
+  const TRASH_TTL = 7 * 86400000;
+  function trashList(cid) {
+    return S.trash.filter(x => x.classId === cid && Date.now() - (x.at || 0) <= TRASH_TTL)
+      .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 5);
+  }
+  async function pruneTrash(cid) {
+    const keep = new Set(trashList(cid).map(x => x.id));
+    for (const x of S.trash.filter(t => t.classId === cid && !keep.has(t.id))) await DB.del('trash', x.id);
+  }
+
+  /* 最近课次：已完成课次（含今天）+ 过去未完成的旧草稿（只读）；今天正在点名的草稿不算记录。
+   * 删除入口只在今天的记录行；过去记录只读，不显示删除。 */
+  function renderRecentSessions(c) {
+    const today = U.today();
+    const recent = S.sessions.filter(s => s.classId === c.id && !(s.date === today && s.status === 'in_progress'))
+      .sort((a, b) => (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || ''))).slice(0, 12);
+    const trash = trashList(c.id);
+    if (!recent.length && !trash.length) return '';
+    let html = '';
+    if (recent.length) {
+      html += `<details class="section-fold" ${recent.length <= 4 ? 'open' : ''}>
+        <summary>最近课次 <span class="muted small" style="font-weight:400">${recent.length} 条</span></summary>
+        <div class="fold-body student-list">${recent.map(s => {
+          const k = countOf(s.id);
+          const isToday = s.date === today;
+          const finished = s.status !== 'in_progress';
+          const badge = finished ? `<span class="badge present">${isToday ? '今日已完成' : '已完成'}</span>` : '<span class="badge late">未完成</span>';
+          return `<div class="stu-row recent-row">
+            <button class="stu-row-main" data-act="open-session" data-id="${s.id}">
+              <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(s.course)}</div>
+              <div class="stu-meta">${U.esc(s.date)} ${U.esc(s.startTime || '')} · 到课 ${k.present + k.late} / ${s.rosterSnapshot.length}</div></div>
+              ${badge}
+            </button>
+            ${isToday ? `<button class="stu-row-del" data-act="del-session" data-id="${s.id}" title="删除今天的签到记录（可在最近删除中恢复）" aria-label="删除今天的签到记录">删除</button>` : ''}
+          </div>`;
+        }).join('')}</div>
+      </details>`;
+    }
+    if (trash.length) {
+      html += `<details class="section-fold trash-fold">
+        <summary>最近删除 <span class="muted small" style="font-weight:400">${trash.length} 条 · 7 天内可恢复</span></summary>
+        <div class="fold-body student-list">${trash.map(t => `<div class="stu-row recent-row">
+            <div class="stu-row-main">
+              <div class="grow"><div class="stu-name" style="font-size:14px">${U.esc(t.course || '')}</div>
+              <div class="stu-meta">${U.esc(t.date || '')} · ${U.esc(shortTime(t.at))} 删除</div></div>
+              <span class="badge late">已删除</span>
+            </div>
+            <button class="stu-row-restore" data-act="trash-restore" data-id="${t.id}" title="恢复这条签到记录" aria-label="恢复这条签到记录">恢复</button>
+          </div>`).join('')}</div>
+      </details>`;
+    }
+    return html;
   }
 
   /* ---------- 点名页筛选：上方 4 个统计格即筛选入口（点击筛选，再点取消） ---------- */
@@ -348,7 +392,6 @@
         ${rows.length ? rows.map(st => studentCard(st, { status: 'unmarked' })).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
       <div class="sign-foot">
-        <button type="button" class="foot-btn shot-btn" disabled title="先记到课或全选后再截图">截图</button>
         <button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>
       </div>
       <details class="course-fold">
@@ -371,7 +414,7 @@
     if (!c) return null;
     const stus = DB.classStudents(c.id);
     if (!stus.length) { U.toast('请先拉取或添加学生'); return null; }
-    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress').sort((a, b) => b.startedAt - a.startedAt)[0];
+    const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress' && s.date === U.today()).sort((a, b) => b.startedAt - a.startedAt)[0];
     if (running) { V.sid = running.id; return running.id; }
     const date = ($('#ss-date') && $('#ss-date').value) || U.today();
     const existing = findSessionOn(c.id, date);
@@ -405,17 +448,41 @@
     return k;
   }
 
-  /* ---------- 删除签到记录 / 签到情况截图 ---------- */
+  /* ---------- 删除签到记录 / 签到情况截图 ----------
+   * 只允许删除今天的记录：删除前把「课次 + 签到 + 表现」整包放进 trash（最近删除，7 天内可恢复）；
+   * 历史记录（日期早于今天）只读，不可删除，需要修改走「更正模式」。 */
   async function deleteSession(sid) {
     const s = DB.sessionOf(sid);
     if (!s) return null;
+    if (sessionLocked(s)) { U.toast('历史记录只读，不可删除'); return null; }
     const att = S.attendance.filter(a => a.sessionId === sid);
     const perf = S.performance.filter(p => p.sessionId === sid);
+    const entry = {
+      id: U.uid('tr'), classId: s.classId, sessionId: sid, at: Date.now(), date: s.date, course: s.course,
+      session: JSON.parse(JSON.stringify(s)),
+      attendance: att.map(a => JSON.parse(JSON.stringify(a))),
+      performance: perf.map(p => JSON.parse(JSON.stringify(p)))
+    };
     for (const a of att) await DB.del('attendance', a.key);
     for (const p of perf) await DB.del('performance', p.key);
     await DB.del('sessions', sid);
-    await DB.log('删除签到记录', `${s.date} ${s.course}（同步删除签到 ${att.length} 条、课堂表现 ${perf.length} 条）`);
+    await DB.put('trash', entry);
+    await pruneTrash(s.classId);
+    await DB.log('删除签到记录', `${s.date} ${s.course}（同步删除签到 ${att.length} 条、课堂表现 ${perf.length} 条；已放入最近删除，7 天内可恢复）`);
     return s;
+  }
+  async function restoreTrash(tid) {
+    const t = S.trash.find(x => x.id === tid);
+    if (!t) return false;
+    if (Date.now() - (t.at || 0) > TRASH_TTL) { await DB.del('trash', tid); U.toast('该记录已超过 7 天，无法恢复'); render(); return false; }
+    if (!t.session || !t.session.id) return false;
+    if (DB.sessionOf(t.session.id) || findSessionOn(t.classId, t.date)) { U.toast('该日期已有签到记录，无法恢复'); return false; }
+    await DB.put('sessions', JSON.parse(JSON.stringify(t.session)));
+    for (const a of (t.attendance || [])) await DB.put('attendance', JSON.parse(JSON.stringify(a)));
+    for (const p of (t.performance || [])) await DB.put('performance', JSON.parse(JSON.stringify(p)));
+    await DB.del('trash', tid);
+    await DB.log('恢复签到记录', `${t.date} ${t.course}（恢复签到 ${(t.attendance || []).length} 条、课堂表现 ${(t.performance || []).length} 条）`);
+    return true;
   }
 
   async function openSessionShot(sid) {
@@ -502,18 +569,38 @@
     if (!s) return '<div class="card empty">课次不存在</div>';
     return sessionPanel(s);
   }
+  /* 底栏按钮两态：未完成只有「完成签到」；完成后只剩「截图」。
+   * 历史记录只读态多一个「更正」入口（长按解锁）；更正模式提供「退出更正」。 */
+  function sessionFootHtml(s, finished, locked) {
+    const sid = s.id;
+    const shot = `<button type="button" class="foot-btn shot-btn" data-act="shot-session" data-id="${sid}" title="截图签到情况">截图</button>`;
+    const correcting = locked && V.correctSid === sid;
+    if (!locked) {
+      if (!finished) return `<div class="sign-foot"><button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button></div>`;
+      return `<div class="sign-foot">${shot}</div>`;
+    }
+    if (correcting) {
+      return `<div class="sign-foot">${shot}${finished ? '' : '<button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>'}<button type="button" class="foot-btn correct-exit-btn" data-act="correct-exit" data-id="${sid}">退出更正</button></div>`;
+    }
+    return `<div class="sign-foot">${shot}<button type="button" class="foot-btn correct-btn" data-act="correct-unlock" data-id="${sid}">更正</button></div>`;
+  }
   function sessionPanel(s) {
     const sid = s.id;
     const c = S.classes.find(x => x.id === s.classId) || { id: s.classId, name: '' };
     const k = countOf(sid);
     const finished = s.status !== 'in_progress';
+    const locked = sessionLocked(s);
+    const correcting = locked && V.correctSid === sid;
+    const corrN = correctedCount(sid);
     const marked = s.rosterSnapshot.length - k.unmarked;
     let baseRows = s.rosterSnapshot.map(id => S.students.find(st => st.id === id)).filter(Boolean);
     if (V.q) baseRows = baseRows.filter(st => (U.stuName(st) + (st.ojAccount || '') + (st.phone || '')).toLowerCase().includes(V.q.toLowerCase()));
     const rows = filterRowsByStat(baseRows, sid);
     const isRecord = V.sub === 'session';
     const hint = isRecord
-      ? '该次签到记录；点卡片看/记表现，「⋯」改签到状态'
+      ? (locked
+        ? (correcting ? '更正模式：点学生卡片可改签到 / 记表现，改动会写入操作日志' : '历史记录只读：点击学生卡片可查看档案与表现；如需修改请点「更正」')
+        : (finished ? '今天的签到记录；点卡片看/记表现，「⋯」改签到状态' : '点卡片记到课 / 再点取消；「⋯」改状态；完成后可记表现'))
       : (finished
         ? '今日签到已完成（一天只记录一次）；点卡片看/记表现，「⋯」改签到状态'
         : '点卡片记到课 / 再点取消；「⋯」改状态；完成后可记表现');
@@ -524,34 +611,35 @@
           <div class="session-course">${U.esc(s.course)}</div>
           <div class="session-sub">${U.esc(s.date)} ${U.esc(s.startTime || '')}${s.endTime ? '–' + U.esc(s.endTime) : ''}${s.teacherName ? ' · ' + U.esc(s.teacherName) : ''}</div>
         </div>
-        <span class="status-pill ${finished ? 'done' : 'live'}">${finished ? '已完成' : '进行中'}</span>
+        <div class="sb-tags">
+          ${locked ? (correcting ? '<span class="ro-tag warn">更正模式</span>' : '<span class="ro-tag">历史 · 只读</span>') : ''}
+          ${corrN ? `<span class="ro-tag corrected" title="历史记录已更正：改动留痕可追溯">已更正 ${corrN} 处</span>` : ''}
+          <span class="status-pill ${finished ? 'done' : 'live'}">${finished ? '已完成' : '进行中'}</span>
+        </div>
       </div>
+      ${correcting ? '<div class="banner correct-banner"><b>更正模式</b> · 修改会留痕并写入操作日志，记录标注「已更正」，退出后恢复只读</div>' : ''}
       ${statFilterHtml(k, V.filter)}
       <div class="progress"><i style="width:${s.rosterSnapshot.length ? Math.round(marked / s.rosterSnapshot.length * 100) : 0}%"></i></div>
       ${filterOnHtml(rows.length)}
-      ${signSearchHtml(finished, sid)}
+      ${signSearchHtml(finished || locked, sid)}
       <p class="sign-hint">${hint}</p>
       <div class="stu-grid">
         ${rows.length ? rows.map(st => {
           const a = DB.attOf(sid, st.id); const stt = a?.status || 'unmarked';
           const note = a?.markType === 'makeup' ? `补签${a.lateMinutes ? ' · 迟到' + a.lateMinutes + '分钟' : ''}`
             : stt === 'leave' ? (a?.leaveType || '') + (a?.leaveReason ? ' · ' + a.leaveReason : '') : '';
-          return studentCard(st, { status: stt, title: note });
+          return studentCard(st, { status: stt, title: note, more: !locked || correcting });
         }).join('') : '<div class="empty" style="grid-column:1/-1">没有符合条件的学生</div>'}
       </div>
-      <div class="sign-foot">
-        <button type="button" class="foot-btn del-btn" data-act="del-session" data-id="${sid}" title="删除本次签到记录" aria-label="删除本次签到记录">删除</button>
-        <button type="button" class="foot-btn shot-btn" data-act="shot-session" data-id="${sid}" title="截图签到情况">截图</button>
-        ${finished
-          ? '<button type="button" class="foot-btn finish-btn is-done" data-act="finish-panel">改签说明</button>'
-          : '<button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>'}
-      </div>
+      ${sessionFootHtml(s, finished, locked)}
     </div>`;
   }
 
   function setStatus(sid, stuid, status, extra = {}) {
     const s = DB.sessionOf(sid);
     if (!s) return;
+    const locked = sessionLocked(s);
+    if (locked && V.correctSid !== sid) { U.toast('历史记录只读，请先解锁「更正」'); return; }
     if (s.status === 'finished' && status === 'unmarked') { U.toast('已完成课次请用具体状态改签'); return; }
     const key = sid + ':' + stuid;
     const prev = DB.attOf(sid, stuid);
@@ -561,10 +649,11 @@
       leaveType: extra.leaveType || '', leaveReason: extra.leaveReason || '',
       recorder: S.settings.teacherName, modifiedAt: Date.now()
     });
+    if (locked) { rec.correctedAt = Date.now(); rec.correctedBy = S.settings.teacherName || ''; }
     if (status === 'unmarked' || status === 'exempt') { rec.status = status; }
     DB.put('attendance', rec);
     const st = S.students.find(x => x.id === stuid);
-    DB.log('修改签到', `${s.course} ${s.date}：${U.stuName(st)} ${U.STATUS[prev?.status || 'unmarked'].label} → ${U.STATUS[status].label}${status === 'late' ? '（补签）' : ''}`);
+    DB.log(locked ? '更正签到' : '修改签到', `${locked ? '【历史更正】' : ''}${s.course} ${s.date}：${U.stuName(st)} ${U.STATUS[prev?.status || 'unmarked'].label} → ${U.STATUS[status].label}${status === 'late' ? '（补签）' : ''}`);
     render();
   }
 
@@ -576,6 +665,7 @@
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
     if (!st || !s) return;
+    if (sessionLocked(s) && V.correctSid !== sid) { U.toast('历史记录只读，请先解锁「更正」'); return; }
     const cur = DB.attOf(sid, stuid)?.status || 'unmarked';
     const opts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') opts.push(['unmarked', '清除为未标记']);
@@ -621,6 +711,8 @@
   }
   function openFinishPanel(sid) {
     const s = DB.sessionOf(sid); const k = countOf(sid);
+    if (!s) return;
+    if (sessionLocked(s) && V.correctSid !== sid) { U.toast('历史记录只读，请先解锁「更正」'); return; }
     if (s.status === 'finished') {
       U.modal(`<h3>课次已完成</h3>
         <p class="muted">到课 ${k.present + k.late}｜请假 ${k.leave}｜旷课 ${k.absent}｜未标记 ${k.unmarked}</p>
@@ -634,14 +726,63 @@
         <span class="stat-pill">未标记 <b>${k.unmarked}</b></span></div>
       ${k.unmarked ? `<p class="muted">还有 ${k.unmarked} 人未标记，完成后保持未标记状态（之后可补签）。</p>`
         : '<p class="muted">全部学生已标记，确认收尾？</p>'}
-      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>确认完成</button></div>`, m => {
+      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn" data-ok>确认完成</button></div>
+      <p class="abandon-row"><button type="button" class="link-btn sm" data-abandon>放弃本次点名</button></p>`, m => {
       m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelector('[data-abandon]').onclick = () => {
+        U.confirm('放弃本次点名', `将清空今天已标记的签到，本次课次会移入「最近删除」（7 天内可恢复）。确定放弃？`, async () => {
+          const gone = await deleteSession(sid);
+          if (!gone) return;
+          if (V.sid === sid) V.sid = null;
+          if (V.sub === 'session') { V.sub = null; V.filter = 'all'; V.q = ''; }
+          U.toast('已放弃本次点名，可在最近删除中恢复');
+          render();
+        }, '放弃本次点名');
+      };
       m.querySelector('[data-ok]').onclick = () => {
         /* 未标记不再弹选项：直接保持未标记，完成后再点卡片或「⋯」补签 */
+        const corr = sessionLocked(s) && V.correctSid === sid;
         s.status = 'finished'; s.finishedAt = Date.now(); s.unmarkedPolicy = k.unmarked ? 'keep' : 'none';
-        DB.put('sessions', s); DB.log('完成点名', `${s.course} ${s.date}，未标记处理：${s.unmarkedPolicy || '无'}`);
+        if (corr) { s.correctedAt = Date.now(); s.correctedBy = S.settings.teacherName || ''; }
+        DB.put('sessions', s); DB.log(corr ? '更正完成点名' : '完成点名', `${s.course} ${s.date}，未标记处理：${s.unmarkedPolicy || '无'}${corr ? '【历史更正】' : ''}`);
         U.closeModal(); U.toast('点名已完成'); render();
       };
+    });
+  }
+  /* 历史记录「更正模式」解锁：弹窗内按住按钮 1.5 秒（防误触），解锁后本次修改全部留痕，退出即恢复只读 */
+  function openCorrectModal(sid) {
+    const s = DB.sessionOf(sid);
+    if (!s) return;
+    U.modal(`<h3>更正历史记录</h3>
+      <p class="muted">${U.esc(s.date)}「${U.esc(s.course)}」是历史记录，默认只读，避免误改档案。进入更正模式后，本次对签到状态与上课表现的修改都会写入操作日志，并在记录上标注「已更正」。</p>
+      <div class="modal-foot"><button class="btn secondary" data-close>取消</button><button class="btn amber hold-btn" data-hold>按住 1.5 秒解锁</button></div>`, m => {
+      const btn = m.querySelector('[data-hold]');
+      let timer = 0;
+      const stop = () => {
+        if (timer) { clearTimeout(timer); timer = 0; }
+        btn.classList.remove('holding');
+        if (btn.textContent !== '已解锁') btn.textContent = '按住 1.5 秒解锁';
+      };
+      const start = e => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (timer || !btn.isConnected) return;
+        btn.classList.add('holding'); btn.textContent = '继续按住…';
+        timer = setTimeout(() => {
+          timer = 0;
+          if (!btn.isConnected) return;
+          btn.textContent = '已解锁';
+          U.closeModal();
+          V.correctSid = sid;
+          U.toast('已进入更正模式，修改会留痕');
+          render();
+        }, 1500);
+      };
+      btn.addEventListener('pointerdown', start);
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointerleave', stop);
+      btn.addEventListener('pointercancel', stop);
+      btn.addEventListener('contextmenu', e => e.preventDefault());
+      m.querySelector('[data-close]').onclick = () => { stop(); U.closeModal(); };
     });
   }
   /* ---------- 学生档案公共块（签到页表现弹窗 / 出勤记录档案弹窗 / 档案汇总共用） ----------
@@ -751,11 +892,14 @@
     if (hasAcc) loadPa(false);
   }
 
-  /* 点学生卡片：查看/记录该学生的上课表现；右上角「⋯」可修改本次点到状态 */
+  /* 点学生卡片：查看/记录该学生的上课表现；右上角「⋯」可修改本次点到状态。
+   * 历史记录（早于今天）默认只读：仅展示档案与已记录的表现；解锁「更正」后才可编辑并留痕。 */
   function openStudentPerf(sid, stuid) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
     if (!st || !s) return;
+    const locked = sessionLocked(s);
+    if (locked && V.correctSid !== sid) { openStudentPerfReadonly(s, st, sid, stuid); return; }
     let curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
     const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
     const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
@@ -808,13 +952,45 @@
         const score = m.querySelector('[data-score]').value.trim();
         const comment = m.querySelector('[data-comment]').value.trim();
         const key = sid + ':' + stuid;
+        const corr = locked && V.correctSid === sid;
         if (score || comment || active.length) {
-          await DB.put('performance', { key, sessionId: sid, studentId: stuid, tags: active, score, comment, updatedAt: Date.now() });
+          const pm = { key, sessionId: sid, studentId: stuid, tags: active, score, comment, updatedAt: Date.now() };
+          if (corr) { pm.correctedAt = Date.now(); pm.correctedBy = S.settings.teacherName || ''; }
+          await DB.put('performance', pm);
         } else if (DB.perfOf(sid, stuid)) {
           await DB.del('performance', key);
         }
-        U.closeModal(); U.toast('课堂表现已保存'); render();
+        if (corr) await DB.log('更正课堂表现', `${s.course} ${s.date}：${U.stuName(st)}【历史更正】`);
+        U.closeModal(); U.toast(corr ? '更正已保存并留痕' : '课堂表现已保存'); render();
       };
+    });
+  }
+  function openStudentPerfReadonly(s, st, sid, stuid) {
+    const curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
+    const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
+    const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
+    const initial = (String(st.name || '').trim() || '学').slice(0, 1);
+    const info = stuPerfInfo(st);
+    const tags = p.tags || [];
+    U.modal(`<div class="perf-head">
+        <span class="perf-avatar">${U.esc(initial)}</span>
+        <div class="perf-title">
+          <h3>${U.stuNameHtml(st)} <span class="perf-sbadge">${U.statusBadge(curStatus)}</span></h3>
+          <div class="perf-meta">${U.esc(s.date)} · ${U.esc(s.course)}${acct ? ' · ' + U.esc(acct) : ''} · 历史只读</div>
+        </div>
+      </div>
+      ${perfInfoHtml(st, info)}
+      <div class="perf-card">
+        <div class="perf-sec-hd"><span class="perf-sec-title">上课表现</span><span class="muted small">${p.correctedAt ? '已更正 · ' + U.esc(shortTime(p.correctedAt)) : '只读'}</span></div>
+        <div class="row wrap perf-tags">${tags.length ? tags.map(t => `<span class="chip active">${U.esc(t)}</span>`).join('') : '<span class="muted small">未记录标签</span>'}</div>
+        <div class="perf-inputs">
+          <div><label class="label">表现分</label><input class="input" data-score disabled value="${U.esc(p.score ?? '')}" placeholder="—"></div>
+          <div><label class="label">评语</label><input class="input" data-comment disabled value="${U.esc(p.comment || '')}" placeholder="—"></div>
+        </div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" data-close>关闭</button></div>`, m => {
+      bindPerfInfo(m, st, info);
+      m.querySelector('[data-close]').onclick = U.closeModal;
     });
   }
 
@@ -995,6 +1171,7 @@
   async function markAllPresent(sid) {
     const s = DB.sessionOf(sid);
     if (!s || s.status !== 'in_progress') return 0;
+    if (sessionLocked(s) && V.correctSid !== sid) return 0;
     let n = 0;
     for (const stuid of s.rosterSnapshot) {
       const prev = DB.attOf(sid, stuid);
@@ -1012,6 +1189,7 @@
   async function unmarkAllPresent(sid) {
     const s = DB.sessionOf(sid);
     if (!s || s.status !== 'in_progress') return 0;
+    if (sessionLocked(s) && V.correctSid !== sid) return 0;
     let n = 0;
     for (const stuid of s.rosterSnapshot) {
       const prev = DB.attOf(sid, stuid);
@@ -1029,7 +1207,7 @@
   async function removeStudent(st) {
     const name = U.stuName(st);
     /* 进行中的课次同步剔除该学生及其本次签到/表现；已完成的课次保留历史记录 */
-    for (const ses of S.sessions.filter(x => x.classId === st.classId && x.status === 'in_progress' && x.rosterSnapshot.includes(st.id))) {
+    for (const ses of S.sessions.filter(x => x.classId === st.classId && x.status === 'in_progress' && x.date === U.today() && x.rosterSnapshot.includes(st.id))) {
       ses.rosterSnapshot = ses.rosterSnapshot.filter(x => x !== st.id);
       await DB.put('sessions', ses);
       const a = DB.attOf(ses.id, st.id); if (a) await DB.del('attendance', a.key);
@@ -2018,6 +2196,7 @@
     }
     for (const x of S.ojClasses.filter(x => x.localClassId === id)) await DB.del('ojClasses', x.id);
     if (S.shareState.some(x => x.classId === id)) await DB.del('shareState', id);
+    for (const x of S.trash.filter(t => t.classId === id)) await DB.del('trash', x.id);
     await DB.del('classes', id);
     if (S.ui.activeClassId === id) {
       const next = S.classes[0];
@@ -2647,7 +2826,7 @@
       else if (a === 'pick-class') {
         /* 再点当前班级 chip：打开班级详情（信息 / 同步记录 / 编辑 / 删除）；点其他 chip 仍是快速切换 */
         if (id && S.ui.activeClassId === id && S.classes.some(x => x.id === id)) { openClassDetail(); return; }
-        S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render();
+        S.ui.activeClassId = id; await DB.saveUi(); V.sub = null; V.sid = null; V.correctSid = ''; V.filter = 'all'; V.q = ''; V.homeMsg = ''; V.statsMsg = ''; V.hwSel = ''; render();
         /* 切到某班且其作业列表超过 10 分钟未查：补查一次（走同一自动同步限频与请求总闸） */
         const cSw = S.classes.find(x => x.id === id);
         const bSw = cSw && cSw.ojClassNo ? S.ojClasses.find(b => b.id === String(cSw.ojClassNo)) : null;
@@ -2660,13 +2839,15 @@
         U.confirm('重新拉取学生名单', `将按 OJ 班级 ${c.ojClassNo || ''} 的最新名单同步本班学生：新增网站新成员，网站已移除的成员同步移除，本机手改的姓名保留。`, () => { syncClassFromHome(c); }, '开始拉取');
       }
       else if (a === 'open-students') { pushNav(); V.sub = 'students'; V.stuQ = ''; render(); }
-      else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.filter = 'all'; V.q = ''; render(); }
+      else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.correctSid = ''; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
         const sid = V.sid || await ensureDraftSession();
         if (!sid) return;
         const s = DB.sessionOf(sid);
         if (!s) return;
         const cur = DB.attOf(sid, id)?.status || 'unmarked';
+        /* 历史记录只读：点卡片只打开只读档案弹窗（不看签到/表现编辑） */
+        if (sessionLocked(s) && V.correctSid !== sid) { openStudentPerf(sid, id); return; }
         /* 点到阶段（进行中）：点卡片选中「到课」，再点取消；其它状态或已完成课次点卡片 → 该学生的上课表现（右上角「⋯」改签到状态） */
         if (s.status === 'in_progress' && cur === 'unmarked') { setStatus(sid, id, 'present', { markType: 'normal' }); return; }
         if (s.status === 'in_progress' && cur === 'present') { setStatus(sid, id, 'unmarked', { markType: 'undo' }); return; }
@@ -2796,13 +2977,25 @@
       else if (a === 'del-session') {
         const s = DB.sessionOf(id);
         if (!s) return;
-        U.confirm('删除签到记录', `确定删除「${s.date} ${s.course}」的签到记录？该次已标记的签到状态与课堂表现会一并删除，且无法恢复。`, async () => {
-          await deleteSession(id);
+        if (sessionLocked(s)) { U.toast('历史记录只读，不可删除'); return; }
+        U.confirm('删除签到记录', `确定删除「${s.date} ${s.course}」的签到记录？该次已标记的签到状态与课堂表现会一并删除，可在「最近课次」底部的「最近删除」中恢复（保留 7 天）。`, async () => {
+          const gone = await deleteSession(id);
+          if (!gone) return;
           if (V.sid === id) V.sid = null;
+          if (V.correctSid === id) V.correctSid = '';
           if (V.sub === 'session') { V.sub = null; V.filter = 'all'; V.q = ''; }
-          U.toast('签到记录已删除');
+          U.toast('签到记录已删除，可在最近删除中恢复');
           render();
         }, '确认删除');
+      }
+      else if (a === 'trash-restore') {
+        if (await restoreTrash(id)) { U.toast('已恢复签到记录'); render(); }
+      }
+      else if (a === 'correct-unlock') { openCorrectModal(id); }
+      else if (a === 'correct-exit') {
+        if (V.correctSid === id) V.correctSid = '';
+        U.toast('已退出更正模式，历史记录恢复只读');
+        render();
       }
       else if (a === 'new-student') studentForm(null);
       else if (a === 'edit-student') studentForm(S.students.find(x => x.id === id));
@@ -3058,7 +3251,7 @@
   function switchTab(tab, dir) {
     if (!TAB_ORDER.includes(tab)) return;
     clearNav();
-    V.tab = tab; V.sub = null; V.q = ''; V.stuQ = '';
+    V.tab = tab; V.sub = null; V.q = ''; V.stuQ = ''; V.correctSid = '';
     render();
     const view = $('#view');
     if (view && dir) {
@@ -3167,5 +3360,5 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && S.settings.teacherName) scheduleAutoSync(800);
   });
-  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, navDepth: () => NAV_STACK.length, clearNav };
+  window.__YS = { DB, V, U, render, OJ, EX, Updater: window.Updater, runAutoSync, sessionLocked, trashList, setStatus, deleteSession, navDepth: () => NAV_STACK.length, clearNav };
 })();

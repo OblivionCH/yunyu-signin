@@ -221,11 +221,11 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return !document.querySelector('.class-head') && document.querySelector('.sign-card .sign-top').textContent.includes('OJ 班号 306') && document.querySelector('.sign-card .sign-top').textContent.includes('4 人') && !!document.querySelector('.sign-card [data-act="pull-class"]') && !document.querySelector('.sign-card [data-act="open-students"]')`), '去掉冗余班级信息卡，人数/班号/重新拉取保留在课堂签到卡，学生档案按钮已删除');
     const grid = await ev(`const g=document.querySelector('.stu-grid'); const card=document.querySelector('.stu-card'); const r=card.getBoundingClientRect(); const cs=getComputedStyle(g); return {cols:cs.gridTemplateColumns.split(' ').length, name:!!card.querySelector('.stu-name'), meta:card.querySelector('.stu-meta').textContent, more:!!card.querySelector('.stu-card-more'), minH:getComputedStyle(card).minHeight, w:Math.round(r.width), h:Math.round(r.height)};`);
     assert(grid.cols === 4 && grid.name && grid.meta.includes('OJ:stu_a') && grid.more && grid.minH === '54px' && grid.w > grid.h, '学生卡片为一行 4 个的横向长方形（宽大于高，高 54px）展示姓名/账号');
-    const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const shot=foot.querySelector('.shot-btn'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), shotText:shot?.textContent.trim(), shotInFoot:!!shot, shotDisabled:shot?.disabled, finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), sameFoot:!!finish.closest('.sign-foot') && finish.closest('.sign-foot')===shot.closest('.sign-foot'), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
+    const layout4 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; const gridEl=card.querySelector('.stu-grid'); const foot=card.querySelector('.sign-foot'); const finish=foot.querySelector('[data-act="finish-panel"]'); const btnTexts=[...card.querySelectorAll('button')].map(b=>b.textContent.trim()); return {cells:cells.map(x=>x.dataset.key+':'+x.querySelector('span').textContent+':'+x.querySelector('b').textContent), filterRow:!!card.querySelector('.filter-row'), actRow:!!card.querySelector('.act-row'), allText:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), finish:finish?.textContent.trim(), footBtns:[...foot.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), finishAfterGrid:!!(gridEl.compareDocumentPosition(finish)&Node.DOCUMENT_POSITION_FOLLOWING), legacy:btnTexts.filter(t=>['一键全到','补签','课堂表现','完成点名'].includes(t))};`);
     assert(layout4.filterRow === false && layout4.actRow === false && layout4.legacy.length === 0, '去掉筛选按钮行与「一键全到/补签/课堂表现/完成点名」整行按钮');
     assert(layout4.cells.join(',') === 'present:已到:0,unmarked:未标记:4,leave:请假:0,absent:旷课:0', '上方 4 个统计格（已到/未标记/请假/旷课）本身即筛选入口');
     assert(layout4.allText === '全选', '搜索框右侧提供「全选」按钮');
-    assert(layout4.finish === '完成签到' && layout4.shotText === '截图' && layout4.shotInFoot && layout4.shotDisabled && layout4.finishAfterGrid && layout4.sameFoot, '「完成签到」按钮在学生卡片下方，与「截图」同一行（未开始时截图禁用）');
+    assert(layout4.finish === '完成签到' && layout4.footBtns.join(',') === '完成签到' && layout4.finishAfterGrid, '未开始时底栏只有一个「完成签到」按钮（在姓名卡片下方），不显示截图/删除');
     await takeShot('home-cards');
     await ev(`const bs=[...document.querySelectorAll('[data-act="tap-student"]')]; bs[0].click(); bs[1].click();`);
     await sleep(350);
@@ -894,8 +894,8 @@ const server = http.createServer((req, res) => {
       return c.id;
     })()`);
     await sleep(180);
-    const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:document.querySelectorAll('.recent-row').length, del:!!document.querySelector('.recent-row [data-act="del-session"]')};`);
-    assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 1 && sess.del, '最近课次列表每条记录带删除按钮');
+    const sess = await ev(`const h=window.__YS.DB.sessionOf('ses_hist_test'); const rows=[...document.querySelectorAll('.recent-row')]; const histRow=rows.find(r=>r.querySelector('.stu-row-main[data-id="ses_hist_test"]')); return {att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, rows:rows.length, histDel:!!(histRow&&histRow.querySelector('[data-act="del-session"]')), todayDel:rows.some(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return !!s&&s.date===window.__YS.U.today()&&!!r.querySelector('[data-act="del-session"]');}), histBadge:histRow?histRow.querySelector('.badge')?.textContent:''};`);
+    assert(sess.att === 3 && sess.perf === 1 && sess.rows >= 2 && !sess.histDel && sess.todayDel && sess.histBadge === '已完成', '最近课次包含今天的记录（带删除）与历史记录（只读无删除）');
     /* 课堂出勤：学生 × 签到日期 出勤统计表 */
     await ev(`document.querySelector('[data-tab="stats"]').click(); return true;`);
     await sleep(150);
@@ -950,10 +950,10 @@ const server = http.createServer((req, res) => {
     await sleep(150);
     await ev(`document.querySelector('.stu-row-main[data-id="ses_hist_test"]').click(); return true;`);
     await sleep(150);
-    const rec = await ev(`const v=document.querySelector('#view'); return {sub:window.__YS.V.sub, hasTop:!!v.querySelector('.sign-top'), hasTitle:v.textContent.includes('课堂签到'), hasShot:!!v.querySelector('[data-act="shot-session"]'), hasDel:!!v.querySelector('[data-act="del-session"]'), exportBtn:!!v.querySelector('[data-act="export-session"]'), exportText:v.textContent.includes('导出本次签到表'), course:v.textContent.includes('历史课次')};`);
+    const rec = await ev(`const v=document.querySelector('#view'); return {sub:window.__YS.V.sub, hasTop:!!v.querySelector('.sign-top'), hasTitle:v.textContent.includes('课堂签到'), hasShot:!!v.querySelector('[data-act="shot-session"]'), hasDel:!!v.querySelector('[data-act="del-session"]'), hasCorrect:!!v.querySelector('.sign-foot [data-act="correct-unlock"]'), roTag:v.querySelector('.ro-tag')?.textContent||'', exportBtn:!!v.querySelector('[data-act="export-session"]'), exportText:v.textContent.includes('导出本次签到表'), course:v.textContent.includes('历史课次')};`);
     await takeShot('record-view');
     assert(rec.sub === 'session' && rec.course && !rec.hasTop && !rec.hasTitle, '签到记录详情：顶部不再显示「课堂签到」行');
-    assert(rec.hasShot && rec.hasDel && !rec.exportBtn && !rec.exportText, '去掉「导出本次签到表（Excel）」按钮及功能，底部改为截图与删除按钮');
+    assert(rec.hasShot && !rec.hasDel && rec.hasCorrect && rec.roTag.includes('历史') && !rec.exportBtn && !rec.exportText, '历史记录详情：去掉导出按钮，底部只有「截图」与「更正」（只读、无删除）');
     await ev(`document.querySelector('.sign-foot').scrollIntoView({block:'end'}); return true;`);
     await takeShot('record-foot');
     await ev(`document.querySelector('[data-act="shot-session"]').click(); return true;`);
@@ -972,29 +972,19 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
     await sleep(100);
 
-    /* 删除记录：取消不删，确认后连同签到与表现一并清除 */
-    await ev(`document.querySelector('#view [data-act="del-session"]').click(); return true;`);
-    await sleep(120);
-    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('删除签到记录') && document.querySelector('.modal').textContent.includes('历史课次')`), '删除签到记录先弹窗确认并说明会删掉该次签到与课堂表现');
-    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
-    await sleep(120);
-    assert(await ev(`return !!window.__YS.DB.sessionOf('ses_hist_test') && window.__YS.V.sub==='session'`), '取消删除保留记录');
-    await ev(`document.querySelector('#view [data-act="del-session"]').click(); return true;`);
-    await sleep(120);
-    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
-    await sleep(250);
-    const afterDel = await ev(`return {s:!!window.__YS.DB.sessionOf('ses_hist_test'), att:window.__YS.DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length, perf:window.__YS.DB.state.performance.filter(p=>p.sessionId==='ses_hist_test').length, sub:window.__YS.V.sub, home:!!document.querySelector('.sign-card')};`);
-    assert(!afterDel.s && afterDel.att === 0 && afterDel.perf === 0 && afterDel.sub === null && afterDel.home, '确认删除后记录、签到与表现一并清除并回到点名首页');
-
-    /* 最近课次列表行内删除 */
-    await ev(`return (async()=>{ const DB=window.__YS.DB; const c=DB.activeClass(); await DB.put('sessions',{ id:'ses_hist_del', classId:c.id, course:'待删课次', date:'2026-12-19', startTime:'09:00', endTime:'', room:'', teacherName:'张明', status:'finished', startedAt:1, finishedAt:2, rosterSnapshot:DB.classStudents(c.id).map(x=>x.id), unmarkedPolicy:'' }); window.__YS.render(); return true; })()`);
+    /* 历史记录只读：没有状态三点、点学生卡片只弹只读档案（不可改签到/表现）、无删除入口 */
+    assert(await ev(`return !document.querySelector('#view [data-act="status-menu"]') && !document.querySelector('#view [data-act="del-session"]') && document.querySelector('.sign-hint').textContent.includes('历史记录只读')`), '历史记录页隐藏状态三点与删除，提示历史记录只读');
+    await ev(`document.querySelector('#view [data-act="tap-student"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal').textContent.includes('历史只读')`, '历史记录点卡片打开只读档案');
+    const roRec = await ev(`const m=document.querySelector('.modal'); return {hasInfo:!!m.querySelector('.perf-info'), tagChips:m.querySelectorAll('.perf-tags .chip.active').length, tagBtns:m.querySelectorAll('[data-tag]').length, scoreDis:m.querySelector('[data-score]')?.disabled, commentVal:m.querySelector('[data-comment]')?.value||'', commentDis:m.querySelector('[data-comment]')?.disabled, ok:!!m.querySelector('[data-ok]'), stOpts:m.querySelectorAll('[data-perf-st]').length, more:!!m.querySelector('[data-perf-status-btn]'), close:m.querySelector('[data-close]')?.textContent.trim(), meta:m.querySelector('.perf-meta')?.textContent||''};`);
+    assert(roRec.hasInfo && roRec.meta.includes('历史只读') && roRec.tagChips === 1 && roRec.tagBtns === 0 && roRec.scoreDis && roRec.commentDis && roRec.commentVal === '' && !roRec.ok && roRec.stOpts === 0 && !roRec.more && roRec.close === '关闭', '历史记录学生卡片只读档案：展示档案与已记录表现（积极发言），无标签按钮/状态修改/保存入口，输入框禁用 ' + JSON.stringify(roRec));
+    await takeShot('record-readonly-profile');
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(100);
+    assert(await ev(`const DB=window.__YS.DB; const att=DB.state.attendance.find(a=>a.sessionId==='ses_hist_test'&&a.studentId===DB.sessionOf('ses_hist_test').rosterSnapshot[0]); return DB.state.attendance.filter(a=>a.sessionId==='ses_hist_test').length===3 && att.status==='present' && !att.correctedAt`), '历史记录只读查看不修改签到与表现数据');
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
     await sleep(150);
-    await ev(`document.querySelector('.recent-row [data-act="del-session"][data-id="ses_hist_del"]').click(); return true;`);
-    await sleep(120);
-    assert(await ev(`return !!document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('待删课次')`), '列表行内删除同样弹窗确认');
-    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
-    await sleep(200);
-    assert(await ev(`return !window.__YS.DB.sessionOf('ses_hist_del') && !document.querySelector('.recent-row [data-id="ses_hist_del"]')`), '列表行内删除移除该条记录');
+    assert(await ev(`const r=[...document.querySelectorAll('.recent-row')].find(x=>x.querySelector('.stu-row-main[data-id="ses_hist_test"]')); return !!r && !r.querySelector('[data-act="del-session"]')`), '返回首页后历史记录行仍不显示删除按钮');
 
     console.log('23. 2.9.0 OJ 多账号凭证（添加 / 切换 / 删除 / 升级迁移）');
     await ev(`return (async()=>{
@@ -1083,7 +1073,7 @@ const server = http.createServer((req, res) => {
     await sleep(180);
     const d0 = await ev(`const card=document.querySelector('.sign-card'); const cells=[...card.querySelectorAll('[data-act="stat-filter"]')]; return {pill:card.querySelector('.status-pill')?.textContent, cells:cells.map(x=>x.dataset.key+':'+x.querySelector('b').textContent), cards:card.querySelectorAll('.stu-card').length, allBtn:card.querySelector('.sign-tools [data-act="all-present"]')?.textContent.trim(), foot:[...card.querySelectorAll('.sign-foot button')].map(b=>({t:b.textContent.trim(), dis:!!b.disabled}))};`);
     assert(d0.pill === '未开始' && d0.cells.join(',') === 'present:0,unmarked:4,leave:0,absent:0' && d0.cards === 4 && d0.allBtn === '全选', '未开始状态：统计格 0/4/0/0，4 张未标记卡片，搜索旁有「全选」');
-    assert(d0.foot.some(b => b.t === '截图' && b.dis) && d0.foot.some(b => b.t === '完成签到' && !b.dis), '未开始时底栏「截图」禁用、「完成签到」可点');
+    assert(d0.foot.some(b => b.t === '完成签到' && !b.dis) && d0.foot.length === 1, '未开始时底栏只有一个可点的「完成签到」按钮（不显示截图/删除）');
     await takeShot('home-redesign-draft');
     await ev(`document.querySelector('.sign-card [data-act="stat-filter"][data-key="absent"]').click(); return true;`);
     await sleep(120);
@@ -1103,10 +1093,9 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_ui_rev'&&s.status==='in_progress') && document.querySelectorAll('.stu-card.present').length===1`, '点学生卡片选中到课并自动建课次');
     assert(await ev(`return [...document.querySelectorAll('.stat-pill')].map(x=>x.dataset.key+':'+x.querySelector('b').textContent).join(',') === 'present:1,unmarked:3,leave:0,absent:0'`), '点学生卡片选中「到课」，上方统计格同步 +1');
-    assert(await ev(`return !!document.querySelector('.sign-foot [data-act="shot-session"]:not([disabled])') && !!document.querySelector('.sign-foot [data-act="del-session"]') && document.querySelector('.sign-foot [data-act="finish-panel"]').textContent.includes('完成签到') && !document.querySelector('.filter-row') && !document.querySelector('.act-row')`), '开始点名后底栏出现可用的截图与删除，「完成签到」在同一行；筛选行/按钮行已不在');
-    const foot24 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), dis:!!b.disabled};});`);
-    assert(foot24.map(b => b.t).join(',') === '删除,截图,完成签到', '底栏三按钮顺序为 删除 / 截图 / 完成签到，文案已精简');
-    assert(foot24.every(b => b.top === foot24[0].top && b.h === 42 && !b.dis) && Math.max(...foot24.map(b=>b.w)) - Math.min(...foot24.map(b=>b.w)) <= 1, '三按钮同一行、等高（42px）且等宽 ' + JSON.stringify(foot24.map(b=>b.w)));
+    assert(await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.length===1 && bs[0].textContent.trim()==='完成签到' && !bs[0].disabled && !document.querySelector('.sign-foot [data-act="shot-session"]') && !document.querySelector('.sign-foot [data-act="del-session"]') && !document.querySelector('.filter-row') && !document.querySelector('.act-row')`), '开始点名（未完成）底栏仍只有「完成签到」一个按钮，无截图/删除；筛选行/按钮行已不在');
+    const foot24 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; const card=document.querySelector('.sign-card').getBoundingClientRect(); return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), dis:!!b.disabled, cardW:Math.round(card.width)};});`);
+    assert(foot24.map(b => b.t).join(',') === '完成签到' && foot24[0].h === 42 && !foot24[0].dis && foot24[0].w >= foot24[0].cardW - 40, '未完成时底栏「完成签到」为通栏等高按钮（42px） ' + JSON.stringify(foot24));
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
     await sleep(180);
     assert(await ev(`return document.querySelectorAll('.stu-card.present').length === 0 && document.querySelector('.stat-pill[data-key="present"] b').textContent === '0'`), '再点已到课卡片取消选中（回到未标记）');
@@ -1154,7 +1143,8 @@ const server = http.createServer((req, res) => {
     await takeShot('finish-confirm');
     await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
     await wait(`document.querySelector('.sign-card.is-finished') && document.querySelector('.status-pill.done')`, '完成签到归档', 60);
-    assert(await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>b.textContent.trim()).join(',') === '删除,截图,改签说明' && new Set(bs.map(b=>Math.round(b.getBoundingClientRect().top))).size === 1 && document.querySelector('.sign-foot .finish-btn').classList.contains('is-done')`), '完成后按钮为 删除 / 截图 / 改签说明，仍在同一行');
+    assert(await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; const r=bs[0]?bs[0].getBoundingClientRect():null; const card=document.querySelector('.sign-card').getBoundingClientRect(); return bs.length===1 && bs[0].textContent.trim()==='截图' && !!r && Math.round(r.height)===42 && r.width>=card.width-40 && !!document.querySelector('.sign-foot [data-act="shot-session"]') && !document.querySelector('.sign-foot [data-act="del-session"]') && !document.querySelector('.sign-foot [data-act="finish-panel"]')`), '完成后底栏只剩「截图」一个按钮（无删除/改签说明），删除入口移到最近课次列表');
+    assert(await ev(`const rows=[...document.querySelectorAll('.recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')&&window.__YS.DB.sessionOf(r.querySelector('.stu-row-main').dataset.id)?.date===window.__YS.U.today()); return !!row && row.querySelector('.badge')?.textContent==='今日已完成' && !!row.querySelector('[data-act="del-session"]')`), '完成签到后下方「最近课次」出现今日记录（标今日已完成，带删除）');
 
     /* 完成后：点学生卡片弹出上课表现，记录后再次点开应回填 */
     await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
@@ -2520,7 +2510,7 @@ const server = http.createServer((req, res) => {
     const sh43a = await ev(`return (async()=>{
       const SH=window.SHARE, DB=window.__YS.DB;
       const cfgOk = SH.configured();
-      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState')}; db.close(); res(o); }; });
+      const dbInfo = await new Promise(res => { const r = indexedDB.open('yunyu_signin_v1'); r.onsuccess = () => { const db=r.result; const o={ver:db.version, hasShared:db.objectStoreNames.contains('sharedClasses'), hasState:db.objectStoreNames.contains('shareState'), hasTrash:db.objectStoreNames.contains('trash')}; db.close(); res(o); }; });
       const env = await SH.crypto.encrypt({ kind:'class', hello:'世界', n:1 });
       const round = await SH.crypto.decrypt(env);
       let tamper='', wrongKey='';
@@ -2533,7 +2523,7 @@ const server = http.createServer((req, res) => {
       return { cfgOk, dbInfo, envKeys:Object.keys(env).sort().join(','), envV:env.v, envAlg:env.alg, ivLen:atob(env.iv).length, ctLen:atob(env.ct).length, round, tamper, wrongKey,
         snapKind:snap.kind, snapStudents:snap.students.map(s=>s.name), snapSessions:snap.sessions.map(s=>s.id), snapAtt:snap.attendance.length,
         snapHasPerf:'performance' in snap, snapTxt:JSON.stringify(snap), fileNow:SH.fileNameFor('cls_t43') }; })()`);
-    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 5 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState, '共享盘已配置；IndexedDB 升级到 v5 并新增 sharedClasses / shareState ' + JSON.stringify(sh43a.dbInfo));
+    assert(sh43a.cfgOk && sh43a.dbInfo.ver === 6 && sh43a.dbInfo.hasShared && sh43a.dbInfo.hasState && sh43a.dbInfo.hasTrash, '共享盘已配置；IndexedDB 升级到 v6 并新增 sharedClasses / shareState / trash ' + JSON.stringify(sh43a.dbInfo));
     assert(sh43a.envKeys === 'alg,ct,iv,v' && sh43a.envV === 1 && sh43a.envAlg === 'A256GCM' && sh43a.ivLen === 12 && sh43a.ctLen > 10 && sh43a.round.hello === '世界' && sh43a.round.n === 1, 'AES-GCM 封套 {v,alg,iv,ct} 加解密往返一致（12 字节随机 IV）');
     assert(sh43a.tamper.includes('DECRYPT') && sh43a.wrongKey === 'DECRYPT', '密文被篡改或密钥不匹配时解密失败并抛出 DECRYPT ' + JSON.stringify({tamper:sh43a.tamper, wrongKey:sh43a.wrongKey}));
     assert(sh43a.snapKind === 'class' && sh43a.snapStudents.join(',') === '学生戊,学生己' && sh43a.snapSessions.join(',') === 'ses_t43a,ses_t43b' && sh43a.snapAtt === 4 && !sh43a.snapHasPerf && !sh43a.snapTxt.includes('秘密评语') && !sh43a.snapTxt.includes('积极发言'), '快照仅含在读学生 + 已结束课次 + 对应签到，不含退学生 / 进行中课次 / 课堂表现 ' + JSON.stringify({stu:sh43a.snapStudents, ses:sh43a.snapSessions, att:sh43a.snapAtt}));
@@ -2874,10 +2864,10 @@ const server = http.createServer((req, res) => {
       S.ui.activeClassId='cls_t45'; await DB.saveUi();
       Y.V.tab='home'; Y.V.sub=null; Y.render(); return true; })()`);
     await sleep(120);
-    const foot45 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), fs:getComputedStyle(b).fontSize};});`);
-    assert(foot45.length === 2 && foot45.map(b=>b.t).join(',') === '截图,完成签到' && foot45.every(b=>b.top===foot45[0].top && b.h===42 && b.fs===foot45[0].fs) && Math.abs(foot45[0].w-foot45[1].w) <= 1,
-      '草稿签到页姓名卡下方「截图 / 完成签到」等宽等高同字号 ' + JSON.stringify(foot45));
-    if (process.env.SHOT) await takeShot('home-foot-equal');
+    const foot45 = await ev(`const bs=[...document.querySelectorAll('.sign-foot .foot-btn')]; const card=document.querySelector('.sign-card').getBoundingClientRect(); return bs.map(b=>{const r=b.getBoundingClientRect(); return {t:b.textContent.trim(), top:Math.round(r.top), h:Math.round(r.height), w:Math.round(r.width), fs:getComputedStyle(b).fontSize, cardW:Math.round(card.width)};});`);
+    assert(foot45.length === 1 && foot45[0].t === '完成签到' && foot45[0].h === 42 && foot45[0].w >= foot45[0].cardW - 40,
+      '草稿签到页姓名卡下方只有一个「完成签到」通栏按钮（42px 高） ' + JSON.stringify(foot45));
+    if (process.env.SHOT) await takeShot('home-foot-single');
     await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state;
       await DB.del('students','stu_t45'); await DB.del('classes','cls_t45');
       S.ui.activeClassId = (window.__prevActive43 && S.classes.some(c=>c.id===window.__prevActive43)) ? window.__prevActive43 : (S.classes[0]?S.classes[0].id:'');
@@ -3071,6 +3061,183 @@ const server = http.createServer((req, res) => {
       return true;
     })()`);
     await sleep(160);
+
+    console.log('49. 签到按钮两态 / 今日记录可删可恢复 / 历史只读与更正模式');
+    await ev(`window.__auditBefore49 = new Set(window.__YS.DB.state.audit.map(x=>x.id)); return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      window.__prevActive49 = S.ui.activeClassId;
+      await DB.put('classes', {id:'cls_t49', name:'按钮测试班', createdAt:Date.now()});
+      await DB.put('students', {id:'st49a', classId:'cls_t49', name:'甲同学', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      await DB.put('students', {id:'st49b', classId:'cls_t49', name:'乙同学', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      await DB.put('students', {id:'st49c', classId:'cls_t49', name:'丙同学', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      S.ui.activeClassId='cls_t49'; await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.render();
+      return true;
+    })()`);
+    await sleep(150);
+    const d49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); return {pill:document.querySelector('.status-pill')?.textContent, foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim())};`);
+    assert(d49.pill === '未开始' && d49.foot.join(',') === '完成签到', '草稿签到页底栏只有「完成签到」 ' + JSON.stringify(d49));
+
+    await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='in_progress')`, '点学生生成进行中课次', 60);
+    const ip49 = await ev(`const sid=window.__YS.DB.state.sessions.find(s=>s.classId==='cls_t49'&&s.status==='in_progress').id; const f=document.querySelector('.sign-card .sign-foot'); return {sid, foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), rows:[...document.querySelectorAll('.recent-row .stu-row-main')].filter(m=>m.dataset.id===sid).length, hasShot:!!document.querySelector('.sign-foot [data-act="shot-session"]'), hasDel:!!document.querySelector('.sign-foot [data-act="del-session"]')};`);
+    assert(ip49.foot.join(',') === '完成签到' && !ip49.hasShot && !ip49.hasDel && ip49.rows === 0, '进行中草稿底栏仍只有「完成签到」，不进最近课次列表 ' + JSON.stringify(ip49));
+
+    await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-abandon]') && document.querySelector('.modal [data-ok]')`, '完成签到确认弹窗（含放弃入口）', 40);
+    const fm49 = await ev(`const m=document.querySelector('.modal'); return {abandon:m.querySelector('[data-abandon]')?.textContent.trim()||'', ok:m.querySelector('[data-ok]')?.textContent.trim()||''};`);
+    assert(fm49.abandon === '放弃本次点名' && fm49.ok === '确认完成', '完成签到确认弹窗提供「放弃本次点名」与「确认完成」 ' + JSON.stringify(fm49));
+    await ev(`document.querySelector('.modal [data-abandon]').click(); return true;`);
+    await wait(`document.querySelector('.modal') && document.querySelector('.modal').textContent.includes('移入「最近删除」') && document.querySelector('.modal [data-yes]')`, '放弃本次点名二次确认', 40);
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`!window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49') && document.querySelector('#toast-root').textContent.includes('已放弃本次点名')`, '确认放弃清空草稿', 60);
+    await sleep(120);
+    const ab49 = await ev(`const S=window.__YS.DB.state; const tr=S.trash.find(t=>t.classId==='cls_t49'); const f=document.querySelector('.sign-card .sign-foot'); const fold=document.querySelector('.trash-fold'); const row=fold&&fold.querySelector('.recent-row'); return {foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), sess:S.sessions.filter(s=>s.classId==='cls_t49').length, attLeft:tr?S.attendance.filter(a=>a.sessionId===tr.sessionId).length:-1, trN:S.trash.filter(t=>t.classId==='cls_t49').length, trAtt:tr?tr.attendance.length:-1, hasSess:tr?!!tr.session:false, trashRows:fold?fold.querySelectorAll('.recent-row').length:0, restoreTxt:row?row.querySelector('[data-act="trash-restore"]')?.textContent.trim():'', trashMeta:row?row.querySelector('.stu-meta')?.textContent:'', recentFold:[...document.querySelectorAll('.section-fold:not(.trash-fold) summary')].some(x=>x.textContent.includes('最近课次'))};`);
+    assert(ab49.foot.join(',') === '完成签到' && ab49.sess === 0 && ab49.attLeft === 0 && ab49.trN === 1 && ab49.trAtt === 1 && ab49.hasSess && ab49.trashRows === 1 && ab49.restoreTxt === '恢复' && ab49.trashMeta.includes('删除') && !ab49.recentFold, '放弃本次点名：草稿移入最近删除（保留签到快照），列表不出现最近课次，底栏回到完成签到 ' + JSON.stringify(ab49));
+
+    await ev(`document.querySelector('.trash-fold [data-act="trash-restore"]').click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='in_progress') && window.__YS.DB.state.trash.filter(t=>t.classId==='cls_t49').length===0`, '从最近删除恢复草稿', 60);
+    await sleep(120);
+    const re49 = await ev(`const S=window.__YS.DB.state; const s=S.sessions.find(s=>s.classId==='cls_t49'); const f=document.querySelector('.sign-card .sign-foot'); return {status:s.status, att:S.attendance.filter(a=>a.sessionId===s.id).map(a=>a.status), foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), trashFold:!!document.querySelector('.trash-fold'), pill:document.querySelector('.status-pill')?.textContent};`);
+    assert(re49.status === 'in_progress' && re49.att.join(',') === 'present' && re49.foot.join(',') === '完成签到' && !re49.trashFold && re49.pill === '进行中', '从最近删除恢复草稿：签到数据回来、回到进行中，底栏仍只有完成签到 ' + JSON.stringify(re49));
+
+    await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-ok]')`, '完成签到确认弹窗', 40);
+    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='finished') && document.querySelector('.sign-card.is-finished')`, '完成签到归档', 60);
+    await sleep(120);
+    const fin49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const todayRow=rows.find(r=>{const m=r.querySelector('.stu-row-main'); const s=m&&window.__YS.DB.sessionOf(m.dataset.id); return s&&s.classId==='cls_t49';}); const btns=[...f.querySelectorAll('.foot-btn')]; return {foot:btns.map(b=>b.textContent.trim()), shot:btns[0]?.dataset.act||'', todayRow:!!todayRow, badge:todayRow?.querySelector('.badge')?.textContent||'', del:todayRow?.querySelector('[data-act="del-session"]')?.textContent.trim()||'', delCount:rows.filter(r=>r.querySelector('[data-act="del-session"]')).length};`);
+    assert(fin49.foot.join(',') === '截图' && fin49.shot === 'shot-session' && fin49.todayRow && fin49.badge === '今日已完成' && fin49.del === '删除' && fin49.delCount === 1, '完成签到后底栏只剩「截图」，最近课次出现今日记录（今日已完成 + 删除） ' + JSON.stringify(fin49));
+    if (process.env.SHOT) { await ev(`window.scrollTo(0, document.body.scrollHeight); return true;`); await sleep(120); await takeShot('home-recent-today'); await ev(`window.scrollTo(0,0); return true;`); await sleep(80); }
+
+    await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row .stu-row-main').click(); return true;`);
+    await wait(`window.__YS.V.sub==='session'`, '打开今日记录', 40);
+    const tr49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const v=document.querySelector('#view'); return {foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), ro:!!v.querySelector('.ro-tag'), del:!!v.querySelector('[data-act="del-session"]'), more:document.querySelectorAll('.stu-card-more').length};`);
+    assert(tr49.foot.join(',') === '截图' && !tr49.ro && !tr49.del && tr49.more === 3, '今日记录详情：无只读标签、底栏仅截图（删除在列表），学生卡片可改签 ' + JSON.stringify(tr49));
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await sleep(150);
+
+    await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row [data-act="del-session"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '删除今日记录确认弹窗', 40);
+    const dlg49 = await ev(`return document.querySelector('.modal').textContent`);
+    assert(dlg49.includes('删除签到记录') && dlg49.includes('最近删除') && dlg49.includes('7 天'), '删除今日记录确认弹窗说明可在最近删除恢复（7 天）');
+    await ev(`document.querySelector('.modal [data-no]').click(); return true;`);
+    await sleep(100);
+    assert(await ev(`return !!window.__YS.DB.state.sessions.find(s=>s.classId==='cls_t49') && window.__YS.DB.state.trash.filter(t=>t.classId==='cls_t49').length===0`), '取消删除保留记录、不写回收站');
+    await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row [data-act="del-session"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '再次删除确认', 40);
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`!window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49') && window.__YS.DB.state.trash.filter(t=>t.classId==='cls_t49').length===1`, '删除今日记录移入最近删除', 60);
+    await sleep(120);
+    const del49 = await ev(`const S=window.__YS.DB.state; const tr=S.trash.find(t=>t.classId==='cls_t49'); const bk=window.__YS.DB.snapshot(); const f=document.querySelector('.sign-card .sign-foot'); return {sess:S.sessions.filter(s=>s.classId==='cls_t49').length, att:S.attendance.filter(a=>a.sessionId===tr.sessionId).length, trN:S.trash.filter(t=>t.classId==='cls_t49').length, trSess:tr.session.status, trAtt:tr.attendance.length, bkHasTrash:Object.prototype.hasOwnProperty.call(bk,'trash'), foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), trashFold:!!document.querySelector('.trash-fold'), restore:!!document.querySelector('.trash-fold [data-act="trash-restore"]')};`);
+    assert(del49.sess === 0 && del49.att === 0 && del49.trN === 1 && del49.trSess === 'finished' && del49.trAtt === 1 && !del49.bkHasTrash && del49.foot.join(',') === '完成签到' && del49.trashFold && del49.restore, '删除今日记录：记录/签到移除、完整快照进入最近删除（备份不含 trash），底栏回到「完成签到」 ' + JSON.stringify(del49));
+    if (process.env.SHOT) { await ev(`window.scrollTo(0, document.body.scrollHeight); return true;`); await sleep(120); await takeShot('home-trash-fold'); await ev(`window.scrollTo(0,0); return true;`); await sleep(80); }
+    await ev(`document.querySelector('.trash-fold [data-act="trash-restore"]').click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t49'&&s.status==='finished') && window.__YS.DB.state.trash.filter(t=>t.classId==='cls_t49').length===0`, '恢复今日记录', 60);
+    await sleep(120);
+    assert(await ev(`const S=window.__YS.DB.state; const s=S.sessions.find(s=>s.classId==='cls_t49'); const row=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')].find(r=>r.querySelector('.stu-row-main')?.dataset.id===s.id); return s.status==='finished' && S.attendance.filter(a=>a.sessionId===s.id).length===1 && !!row && !!row.querySelector('[data-act="del-session"]') && !document.querySelector('.trash-fold') && document.querySelector('.sign-foot .foot-btn')?.textContent.trim()==='截图';`), '从最近删除恢复今日记录：回到已完成状态与列表今日行，底栏恢复「截图」');
+
+    /* 造一条历史记录（早于今天）：默认只读；数据层拦截；更正模式长按解锁并留痕 */
+    const oldDate49 = await ev(`const d=new Date(Date.now()-2*86400000); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');`);
+    await ev(`return (async()=>{ const DB=window.__YS.DB;
+      const h={ id:'ses_t49_old', classId:'cls_t49', course:'历史只读课', date:'${oldDate49}', startTime:'09:00', endTime:'10:00', room:'', teacherName:'张明', status:'finished', startedAt:1, finishedAt:2, rosterSnapshot:['st49a','st49b','st49c'], unmarkedPolicy:'' };
+      await DB.put('sessions', h);
+      await DB.put('attendance', { key:'ses_t49_old:st49a', sessionId:'ses_t49_old', studentId:'st49a', status:'present', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'', leaveReason:'', recorder:'张明', modifiedAt:1 });
+      await DB.put('attendance', { key:'ses_t49_old:st49b', sessionId:'ses_t49_old', studentId:'st49b', status:'leave', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'事假', leaveReason:'家里有事', recorder:'张明', modifiedAt:1 });
+      await DB.put('performance', { key:'ses_t49_old:st49a', sessionId:'ses_t49_old', studentId:'st49a', tags:['积极发言'], score:'92', comment:'不错', updatedAt:1 });
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.render(); return true; })()`);
+    await sleep(150);
+    const list49 = await ev(`const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const hr=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49_old'); const todayRow=rows.find(r=>{const s=window.__YS.DB.sessionOf(r.querySelector('.stu-row-main')?.dataset.id); return s&&s.date===window.__YS.U.today();}); return {locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49_old')), todayLocked:window.__YS.sessionLocked(window.__YS.DB.sessionOf(todayRow.querySelector('.stu-row-main').dataset.id)), histDel:!!hr.querySelector('[data-act="del-session"]'), histBadge:hr.querySelector('.badge')?.textContent, todayDel:!!todayRow.querySelector('[data-act="del-session"]')};`);
+    assert(list49.locked && !list49.todayLocked && !list49.histDel && list49.histBadge === '已完成' && list49.todayDel, '列表只给今日记录删除入口，历史记录只读且无删除 ' + JSON.stringify(list49));
+
+    await ev(`document.querySelector('.section-fold:not(.trash-fold) .recent-row .stu-row-main[data-id="ses_t49_old"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='session' && window.__YS.V.sid==='ses_t49_old'`, '打开历史记录详情', 40);
+    const ro49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const v=document.querySelector('#view'); return {roTag:v.querySelector('.ro-tag')?.textContent||'', foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), del:!!v.querySelector('[data-act="del-session"]'), more:v.querySelectorAll('.stu-card-more').length, hint:v.querySelector('.sign-hint')?.textContent||''};`);
+    assert(ro49.roTag === '历史 · 只读' && ro49.foot.join(',') === '截图,更正' && !ro49.del && ro49.more === 0 && ro49.hint.includes('历史记录只读'), '历史记录详情：标「历史 · 只读」，底栏只有截图与更正，无删除/无状态三点 ' + JSON.stringify(ro49));
+    await takeShot('record-history-readonly');
+    const guard49 = await ev(`return (async()=>{ const Y=window.__YS, DB=Y.DB; const before=JSON.stringify(DB.attOf('ses_t49_old','st49a')); Y.setStatus('ses_t49_old','st49a','leave'); await new Promise(r=>setTimeout(r,80)); const after=JSON.stringify(DB.attOf('ses_t49_old','st49a')); const delRet=await Y.deleteSession('ses_t49_old'); return {same:before===after, toast:document.querySelector('#toast-root').textContent, delRet:delRet===null, still:!!DB.sessionOf('ses_t49_old')}; })()`);
+    assert(guard49.same && guard49.toast.includes('历史记录只读') && guard49.delRet && guard49.still, '数据层同样拦截历史记录：直接改状态被拒绝、删除返回空 ' + JSON.stringify(guard49));
+
+    await ev(`document.querySelector('.sign-foot [data-act="correct-unlock"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-hold]') && document.querySelector('.modal').textContent.includes('更正历史记录')`, '更正确认弹窗（按住解锁）', 40);
+    const hold49a = await ev(`const m=document.querySelector('.modal'); const b=m.querySelector('[data-hold]'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true})); return {txt:b.textContent.trim(), cls:b.className};`);
+    await sleep(300);
+    const hold49b = await ev(`const b=document.querySelector('.modal [data-hold]'); b.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); return {txt:b.textContent.trim(), cls:b.className, still:!!document.querySelector('.modal'), correct:window.__YS.V.correctSid};`);
+    assert(hold49a.txt.includes('继续按住') && hold49a.cls.includes('holding') && hold49b.txt === '按住 1.5 秒解锁' && hold49b.still && !hold49b.correct, '更正解锁需按住 1.5 秒：提前松手不生效并恢复提示 ' + JSON.stringify({a:hold49a.txt, b:hold49b.txt, still:hold49b.still}));
+    await ev(`document.querySelector('.modal [data-hold]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true})); return true;`);
+    await wait(`window.__YS.V.correctSid==='ses_t49_old' && !document.querySelector('.modal') && !!document.querySelector('.correct-banner')`, '按住 1.5 秒进入更正模式', 80);
+    await sleep(100);
+    const corr49 = await ev(`const v=document.querySelector('#view'); const f=document.querySelector('.sign-card .sign-foot'); return {banner:v.querySelector('.correct-banner')?.textContent||'', tag:v.querySelector('.ro-tag.warn')?.textContent||'', foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), more:v.querySelectorAll('.stu-card-more').length, hint:v.querySelector('.sign-hint')?.textContent||''};`);
+    assert(corr49.banner.includes('更正模式') && corr49.banner.includes('留痕') && corr49.tag === '更正模式' && corr49.foot.join(',') === '截图,退出更正' && corr49.more === 3 && corr49.hint.includes('更正模式'), '更正模式：顶部警示条 + 标签「更正模式」+ 底栏「退出更正」，学生卡片恢复可操作 ' + JSON.stringify(corr49));
+    await takeShot('record-correct-mode');
+
+    await ev(`document.querySelector('#view [data-act="status-menu"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-st="late"]')`, '更正模式下状态菜单', 40);
+    await ev(`document.querySelector('.modal [data-st="late"]').click(); return true;`);
+    await wait(`window.__YS.DB.attOf('ses_t49_old','st49a')?.status === 'late' && !!window.__YS.DB.attOf('ses_t49_old','st49a')?.correctedAt`, '更正签到状态（到课→迟到）', 60);
+    await sleep(120);
+    const cAtt49 = await ev(`const a=window.__YS.DB.attOf('ses_t49_old','st49a'); return {st:a.status, at:!!a.correctedAt, by:a.correctedBy||'', teacher:window.__YS.DB.state.settings.teacherName||'', log:window.__YS.DB.state.audit.filter(l=>l.action==='更正签到').map(l=>l.detail), tag:document.querySelector('#view .ro-tag.corrected')?.textContent||''};`);
+    assert(cAtt49.st === 'late' && cAtt49.at && cAtt49.by === cAtt49.teacher && cAtt49.teacher && cAtt49.log.some(d=>d.includes('历史更正') && d.includes('甲同学')) && cAtt49.tag === '已更正 1 处', '更正签到写入 correctedAt/correctedBy 与操作日志「更正签到」，页面标注已更正 1 处 ' + JSON.stringify({st:cAtt49.st, by:cAtt49.by, tag:cAtt49.tag}));
+
+    await ev(`document.querySelector('#view [data-act="tap-student"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag]')`, '更正模式下点卡片可编辑表现', 40);
+    await ev(`const m=document.querySelector('.modal'); const tags=[...m.querySelectorAll('[data-tag]')]; const t=tags.find(b=>b.textContent.trim()==='认真听讲'); if(t) t.click(); m.querySelector('[data-score]').value='96'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.perfOf('ses_t49_old','st49a')?.score === '96' && !!window.__YS.DB.perfOf('ses_t49_old','st49a')?.correctedAt`, '更正课堂表现', 60);
+    await sleep(120);
+    const cPerf49 = await ev(`const p=window.__YS.DB.perfOf('ses_t49_old','st49a'); return {tags:p.tags, score:p.score, at:!!p.correctedAt, log:window.__YS.DB.state.audit.filter(l=>l.action==='更正课堂表现').length, tag:document.querySelector('#view .ro-tag.corrected')?.textContent||''};`);
+    assert(cPerf49.tags.includes('积极发言') && cPerf49.tags.includes('认真听讲') && cPerf49.score === '96' && cPerf49.at && cPerf49.log === 1 && cPerf49.tag === '已更正 2 处', '更正课堂表现写入 correctedAt 与日志，页面累计标注已更正 2 处 ' + JSON.stringify({tags:cPerf49.tags, tag:cPerf49.tag}));
+
+    await ev(`document.querySelector('.sign-foot [data-act="correct-exit"]').click(); return true;`);
+    await wait(`!window.__YS.V.correctSid && !document.querySelector('.correct-banner')`, '退出更正模式', 40);
+    await sleep(100);
+    const exit49 = await ev(`const v=document.querySelector('#view'); const f=document.querySelector('.sign-card .sign-foot'); return {roTag:v.querySelector('.ro-tag')?.textContent||'', corrected:v.querySelector('.ro-tag.corrected')?.textContent||'', foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), more:v.querySelectorAll('.stu-card-more').length, st:window.__YS.DB.attOf('ses_t49_old','st49a').status};`);
+    assert(exit49.roTag === '历史 · 只读' && exit49.corrected === '已更正 2 处' && exit49.foot.join(',') === '截图,更正' && exit49.more === 0 && exit49.st === 'late', '退出更正恢复只读（改动保留并显示已更正 2 处） ' + JSON.stringify(exit49));
+
+    await ev(`document.querySelector('#view [data-act="tap-student"]').click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal').textContent.includes('历史只读')`, '更正后只读档案', 40);
+    const ro49b = await ev(`const m=document.querySelector('.modal'); return {badge:m.querySelector('.perf-sbadge')?.textContent.trim()||'', score:m.querySelector('[data-score]')?.value||'', scoreDis:!!m.querySelector('[data-score]')?.disabled, tags:[...m.querySelectorAll('.perf-tags .chip.active')].map(x=>x.textContent.trim()), noEdit:!m.querySelector('[data-ok]') && !m.querySelector('[data-tag]'), sec:m.querySelector('.perf-sec-hd .muted')?.textContent||''};`);
+    assert(ro49b.badge === '迟到' && ro49b.score === '96' && ro49b.scoreDis && ro49b.tags.includes('认真听讲') && ro49b.noEdit && ro49b.sec.includes('已更正'), '只读档案展示更正后的状态/分数/标签且不可编辑，标注已更正 ' + JSON.stringify(ro49b));
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(100);
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await sleep(150);
+
+    /* 过去未完成的旧草稿：不阻塞今天；作为只读历史列出，不显示删除 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state; const d=new Date(Date.now()-86400000); const y=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+      await DB.put('classes', {id:'cls_t49b', name:'历史测试班', createdAt:Date.now()});
+      await DB.put('students', {id:'st49b1', classId:'cls_t49b', name:'旧草稿同学', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      const x={ id:'ses_t49p', classId:'cls_t49b', course:'昨天草稿课', date:y, startTime:'09:00', endTime:'', room:'', teacherName:'张明', status:'in_progress', startedAt:1, finishedAt:0, rosterSnapshot:['st49b1'], unmarkedPolicy:'' };
+      await DB.put('sessions', x);
+      S.ui.activeClassId='cls_t49b'; await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.render(); return true; })()`);
+    await sleep(150);
+    const pd49 = await ev(`const v=document.querySelector('.sign-card'); const rows=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')]; const row=rows.find(r=>r.querySelector('.stu-row-main')?.dataset.id==='ses_t49p'); return {pill:v.querySelector('.status-pill')?.textContent||'', foot:[...v.querySelectorAll('.sign-foot .foot-btn')].map(b=>b.textContent.trim()), row:!!row, badge:row?.querySelector('.badge')?.textContent||'', del:!!row?.querySelector('[data-act="del-session"]'), locked:window.__YS.sessionLocked(window.__YS.DB.sessionOf('ses_t49p'))};`);
+    assert(pd49.pill === '未开始' && pd49.foot.join(',') === '完成签到' && pd49.row && pd49.badge === '未完成' && !pd49.del && pd49.locked, '昨天的未完成草稿不阻塞今天：首页正常显示未开始草稿，旧草稿在列表标「未完成」只读且无删除 ' + JSON.stringify(pd49));
+    await ev(`document.querySelector('.recent-row .stu-row-main[data-id="ses_t49p"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='session' && window.__YS.V.sid==='ses_t49p'`, '打开过去未完成草稿', 40);
+    const pv49 = await ev(`const f=document.querySelector('.sign-card .sign-foot'); const v=document.querySelector('#view'); return {roTag:v.querySelector('.ro-tag')?.textContent||'', foot:[...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim()), finish:!!f.querySelector('[data-act="finish-panel"]')};`);
+    assert(pv49.roTag === '历史 · 只读' && pv49.foot.join(',') === '截图,更正' && !pv49.finish, '过去的未完成草稿同样只读：底栏只有截图与更正，不提供直接完成签到 ' + JSON.stringify(pv49));
+    await ev(`window.__YS.V.correctSid='ses_t49p'; window.__YS.render(); return true;`);
+    await sleep(100);
+    const pv49b = await ev(`const f=document.querySelector('.sign-card .sign-foot'); return [...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim());`);
+    assert(pv49b.join(',') === '截图,完成签到,退出更正', '更正模式下过去的未完成课次可补做「完成签到」 ' + JSON.stringify(pv49b));
+
+    /* 清理第 49 组数据 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state;
+      const before=window.__auditBefore49||new Set();
+      for (const s of S.students.filter(x=>x.classId==='cls_t49'||x.classId==='cls_t49b')) await DB.del('students', s.id);
+      for (const se of S.sessions.filter(x=>x.classId==='cls_t49'||x.classId==='cls_t49b')) await DB.del('sessions', se.id);
+      for (const a of S.attendance.filter(x=>String(x.sessionId).startsWith('ses_t49')).slice()) await DB.del('attendance', a.key);
+      for (const p of S.performance.filter(x=>String(x.sessionId).startsWith('ses_t49')).slice()) await DB.del('performance', p.key);
+      for (const t of S.trash.filter(x=>x.classId==='cls_t49'||x.classId==='cls_t49b').slice()) await DB.del('trash', t.id);
+      for (const lg of S.audit.filter(x=>!before.has(x.id)).slice()) await DB.del('audit', lg.id);
+      await DB.del('classes','cls_t49'); await DB.del('classes','cls_t49b');
+      S.ui.activeClassId = (window.__prevActive49 && S.classes.some(c=>c.id===window.__prevActive49)) ? window.__prevActive49 : (S.classes[0]?S.classes[0].id:'');
+      const ac=S.classes.find(c=>c.id===S.ui.activeClassId); S.ui.ojClassNo = ac?String(ac.ojClassNo||''):'';
+      await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.V.filter='all'; window.__YS.V.q='';
+      window.__YS.render(); return true; })()`);
+    await sleep(150);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
