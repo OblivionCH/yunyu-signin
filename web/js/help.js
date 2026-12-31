@@ -1,4 +1,4 @@
-/* 使用说明（老师速查手册）：纯离线内容，随 APK 打包；入口在设置页顶部「使用说明」卡。
+/* 使用说明（老师速查手册）：纯离线内容，随 APK 打包；入口在设置页顶部「使用说明」卡（设置从顶栏右上角齿轮进入）。
  * 渲染结果由 app.js 的 render() 在 V.sub === 'help' 时写入 #view；页面内目录按钮走 VIEW_ACT 的 help-jump。 */
 (function () {
   const SECTIONS = [
@@ -116,6 +116,8 @@
       id: 'faq',
       title: '常见问题',
       html: `<div class="help-faq">
+        <p class="help-q">设置在哪里？</p>
+        <p class="help-a">顶栏右上角的齿轮图标；进入子页面时齿轮会变成返回键「‹」，返回后恢复。点齿轮进入设置，再点一次回到点名页。</p>
         <p class="help-q">一天能点两次名吗？</p>
         <p class="help-a">不能。一个班一天只记一次点名；当天想重来可以删除今日记录（进入最近删除，可恢复），历史记录则走「更正」。</p>
         <p class="help-q">为什么历史记录没有删除按钮？</p>
@@ -161,7 +163,7 @@
         <div class="help-toc-grid">${toc}</div>
       </div>
       ${body}
-      <p class="stats-note">使用说明随版本更新${ver ? '，对应 v' + esc(ver) : ''}。入口：设置 → 使用说明。</p>`;
+      <p class="stats-note">使用说明随版本更新${ver ? '，对应 v' + esc(ver) : ''}。入口：顶栏齿轮 → 设置 → 使用说明。</p>`;
   }
 
   window.HELP_PAGE = { render, count: SECTIONS.length, sections: SECTIONS.map(s => s.id) };

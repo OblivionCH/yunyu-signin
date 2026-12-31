@@ -36,8 +36,12 @@ body.setup-mode #app{padding-bottom:0}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand-img{width:36px;height:36px;border-radius:11px;box-shadow:0 3px 10px rgba(37,99,235,.22);flex:none}
 .brand-title{font-size:16.5px;font-weight:700;letter-spacing:.3px;line-height:1.25}
-.brand-sub{font-size:11.5px;color:var(--sub);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}
+.brand-sub{font-size:11.5px;color:var(--sub);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(210px,calc(100vw - 214px))}
+.topbar-actions{display:flex;align-items:center;gap:6px;flex:none}
 .icon-btn{width:36px;height:36px;border-radius:11px;background:var(--card);border:1px solid var(--line);font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center;color:var(--sub);box-shadow:var(--shadow-sm)}
+.icon-btn:active{transform:scale(.95)}
+.icon-btn.active{background:var(--primary-soft);border-color:#cfe0ff;color:var(--primary);box-shadow:none}
+#btn-settings svg{width:20px;height:20px;display:block}
 .class-bar{display:flex;gap:8px;overflow-x:auto;padding:10px 0 11px;scrollbar-width:none}
 .class-bar::-webkit-scrollbar{display:none}
 .chip{flex:0 0 auto;padding:7px 14px;border-radius:999px;background:var(--card);color:var(--sub);font-size:12.5px;border:1px solid var(--line);white-space:nowrap;box-shadow:var(--shadow-sm);transition:background .15s,color .15s,border-color .15s,transform .08s}

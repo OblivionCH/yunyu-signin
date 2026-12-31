@@ -133,6 +133,14 @@
     $('#teacher-line').textContent = [S.settings.teacherName, S.settings.subject].filter(Boolean).join(' · ');
     if (window.Updater && window.Updater.renderBadge) window.Updater.renderBadge();
     $('#btn-back').classList.toggle('hidden', !V.sub);
+    /* 顶栏右侧按钮互斥：顶层显示齿轮（设置），子页面显示返回键 */
+    const gear = $('#btn-settings');
+    if (gear) {
+      const gearOn = !V.sub && V.tab === 'settings';
+      gear.classList.toggle('hidden', !!V.sub);
+      gear.classList.toggle('active', gearOn);
+      gear.setAttribute('aria-current', gearOn ? 'page' : 'false');
+    }
     renderClassBar();
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === V.tab));
     const view = $('#view');
@@ -3364,11 +3372,13 @@
   }
   window.__ysHandleBack = handleBack;
 
-  /* 底栏三个主页面：点击底栏或左右滑动切换。dir：1 进入右侧页（从右滑入），-1 进入左侧页 */
-  const TAB_ORDER = ['home', 'stats', 'settings'];
+  /* 主页面：点名 / 统计在底栏并支持左右滑动；设置从顶栏齿轮进入，不占底栏、不参与滑动。
+   * dir：1 进入右侧页（从右滑入），-1 进入左侧页 */
+  const TAB_ORDER = ['home', 'stats'];
+  const TAB_PAGES = ['home', 'stats', 'settings'];
   let tabSlideTimer = 0;
   function switchTab(tab, dir) {
-    if (!TAB_ORDER.includes(tab)) return;
+    if (!TAB_PAGES.includes(tab)) return;
     clearNav();
     V.tab = tab; V.sub = null; V.q = ''; V.stuQ = ''; V.correctSid = '';
     render();
@@ -3383,7 +3393,7 @@
     if (V.tab === 'stats' && S.settings.ojAutoSync && OJ.isNative()) scheduleStatsSync();
   }
 
-  /* 左右滑动切换主页面：只在三个主页面顶层生效；横向滚动区（班级条/表格/题号条）、
+  /* 左右滑动切换主页面：只在点名 / 统计顶层生效；设置页（不占底栏）与横向滚动区（班级条/表格/题号条）、
    * 输入框、子页面、横屏视图、阅读器、弹窗内不接管；屏幕左右边缘 20px 留给系统返回手势。 */
   const SWIPE_MIN = 56;      // 最小横向位移
   const SWIPE_EDGE = 20;     // 边缘保留
@@ -3402,6 +3412,7 @@
   }
   function swipeBlocked(target) {
     if (!S.settings.teacherName) return true;
+    if (V.tab === 'settings') return true;
     if (V.sub || V.landscape || V.reader) return true;
     const mroot = document.getElementById('modal-root');
     if (mroot && mroot.children.length) return true;
@@ -3436,6 +3447,9 @@
 
   document.addEventListener('click', e => {
     const nav = e.target.closest('.nav-item'); if (nav) { switchTab(nav.dataset.tab); return; }
+    /* 顶栏齿轮：进入设置；已在设置页顶层时再点一次回到点名 */
+    const gear = e.target.closest('#btn-settings');
+    if (gear) { switchTab(V.tab === 'settings' && !V.sub ? 'home' : 'settings'); return; }
     const badge = e.target.closest('#ver-badge, #set-hero-ver');
     if (badge) {
       if (window.Updater) Promise.resolve(window.Updater.check(false)).then(revealUpdateBanner);

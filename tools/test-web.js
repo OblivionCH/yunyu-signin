@@ -110,6 +110,8 @@ const server = http.createServer((req, res) => {
       throw new Error('等待超时: ' + label + ' 状态=' + JSON.stringify(dbg) + ' 错误=' + JSON.stringify(errors));
     };
     await wait('document.querySelector("#su-name")', '首次引导页');
+    /* 测试辅助：打开设置页（齿轮在设置页高亮时再点会切回点名，测试里统一用幂等入口） */
+    await ev(`window.__openSettings = () => { const g=document.querySelector('#btn-settings'); if (g && !g.classList.contains('hidden') && !g.classList.contains('active')) g.click(); return true; };`);
     await ev(`window.__YS.OJ.reqGate.autoGapMs=0; window.__YS.OJ.reqGate.manualGapMs=0; return true;`);
     const takeShot = async (name, land) => {
       if (!process.env.SHOT) return;
@@ -137,7 +139,7 @@ const server = http.createServer((req, res) => {
     assert(tline.includes('张明') && !tline.includes('学期'), '署名写入顶栏且不显示学期');
     assert(await ev(`return !Object.prototype.hasOwnProperty.call(window.__YS.DB.state.settings,'semester')`), '设置中不再写入学期字段');
     assert(await ev(`return document.querySelector('.home-empty') && document.querySelector('#class-bar').classList.contains('hidden') && document.querySelector('#view').textContent.includes('创建班级')`), '首次进入首页为空状态并引导创建班级');
-    assert(await ev(`return document.querySelectorAll('.nav-item').length === 3 && !document.querySelector('[data-tab="students"]') && !document.querySelector('[data-tab="oj"]') && !document.querySelector('[data-tab="export"]') && document.querySelector('.nav-item.active')?.dataset.tab === 'home'`), '学生 / OJ / 导出不再占底栏模块，首页即点名页');
+    assert(await ev(`const items=[...document.querySelectorAll('.nav-item')]; const gear=document.querySelector('#btn-settings'); return items.length === 2 && items.map(b=>b.dataset.tab).join(',') === 'home,stats' && !document.querySelector('[data-tab="students"]') && !document.querySelector('[data-tab="oj"]') && !document.querySelector('[data-tab="export"]') && !document.querySelector('.nav-item[data-tab="settings"]') && items.find(b=>b.classList.contains('active'))?.dataset.tab === 'home' && !!gear && !gear.classList.contains('hidden') && gear.getAttribute('aria-label') === '设置';`), '底栏仅「点名 / 统计」两项，设置入口为顶栏右侧齿轮图标 ');
     assert(await ev(`return window.__YS.V.tab === 'home' && !window.__YS.V.sub`), '填写老师姓名后直接进入点名页');
     assert(await ev(`return window.__YS.DB.state.settings.ojDefaultAccount === 'novice'`), '默认 OJ 账号为 novice');
     assert(await ev(`return !!document.querySelector('.home-empty [data-act="pick-oj-class"]')`), '首页空状态提供「从我的 OJ 班级选择」入口');
@@ -163,7 +165,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.classes.length===1 && window.__YS.DB.state.classes[0].ojClassNo==='306' && window.__YS.DB.state.ojClasses.some(b=>b.id==='306'&&b.localClassId===window.__YS.DB.state.classes[0].id)`), '班号自动绑定 OJ 班级并关联本机班级');
 
     console.log('3. 新增 4 名学生（从设置页进入学生档案，签到卡不再放学生档案按钮）');
-    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await ev(`window.__openSettings();`);
     await sleep(120);
     await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await wait('document.querySelector("#stu-q") && document.querySelector(".page-head").textContent.includes("学生档案")', '学生档案子页');
@@ -452,7 +454,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return window.__YS.DB.state.ojRanks.length===3 && window.__YS.DB.state.ojHomeworks.length===10`), '恢复后 OJ 数据完整');
 
     console.log('15. 应用内检查更新（GitHub 镜像链路）');
-    await ev(`document.querySelector('[data-tab="settings"]').click()`);
+    await ev(`window.__openSettings()`);
     await sleep(150);
     assert(await ev(`return !!document.querySelector('#updater-body')`), '设置页含检查更新面板');
     assert(await ev(`return !document.querySelector('#se-semester') && !document.querySelector('#view').textContent.includes('学期')`), '设置页不再出现学期输入项');
@@ -523,7 +525,7 @@ const server = http.createServer((req, res) => {
     assert(await ev(`return !!document.querySelector('#update-banner .upd-banner')`), '清除旧标记后新版本横幅正常提示');
 
     console.log('16b. 应用内更新下载进度（原生轮询兜底 + 进度条增量更新）');
-    await ev(`document.querySelector('[data-tab="settings"]').click()`);
+    await ev(`window.__openSettings()`);
     await sleep(150);
     await ev(`window.__progCalls=0; window.__mockPct=0; window.__dlArgs=null;
       window.Capacitor={ isNativePlatform:()=>true, Plugins:{ SigninNative:{
@@ -596,7 +598,7 @@ const server = http.createServer((req, res) => {
     assert(/\d{1,2}:\d{2}/.test(kpi17b.txt) && kpi17b.lastSyncAt > kpi17b.now - 60000 && kpi17b.listCheckedAt > kpi17b.now - 60000, '人数卡第二行刷新为同步时间，作业目录时间 listCheckedAt 一并刷新 ' + JSON.stringify(kpi17b));
     await ev(`U.closeModal(); return true;`);
     await sleep(100);
-    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await ev(`window.__openSettings();`);
     await sleep(120);
     await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await sleep(150);
@@ -838,7 +840,7 @@ const server = http.createServer((req, res) => {
     const st20 = await ev(`return {st:window.__YS.Updater.getStatus(), dl:window.__dl.slice(), last:window.__netLog[window.__netLog.length-1], probes:window.__netLog.filter(u=>u.includes('/__mock/')).length}`);
     assert(st20.st.state === 'done' && st20.st.mirror === '好镜像' && st20.dl.includes('yunyu-signin-9.9.9.apk'), '镜像实测后优先走能出数据的好镜像（跳过 403 与卡死镜像）' + ' [status=' + JSON.stringify(st20.st) + ']');
     assert(st20.last.includes('/__mock/good/'), '校验下载最终落到好镜像');
-    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await ev(`window.__openSettings();`);
     await sleep(150);
     assert(await ev(`return document.querySelectorAll('.mirror-item i.bad').length === 2`), '设置页把 403 与卡死镜像标红，好镜像保持正常');
     const iconFiles = ['android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', 'web/img/app-icon.png'];
@@ -850,7 +852,7 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.sign-card [data-act="status-menu"]')?.click();`);
     await sleep(150);
     assert(await ev(`return !!document.querySelector('.modal') && window.__ysHandleBack() === 'handled' && !document.querySelector('.modal') && document.querySelector('#view').textContent.includes('课堂签到')`), '有弹窗时按返回只关闭弹窗，页面不退出');
-    await ev(`document.querySelector('[data-tab="settings"]').click();`);
+    await ev(`window.__openSettings();`);
     await sleep(120);
     await ev(`document.querySelector('#view [data-act="open-students"]').click();`);
     await sleep(150);
@@ -1024,7 +1026,7 @@ const server = http.createServer((req, res) => {
     const mig2 = await ev(`return (async()=>{ window.__ojJar='PHPSESSID=changed_elsewhere'; const a=await window.__YS.OJ.ensureCurrentAccount(); return {n:a.length, ck:a[0].cookies}; })()`);
     assert(mig2.n === 1 && mig2.ck.includes('old_novice'), '已有账号凭证时再次启动不覆盖已保存凭证');
 
-    await ev(`window.__ojJar='PHPSESSID=old_novice; uid=1'; document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await ev(`window.__ojJar='PHPSESSID=old_novice; uid=1'; window.__openSettings(); return true;`);
     await sleep(150);
     const set1 = await ev(`const c=document.querySelector('#oj-acc-card'); return {text:c.textContent, add:!!c.querySelector('[data-act="oj-add-account"]'), rows:[...c.querySelectorAll('.oj-acc-row')].map(x=>({name:x.querySelector('b')?.textContent, active:x.classList.contains('active')})), noSwitchWord:!c.textContent.includes('切换 OJ 账号')};`);
     assert(set1.add && set1.noSwitchWord && set1.rows.length === 1 && set1.rows[0].name === 'novice' && set1.rows[0].active, '设置 · OJ 联动改为账号凭证列表 +「添加账号」（不再是「切换 OJ 账号」）');
@@ -1037,7 +1039,7 @@ const server = http.createServer((req, res) => {
     assert(add1.names.join(',') === 'novice,teacher02' && add1.ck.includes('new_teacher02') && add1.created && add1.jar.includes('new_teacher02'), '添加账号：登录后保存 Cookie 凭证并设为当前账号');
     assert(add1.call && add1.call.prefillUser === 'teacher02' && /\/login$/.test(add1.call.loginUrl || ''), '添加账号打开 OJ 登录页并预填账号名');
 
-    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await ev(`window.__openSettings(); return true;`);
     await sleep(130);
     const set2 = await ev(`return [...document.querySelector('#oj-acc-card').querySelectorAll('.oj-acc-row')].map(x=>({name:x.querySelector('b')?.textContent, active:x.classList.contains('active'), del:!!x.querySelector('.oj-acc-del')}));`);
     assert(set2.length === 2 && set2.find(x => x.name === 'teacher02').active && !set2.find(x => x.name === 'novice').active && set2.every(x => x.del), '设置页列出已保存的多个账号并标记当前账号，每个都可切换/删除');
@@ -1724,7 +1726,7 @@ const server = http.createServer((req, res) => {
       && b35.reqs.length > 0 && b35.reqs.every(u => /[?&]_t=\d+&_r=/.test(u)),
       '点击顶栏版本角标强制联网核对并绕过旧清单缓存，全部清单请求带防缓存参数 ' + JSON.stringify({reqs:b35.reqs.length, cached:b35.cached, msg:b35.status.message}));
     assert(b35.badge && /^v\d+\.\d+\.\d+$/.test(b35.badge) && b35.hasUpdate, '版本角标显示本机版本号，发现新版本时高亮 ' + JSON.stringify({badge:b35.badge, hasUpdate:b35.hasUpdate}));
-    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await ev(`window.__openSettings(); return true;`);
     const s35 = await ev(`return {hero:!!document.querySelector('.set-hero'), heroVer:document.querySelector('#set-hero-ver')?.textContent.trim(),
       groups:document.querySelectorAll('.set-group').length, icons:document.querySelectorAll('.set-card .set-ico svg').length,
       cards:document.querySelectorAll('.set-card').length, updater:!!document.querySelector('#updater-body'),
@@ -2135,16 +2137,12 @@ const server = http.createServer((req, res) => {
       r.left1={tab:V.tab, cls:document.querySelector('#view').className};
       await wait(320);
       r.clsAfter=document.querySelector('#view').className;
-      // 2) 再左滑 统计 -> 设置；设置页继续左滑不动
-      await swipe(-140,0);
-      r.left2={tab:V.tab, cls:document.querySelector('#view').className};
+      // 2) 已在最后一页（统计）继续左滑不动作
       await swipe(-140,0);
       r.leftEnd=V.tab;
-      // 3) 右滑 设置 -> 统计 -> 首页；首页继续右滑不动
+      // 3) 右滑 统计 -> 首页（带左滑入动画）；首页继续右滑不动作
       await swipe(140,0);
-      r.right1=V.tab;
-      await swipe(140,0);
-      r.right2={tab:V.tab, cls:document.querySelector('#view').className};
+      r.right1={tab:V.tab, cls:document.querySelector('#view').className};
       await swipe(140,0);
       r.rightEnd=V.tab;
       // 4) 竖向为主 / 位移过短 不切换
@@ -2158,10 +2156,13 @@ const server = http.createServer((req, res) => {
       V.sub='students'; window.__YS.render(); await wait(300);
       await swipe(-140,0); r.sub={tab:V.tab, sub:V.sub};
       V.sub=null; window.__YS.render(); await wait(300);
-      // 7) 设置页输入框上起手不切换（设置页右滑本应回统计）
-      document.querySelector('.nav-item[data-tab="settings"]').click(); await wait(300);
+      // 7) 设置页不参与滑动（从顶栏齿轮进入）：左右滑都不切换；再点齿轮回到点名
+      window.__openSettings(); await wait(300);
+      r.gearEnter=V.tab;
+      await swipe(-140,0); await swipe(140,0); r.gearSwipe=V.tab;
       const inp=document.querySelector('#se-name');
       r.input={from:V.tab, hasInput:!!inp}; await swipe(140,0,inp); r.input.after=V.tab;
+      document.querySelector('#btn-settings').click(); await wait(300); r.gearToggle=V.tab;
       // 8) 弹窗打开时不切换
       window.__YS.U.confirm('测试','滑动不应穿透',()=>{}); await wait(320);
       document.querySelector('.nav-item[data-tab="home"]').click();
@@ -2177,12 +2178,12 @@ const server = http.createServer((req, res) => {
       return r;
     })()`);
     assert(sw40.left1.tab === 'stats' && /tab-in-r/.test(sw40.left1.cls) && !/tab-in-/.test(sw40.clsAfter), '首页左滑切到统计，并从右侧滑入、动画后清理类名 ' + JSON.stringify(sw40.left1) + JSON.stringify(sw40.clsAfter));
-    assert(sw40.left2.tab === 'settings' && /tab-in-r/.test(sw40.left2.cls) && sw40.leftEnd === 'settings', '统计左滑切到设置；已在最后一页继续左滑不动作 ' + JSON.stringify(sw40));
-    assert(sw40.right1 === 'stats' && sw40.right2.tab === 'home' && /tab-in-l/.test(sw40.right2.cls) && sw40.rightEnd === 'home', '右滑逐页返回并从左侧滑入；已在首页继续右滑不动作 ' + JSON.stringify(sw40));
+    assert(sw40.leftEnd === 'stats' && sw40.right1.tab === 'home' && /tab-in-l/.test(sw40.right1.cls) && sw40.rightEnd === 'home', '底栏仅两页：统计（最后一页）继续左滑不动作，右滑回首页并从左侧滑入；首页继续右滑不动作 ' + JSON.stringify(sw40));
     assert(sw40.vertical === 'home' && sw40.short === 'home', '竖向为主或横向位移不足（<56px）不触发切换 ' + JSON.stringify({v:sw40.vertical,s:sw40.short}));
     assert(sw40.scrollX === 'home', '起手点在横向滚动容器内时不抢占滑动（保留容器自身横向滚动）');
     assert(sw40.sub.tab === 'home' && sw40.sub.sub === 'students', '子页面（学生档案）内滑动不切换底栏页面 ' + JSON.stringify(sw40.sub));
-    assert(sw40.input.hasInput && sw40.input.after === 'settings', '输入框上起手滑动不触发切换 ' + JSON.stringify(sw40.input));
+    assert(sw40.gearEnter === 'settings' && sw40.gearSwipe === 'settings' && sw40.gearToggle === 'home', '设置页不参与左右滑动（左右滑均停在设置），再点齿轮回到点名 ' + JSON.stringify({e:sw40.gearEnter,s:sw40.gearSwipe,t:sw40.gearToggle}));
+    assert(sw40.input.hasInput && sw40.input.from === 'settings' && sw40.input.after === 'settings', '设置页输入框上起手滑动不触发切换 ' + JSON.stringify(sw40.input));
     assert(sw40.modal.open && sw40.modal.after === 'home', '弹窗打开时滑动不穿透切页 ' + JSON.stringify(sw40.modal));
     assert(sw40.clickStats === 'stats' && sw40.clickHome === 'home', '点击底栏切换行为保持不变');
 
@@ -3386,7 +3387,7 @@ const server = http.createServer((req, res) => {
     await sleep(120);
 
     /* 4) 软删除：历史与已完成课次仍显示该生、统计/卡片/最近课次一致、签到表导出不漏人、OJ 同账号再出现自动恢复 */
-    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await ev(`window.__openSettings(); return true;`);
     await sleep(150);
     await ev(`document.querySelector('#view [data-act="open-students"]').click(); return true;`);
     await wait(`window.__YS.V.sub === 'students' && !!document.querySelector('.roster-grid')`, '学生档案子页', 40);
@@ -3441,7 +3442,7 @@ const server = http.createServer((req, res) => {
     await sleep(150);
 
     console.log('51. 使用说明：设置页顶部入口 / 独立子页 / 目录跳转 / 返回恢复');
-    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await ev(`window.__openSettings(); return true;`);
     await wait(`window.__YS.V.tab === 'settings' && !!document.querySelector('#help-card')`, '设置页含使用说明卡', 40);
     await sleep(150);
     const hlp51a = await ev(`const wrap=document.querySelector('.settings-wrap'); const first=wrap.querySelector('.set-card'); const card=document.querySelector('#help-card'); const btn=card.querySelector('[data-act="open-help"]'); const hero=wrap.querySelector('.set-hero'); return {firstId:first&&first.id, title:card.querySelector('.card-t')?.textContent.trim()||'', sub:card.querySelector('.srow-s')?.textContent||'', btn:btn?.textContent.trim()||'', afterHero: hero && card ? (hero.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) > 0 : false, beforeGroups: hero && card ? [...wrap.children].indexOf(card) === [...wrap.children].indexOf(hero) + 1 : false, cardCount:wrap.querySelectorAll('.set-card').length};`);
@@ -3475,6 +3476,59 @@ const server = http.createServer((req, res) => {
     assert(hb51 === 'handled' && await ev(`return window.__YS.navDepth() === 0`), '系统返回键从使用说明回到设置页（不留挂起页）');
     await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
     await sleep(150);
+
+    console.log('52. 设置入口移至顶栏齿轮（底栏两项 / 按钮互斥 / 不参与滑动 / 系统返回 / 窄屏布局）');
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await ev(`document.querySelector('.nav-item[data-tab="home"]').click(); return true;`);
+    await sleep(200);
+    const g52a = await ev(`const gear=document.querySelector('#btn-settings'), back=document.querySelector('#btn-back'); const nav=[...document.querySelectorAll('.nav-item')]; const r=gear.getBoundingClientRect(); const row=document.querySelector('.topbar-row').getBoundingClientRect(); return {nav:nav.map(b=>b.dataset.tab), gearVisible:!gear.classList.contains('hidden'), gearActive:gear.classList.contains('active'), backHidden:back.classList.contains('hidden'), title:gear.getAttribute('title'), aria:gear.getAttribute('aria-label'), svg:!!gear.querySelector('svg'), inRow: r.top>=row.top-1 && r.bottom<=row.bottom+1 && r.right<=row.right+1, size:[Math.round(r.width),Math.round(r.height)]};`);
+    assert(g52a.nav.length === 2 && g52a.nav.join(',') === 'home,stats' && g52a.gearVisible && !g52a.gearActive && g52a.backHidden && g52a.title === '设置' && g52a.aria === '设置' && g52a.svg && g52a.inRow && g52a.size[0] === 36 && g52a.size[1] === 36, '点名页：底栏仅「点名 / 统计」两项，顶栏右侧齿轮可见且未高亮、返回键隐藏 ' + JSON.stringify(g52a));
+    await takeShot('settings-gear-home');
+
+    await ev(`document.querySelector('.nav-item[data-tab="stats"]').click(); return true;`);
+    await sleep(200);
+    assert(await ev(`const g=document.querySelector('#btn-settings'); return window.__YS.V.tab==='stats' && !g.classList.contains('hidden') && !g.classList.contains('active') && document.querySelector('#btn-back').classList.contains('hidden');`), '统计页：齿轮同样可见且未高亮（任意主页都能直接进设置）');
+
+    await ev(`document.querySelector('#btn-settings').click(); return true;`);
+    await wait(`window.__YS.V.tab === 'settings' && !!document.querySelector('#set-hero-ver')`, '齿轮进入设置页', 40);
+    await sleep(200);
+    const g52b = await ev(`const g=document.querySelector('#btn-settings'), b=document.querySelector('#btn-back'); const items=[...document.querySelectorAll('.nav-item')]; return {tab:window.__YS.V.tab, active:g.classList.contains('active'), visible:!g.classList.contains('hidden'), cur:g.getAttribute('aria-current'), backHidden:b.classList.contains('hidden'), navActive:items.filter(x=>x.classList.contains('active')).length, sub:window.__YS.V.sub};`);
+    assert(g52b.tab === 'settings' && g52b.active && g52b.visible && g52b.cur === 'page' && g52b.backHidden && g52b.navActive === 0 && !g52b.sub, '齿轮进入设置页：齿轮高亮（aria-current=page），底栏两项均不高亮，不显示返回键 ' + JSON.stringify(g52b));
+    await takeShot('settings-gear-active');
+
+    /* 子页互斥：设置页进入使用说明，齿轮隐藏、只显示返回键；返回后齿轮恢复高亮 */
+    await ev(`document.querySelector('#help-card [data-act="open-help"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'help' && !!document.querySelector('.help-sec')`, '从设置进入使用说明', 40);
+    await sleep(150);
+    const g52c = await ev(`const g=document.querySelector('#btn-settings'), b=document.querySelector('#btn-back'); return {gearHidden:g.classList.contains('hidden'), gearActive:g.classList.contains('active'), backVisible:!b.classList.contains('hidden'), actions:[...document.querySelectorAll('.topbar-actions .icon-btn')].filter(x=>!x.classList.contains('hidden')).length};`);
+    assert(g52c.gearHidden && !g52c.gearActive && g52c.backVisible && g52c.actions === 1, '子页面顶栏右侧只显示一个按钮：返回键（齿轮隐藏，避免误触） ' + JSON.stringify(g52c));
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await wait(`window.__YS.V.sub === null && window.__YS.V.tab === 'settings' && !!document.querySelector('#help-card')`, '返回设置页', 40);
+    await sleep(150);
+    assert(await ev(`const g=document.querySelector('#btn-settings'), b=document.querySelector('#btn-back'); return !g.classList.contains('hidden') && g.classList.contains('active') && b.classList.contains('hidden');`), '从使用说明返回设置页后齿轮恢复高亮、返回键隐藏');
+
+    /* 系统返回键：从设置回点名（不是退出应用） */
+    const gb52 = await ev(`return window.__ysHandleBack();`);
+    await wait(`window.__YS.V.tab === 'home' && !window.__YS.V.sub && !document.querySelector('#btn-settings').classList.contains('active')`, '系统返回从设置回点名', 40);
+    assert(gb52 === 'handled' && await ev(`const g=document.querySelector('#btn-settings'); const items=[...document.querySelectorAll('.nav-item')]; return g.classList.contains('active')===false && !g.classList.contains('hidden') && items.find(b=>b.classList.contains('active'))?.dataset.tab==='home';`), '系统返回键从设置回到点名页（handled，不退出应用），底栏「点名」高亮');
+
+    /* 齿轮再点一次回到点名 */
+    await ev(`document.querySelector('#btn-settings').click(); return true;`);
+    await sleep(200);
+    await ev(`document.querySelector('#btn-settings').click(); return true;`);
+    await sleep(200);
+    const g52d = await ev(`return {tab:window.__YS.V.tab, sub:window.__YS.V.sub, gearActive:document.querySelector('#btn-settings').classList.contains('active')};`);
+    assert(g52d.tab === 'home' && !g52d.sub && !g52d.gearActive, '在设置页再点一次齿轮回到点名页 ' + JSON.stringify(g52d));
+
+    /* 窄屏 360px：顶栏按钮不挤出视口，品牌区自动收缩不重叠 */
+    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
+    await ev(`window.dispatchEvent(new Event('resize')); return true;`);
+    await sleep(220);
+    const g52e = await ev(`const g=document.querySelector('#btn-settings').getBoundingClientRect(); const row=document.querySelector('.topbar-row').getBoundingClientRect(); const brand=document.querySelector('.brand').getBoundingClientRect(); const sub=document.querySelector('#teacher-line'); return {iw:window.innerWidth, left:Math.round(g.left), right:Math.round(g.right), size:Math.round(g.width), rowRight:Math.round(row.right), brandRight:Math.round(brand.right), subClipped: sub.scrollWidth > sub.clientWidth, docW:document.documentElement.scrollWidth};`);
+    assert(g52e.right <= g52e.iw && g52e.right <= g52e.rowRight && g52e.size === 36 && g52e.brandRight <= g52e.left && g52e.docW <= g52e.iw, '360px 窄屏：齿轮留在视口与顶栏内，品牌区自动收缩不重叠 ' + JSON.stringify(g52e));
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await ev(`window.dispatchEvent(new Event('resize')); return true;`);
+    await sleep(180);
 
     assert(errors.length === 0, '无控制台错误' + (errors.length ? ': ' + errors.join(' | ') : ''));
     console.log('\n全部回归测试通过 ✅');
