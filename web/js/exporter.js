@@ -30,11 +30,17 @@ window.EX = (() => {
         phone(s.phone), s.ojAccount || '', s.status || '在读']),
       [10, 14, 12, 6, 10, 14, 14, 10]);
   }
+  /* 课次名单以开课时的 rosterSnapshot 为准：已删除（软删除）学生仍保留在历史课次中，避免导出漏人 */
+  const sessionStudents = s => {
+    const ids = (s && Array.isArray(s.rosterSnapshot) && s.rosterSnapshot.length)
+      ? s.rosterSnapshot : DB.classStudents(s.classId).map(x => x.id);
+    return ids.map(id => DB.state.students.find(x => x.id === id)).filter(Boolean);
+  };
   function sessionSheet(sid) {
     const s = DB.sessionOf(sid);
     if (!s) return null;
     const c = DB.state.classes.find(x => x.id === s.classId);
-    const stus = DB.classStudents(s.classId);
+    const stus = sessionStudents(s);
     const rows = stus.map(st => {
       const a = DB.attOf(sid, st.id); const p = DB.perfOf(sid, st.id);
       return [teacher(), c ? c.name : '', s.date, s.course, st.name, st.ojAccount || '',
@@ -71,7 +77,7 @@ window.EX = (() => {
     const c = DB.state.classes.find(x => x.id === classId);
     const sessions = DB.state.sessions.filter(s => s.classId === classId && (!from || s.date >= from) && (!to || s.date <= to));
     const rows = [];
-    sessions.forEach(s => DB.classStudents(classId).forEach(st => {
+    sessions.forEach(s => sessionStudents(s).forEach(st => {
       const p = DB.perfOf(s.id, st.id);
       if (p && ((p.tags && p.tags.length) || p.score !== '' || p.comment)) {
         rows.push([teacher(), c ? c.name : '', s.date, s.course, st.name, (p.tags || []).join('、'), p.score ?? '', p.comment || '']);
@@ -226,7 +232,7 @@ window.EX = (() => {
     const s = DB.sessionOf(sid);
     if (!s) return null;
     const c = DB.state.classes.find(x => x.id === s.classId) || { id: s.classId, name: '' };
-    const stus = DB.classStudents(s.classId);
+    const stus = sessionStudents(s);
     const rows = stus.map(st => {
       const a = DB.attOf(sid, st.id);
       const p = DB.perfOf(sid, st.id);

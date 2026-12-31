@@ -1283,8 +1283,11 @@ const server = http.createServer((req, res) => {
     await ev(`document.querySelector('.modal [data-del-student]').click(); return true;`);
     await wait(`document.querySelector('.modal [data-yes]')`, '删除学生确认弹窗');
     await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
-    await wait(`!window.__YS.DB.state.students.some(s=>s.id==='stu_del_test') && !document.querySelector('.modal')`, '删除学生并关闭弹窗', 40);
-    assert(await ev(`return !document.querySelector('[data-id="stu_del_test"]') && document.querySelector('#toast-root').textContent.includes('待删同学')`), '编辑档案内删除学生后名单与页面同步移除');
+    await wait(`window.__YS.DB.state.students.some(s=>s.id==='stu_del_test'&&s.removed===1) && !window.__YS.DB.classStudents(window.__YS.DB.activeClass().id).some(s=>s.id==='stu_del_test') && !document.querySelector('.modal')`, '删除学生并关闭弹窗（软删除）', 40);
+    const sd27 = await ev(`const DB=window.__YS.DB; const cid=DB.activeClass().id; const rec=DB.state.students.find(s=>s.id==='stu_del_test'); return {removed:rec?.removed||0, inList:DB.classStudents(cid).some(s=>s.id==='stu_del_test'), toast:document.querySelector('#toast-root').textContent, modal:!!document.querySelector('.modal')};`);
+    assert(sd27.removed === 1 && !sd27.inList && sd27.toast.includes('待删同学') && !sd27.modal, '编辑档案内删除学生：从本班名单移除（学生记录软删除保留，已完成/历史课次仍可显示） ' + JSON.stringify(sd27));
+    /* 清理第 27 组插入的待删学生（连同当时手动推进名单快照的记录） */
+    await ev(`return (async()=>{ const DB=window.__YS.DB; const s=DB.state.sessions.find(x=>Array.isArray(x.rosterSnapshot)&&x.rosterSnapshot.includes('stu_del_test')); if(s){ s.rosterSnapshot=s.rosterSnapshot.filter(id=>id!=='stu_del_test'); await DB.put('sessions', s); } await DB.del('students','stu_del_test'); window.__YS.render(); return true; })()`);
 
     console.log('28. OJ Cookie 启动恢复与加密密码回填');
     await ev(`return (async()=>{
@@ -3255,6 +3258,19 @@ const server = http.createServer((req, res) => {
     await sleep(100);
     const pv49b = await ev(`const f=document.querySelector('.sign-card .sign-foot'); return [...f.querySelectorAll('.foot-btn')].map(b=>b.textContent.trim());`);
     assert(pv49b.join(',') === '截图,完成签到,退出更正', '更正模式下过去的未完成课次可补做「完成签到」 ' + JSON.stringify(pv49b));
+    /* 更正模式下补做「完成签到」：课次级更正也计入「已更正 N 处」 */
+    await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-ok]') && document.querySelector('.modal').textContent.includes('完成点名确认')`, '更正模式下完成历史课次确认', 40);
+    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.sessionOf('ses_t49p')?.status === 'finished' && !!window.__YS.DB.sessionOf('ses_t49p')?.correctedAt`, '更正完成历史课次并留痕', 60);
+    await sleep(120);
+    const cf49 = await ev(`const s=window.__YS.DB.sessionOf('ses_t49p'); const v=document.querySelector('#view'); return {status:s.status, at:!!s.correctedAt, log:window.__YS.DB.state.audit.some(a=>a.action==='更正完成点名'&&String(a.detail||'').includes('历史更正')), tag:v.querySelector('.ro-tag.corrected')?.textContent||'', banner:!!v.querySelector('.correct-banner')};`);
+    assert(cf49.status === 'finished' && cf49.at && cf49.log && cf49.tag === '已更正 1 处' && cf49.banner, '更正模式下补做「完成签到」写入课次级更正标记，界面立即显示「已更正 1 处」 ' + JSON.stringify(cf49));
+    await ev(`document.querySelector('.sign-foot [data-act="correct-exit"]').click(); return true;`);
+    await wait(`!window.__YS.V.correctSid && !document.querySelector('.correct-banner')`, '退出更正模式（课次级更正后）', 40);
+    await sleep(100);
+    const cf49e = await ev(`const v=document.querySelector('#view'); return {roTag:v.querySelector('.ro-tag')?.textContent||'', corrected:v.querySelector('.ro-tag.corrected')?.textContent||''};`);
+    assert(cf49e.roTag === '历史 · 只读' && cf49e.corrected === '已更正 1 处', '退出更正后历史课次仍保留「已更正 1 处」标记 ' + JSON.stringify(cf49e));
 
     /* 清理第 49 组数据 */
     await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state;
@@ -3270,6 +3286,157 @@ const server = http.createServer((req, res) => {
       const ac=S.classes.find(c=>c.id===S.ui.activeClassId); S.ui.ojClassNo = ac?String(ac.ojClassNo||''):'';
       await DB.saveUi();
       window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.V.filter='all'; window.__YS.V.q='';
+      window.__YS.render(); return true; })()`);
+    await sleep(150);
+
+    console.log('50. 自测修复：表现草稿保留 / 搜索输入法组合 / 日期固定今天 / 学生软删除 / 双击防抖');
+    await ev(`window.__auditBefore50 = new Set(window.__YS.DB.state.audit.map(x=>x.id)); return (async()=>{
+      const DB=window.__YS.DB, S=DB.state;
+      window.__prevActive50 = S.ui.activeClassId;
+      await DB.put('classes', {id:'cls_t50', name:'自测修复班', createdAt:Date.now()});
+      await DB.put('students', {id:'st50a', classId:'cls_t50', name:'王小明', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      await DB.put('students', {id:'st50b', classId:'cls_t50', name:'李小红', ojAccount:'li50', gender:'', phone:'', guardian:'', note:''});
+      await DB.put('students', {id:'st50c', classId:'cls_t50', name:'赵小刚', ojAccount:'', gender:'', phone:'', guardian:'', note:''});
+      S.ui.activeClassId='cls_t50'; await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.V.filter='all'; window.__YS.V.q=''; window.__YS.V.stuQ='';
+      window.__YS.render(); return true;
+    })()`);
+    await sleep(150);
+
+    /* 3) 日期固定今天：只读 + min/max，且创建时强制使用今天 */
+    await ev(`document.querySelector('.course-fold').open = true; return true;`);
+    await sleep(100);
+    if (process.env.SHOT) { await ev(`document.querySelector('.course-fold').scrollIntoView({ block: 'center' }); return true;`); await sleep(120); await takeShot('course-fold-locked'); await ev(`window.scrollTo(0, 0); return true;`); await sleep(80); }
+    const dt50 = await ev(`const d=document.querySelector('#ss-date'); return {val:d?.value, min:d?.min, max:d?.max, ro:!!d?.readOnly, pe:d?getComputedStyle(d).pointerEvents:'', note:d?.closest('div')?.querySelector('.label-note')?.textContent||'', fold:document.querySelector('.course-fold summary')?.textContent||'', today:window.__YS.U.today()};`);
+    assert(dt50.val === dt50.today && dt50.min === dt50.today && dt50.max === dt50.today && dt50.ro && dt50.pe === 'none' && dt50.note === '固定今天' && dt50.fold.includes('固定今天'), '课次设置日期锁定为今天：只读、不可点击、标注固定今天 ' + JSON.stringify(dt50));
+
+    /* 2) 搜索框：中文输入法组合期间不重渲染，组合结束后再筛选 */
+    await ev(`const el=document.querySelector('#ss-q'); window.__el50=el; el.focus(); el.value='wang'; el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''})); el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,data:'wang'})); return true;`);
+    const imeA = await ev(`return {same: window.__el50 === document.querySelector('#ss-q') && document.querySelector('#ss-q').isConnected, val: document.querySelector('#ss-q').value, q: window.__YS.V.q, cards: document.querySelectorAll('.stu-card').length};`);
+    assert(imeA.same && imeA.val === 'wang' && imeA.q === '' && imeA.cards === 3, '搜索框拼音组合期间不重渲染：输入框未被替换、列表保持不动 ' + JSON.stringify(imeA));
+    await ev(`const el=window.__el50; el.value='王'; el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'王'})); return true;`);
+    await sleep(90);
+    const imeB = await ev(`return {q: window.__YS.V.q, val: document.querySelector('#ss-q')?.value, names:[...document.querySelectorAll('.stu-card .stu-name')].map(x=>x.textContent.trim())};`);
+    assert(imeB.q === '王' && imeB.val === '王' && imeB.names.join(',') === '王小明', '输入法选词上屏后按最终文字筛选（不再出现 wang王） ' + JSON.stringify(imeB));
+    await ev(`const el=document.querySelector('#ss-q'); el.value=''; el.dispatchEvent(new InputEvent('input',{bubbles:true,data:''})); return true;`);
+    await sleep(120);
+    assert(await ev(`return document.querySelectorAll('.stu-card').length === 3 && window.__YS.V.q === ''`), '清空搜索恢复全部学生');
+
+    /* 3) + 双击防抖：即便日期被脚本篡改，也只会创建今天的课次；快速连点同一张卡不会建课后立刻取消 */
+    await ev(`const d=document.querySelector('#ss-date'); d.removeAttribute('readonly'); d.value='2020-01-01'; const c=document.querySelectorAll('[data-act="tap-student"]')[0]; c.click(); c.click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t50'&&s.status==='in_progress') && document.querySelector('.status-pill')?.textContent === '进行中'`, '点卡创建今天课次', 60);
+    await sleep(220);
+    const dc50 = await ev(`const DB=window.__YS.DB, S=DB.state; const ss=S.sessions.filter(s=>s.classId==='cls_t50'); const s=ss[0]; const logs=S.audit.filter(l=>!window.__auditBefore50.has(l.id)).map(l=>l.action); return {n:ss.length, dates:ss.map(x=>x.date), today:window.__YS.U.today(), st:DB.attOf(s.id,'st50a')?.status, modN:logs.filter(x=>x==='修改签到').length, logs, presentCards:document.querySelectorAll('.stu-card.present').length};`);
+    assert(dc50.n === 1 && dc50.dates[0] === dc50.today && dc50.st === 'present' && dc50.modN === 1 && dc50.presentCards === 1, '篡改日期文本框无效（仍记在今天），快速双击同一张卡只记一次到课（仅 1 条修改签到，无二次取消） ' + JSON.stringify(dc50));
+
+    /* 收尾：另一人记到课、一人请假，完成签到 */
+    await ev(`document.querySelectorAll('[data-act="tap-student"]')[1].click(); return true;`);
+    await sleep(250);
+    await ev(`window.__YS.setStatus(window.__YS.V.sid, 'st50c', 'leave', {leaveType:'事假', markType:'manual'}); return true;`);
+    await sleep(120);
+    await ev(`document.querySelector('.sign-foot [data-act="finish-panel"]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-ok]') && document.querySelector('.modal').textContent.includes('完成点名确认')`, '完成签到确认', 40);
+    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.state.sessions.some(s=>s.classId==='cls_t50'&&s.status==='finished') && !!document.querySelector('.sign-card.is-finished')`, '今日课次完成', 60);
+    await sleep(150);
+    await ev(`window.__sid50 = window.__YS.DB.state.sessions.find(s=>s.classId==='cls_t50'&&s.status==='finished').id; return true;`);
+
+    /* 1) 表现弹窗草稿保留：快速编辑取消/保存、请假取消/确定后都回到表现弹窗并保留未保存草稿 */
+    await ev(`document.querySelectorAll('[data-act="tap-student"]')[0].click(); return true;`);
+    await wait(`document.querySelector('.modal .perf-head') && document.querySelector('.modal [data-tag]')`, '完成后打开表现弹窗', 40);
+    await ev(`const m=document.querySelector('.modal'); const t=[...m.querySelectorAll('[data-tag]')].find(b=>b.textContent.trim()==='积极发言'); if(t) t.click(); m.querySelector('[data-score]').value='85'; m.querySelector('[data-comment]').value='草稿评语'; return true;`);
+    await ev(`document.querySelector('.modal [data-quick-edit]').click(); return true;`);
+    await wait(`document.querySelector('#qf-phone') && document.querySelector('.modal').textContent.includes('编辑学生信息')`, '快速编辑弹窗', 40);
+    await ev(`document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(120);
+    const dr50a = await ev(`const m=document.querySelector('.modal'); const DB=window.__YS.DB; return {perf:!!m?.querySelector('.perf-card'), tag:[...m.querySelectorAll('[data-tag].active')].map(b=>b.textContent.trim()), score:m.querySelector('[data-score]')?.value, comment:m.querySelector('[data-comment]')?.value, saved:!!DB.perfOf(window.__sid50,'st50a')};`);
+    assert(dr50a.perf && dr50a.tag.join(',') === '积极发言' && dr50a.score === '85' && dr50a.comment === '草稿评语' && !dr50a.saved, '快速编辑点「取消」回到表现弹窗且未保存草稿仍保留 ' + JSON.stringify(dr50a));
+
+    await ev(`document.querySelector('.modal [data-quick-edit]').click(); return true;`);
+    await wait(`document.querySelector('#qf-phone')`, '快速编辑弹窗（保存）', 40);
+    await ev(`document.querySelector('#qf-phone').value='13800001234'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.state.students.find(s=>s.id==='st50a')?.phone === '13800001234' && !!document.querySelector('.modal .perf-card')`, '快速编辑保存并回到表现弹窗', 60);
+    await sleep(120);
+    const dr50b = await ev(`const m=document.querySelector('.modal'); const pi=m.querySelector('.perf-info'); const DB=window.__YS.DB; return {tag:[...m.querySelectorAll('[data-tag].active')].map(b=>b.textContent.trim()), score:m.querySelector('[data-score]')?.value, comment:m.querySelector('[data-comment]')?.value, saved:!!DB.perfOf(window.__sid50,'st50a'), info:pi?pi.textContent.replace(/\\s+/g,' '):''};`);
+    assert(dr50b.tag.join(',') === '积极发言' && dr50b.score === '85' && dr50b.comment === '草稿评语' && !dr50b.saved && (dr50b.info.includes('13800001234') || dr50b.info.includes('138****1234')), '快速编辑保存后回到表现弹窗：电话已更新、未保存草稿仍保留 ' + JSON.stringify(dr50b));
+
+    await ev(`document.querySelector('.modal .perf-more').click(); return true;`);
+    await sleep(100);
+    await ev(`document.querySelector('.modal [data-perf-st="leave"]').click(); return true;`);
+    await wait(`document.querySelector('#lv-type') && document.querySelector('#lv-reason')`, '请假弹窗', 40);
+    await ev(`document.querySelector('#lv-reason').value='发烧'; document.querySelector('.modal [data-close]').click(); return true;`);
+    await sleep(120);
+    const dr50c = await ev(`const m=document.querySelector('.modal'); const DB=window.__YS.DB; return {perf:!!m?.querySelector('.perf-card'), tag:[...m.querySelectorAll('[data-tag].active')].map(b=>b.textContent.trim()), score:m.querySelector('[data-score]')?.value, comment:m.querySelector('[data-comment]')?.value, badge:m.querySelector('.perf-sbadge')?.textContent.trim(), att:DB.attOf(window.__sid50,'st50a')?.status};`);
+    assert(dr50c.perf && dr50c.tag.join(',') === '积极发言' && dr50c.score === '85' && dr50c.comment === '草稿评语' && dr50c.badge === '到课' && dr50c.att === 'present', '表现弹窗 ⋯→请假→取消：回到表现弹窗，草稿保留、签到状态不变 ' + JSON.stringify(dr50c));
+
+    await ev(`document.querySelector('.modal .perf-more').click(); return true;`);
+    await sleep(100);
+    await ev(`document.querySelector('.modal [data-perf-st="leave"]').click(); return true;`);
+    await wait(`document.querySelector('#lv-type')`, '请假弹窗（确定）', 40);
+    await ev(`document.querySelector('#lv-reason').value='发烧'; document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.attOf(window.__sid50,'st50a')?.status === 'leave' && !!document.querySelector('.modal .perf-card')`, '登记请假并回到表现弹窗', 60);
+    await sleep(120);
+    const dr50d = await ev(`const m=document.querySelector('.modal'); const DB=window.__YS.DB; return {perf:!!m?.querySelector('.perf-card'), tag:[...m.querySelectorAll('[data-tag].active')].map(b=>b.textContent.trim()), score:m.querySelector('[data-score]')?.value, comment:m.querySelector('[data-comment]')?.value, badge:m.querySelector('.perf-sbadge')?.textContent.trim(), att:DB.attOf(window.__sid50,'st50a')?.status, reason:DB.attOf(window.__sid50,'st50a')?.leaveReason};`);
+    assert(dr50d.perf && dr50d.tag.join(',') === '积极发言' && dr50d.score === '85' && dr50d.comment === '草稿评语' && dr50d.badge === '请假' && dr50d.att === 'leave' && dr50d.reason === '发烧', '表现弹窗 ⋯→请假→确定：登记请假后回到表现弹窗，草稿保留、状态更新为请假 ' + JSON.stringify(dr50d));
+    await ev(`document.querySelector('.modal [data-ok]').click(); return true;`);
+    await wait(`window.__YS.DB.perfOf(window.__sid50,'st50a')?.score === '85' && !document.querySelector('.modal')`, '保存表现', 40);
+    await sleep(120);
+    /* 把王小明改回「到课」：后续软删除用例中为 已到 2（王小明、李小红）+ 请假 1（赵小刚） */
+    await ev(`window.__YS.setStatus(window.__sid50, 'st50a', 'present', {markType:'manual'}); return true;`);
+    await sleep(120);
+
+    /* 4) 软删除：历史与已完成课次仍显示该生、统计/卡片/最近课次一致、签到表导出不漏人、OJ 同账号再出现自动恢复 */
+    await ev(`document.querySelector('[data-tab="settings"]').click(); return true;`);
+    await sleep(150);
+    await ev(`document.querySelector('#view [data-act="open-students"]').click(); return true;`);
+    await wait(`window.__YS.V.sub === 'students' && !!document.querySelector('.roster-grid')`, '学生档案子页', 40);
+    await ev(`document.querySelector('.roster-grid [data-act="edit-student"][data-id="st50b"]').click(); return true;`);
+    await wait(`document.querySelector('#f-name') && document.querySelector('.modal [data-del-student]')`, '编辑李小红档案', 40);
+    await ev(`document.querySelector('.modal [data-del-student]').click(); return true;`);
+    await wait(`document.querySelector('.modal [data-yes]')`, '删除学生确认', 40);
+    const dlTxt50 = await ev(`return document.querySelector('.modal').textContent`);
+    assert(dlTxt50.includes('删除该学生') && dlTxt50.includes('仍保留') && dlTxt50.includes('自动恢复'), '删除学生确认弹窗说明历史记录保留、OJ 同账号重新出现可自动恢复');
+    await ev(`document.querySelector('.modal [data-yes]').click(); return true;`);
+    await wait(`window.__YS.DB.state.students.find(s=>s.id==='st50b')?.removed === 1 && !document.querySelector('.modal')`, '软删除学生', 40);
+    await sleep(150);
+    const sd50b = await ev(`return {cards:document.querySelectorAll('.roster-grid .stu-card').length, has:!!document.querySelector('.roster-grid [data-id="st50b"]'), count:document.querySelector('.page-head .count')?.textContent.trim()||''};`);
+    assert(sd50b.cards === 2 && !sd50b.has && sd50b.count === '2 人', '学生档案名单过滤已删除学生（2 人） ' + JSON.stringify(sd50b));
+    await ev(`document.querySelector('[data-tab="home"]').click(); return true;`);
+    await sleep(150);
+    const sd50a = await ev(`const DB=window.__YS.DB, S=DB.state; const sid=window.__sid50; const pills=[...document.querySelectorAll('.sign-card .stat-pill')].map(x=>x.dataset.key+':'+x.querySelector('b').textContent); const row=[...document.querySelectorAll('.section-fold:not(.trash-fold) .recent-row')].find(r=>r.querySelector('.stu-row-main')?.dataset.id===sid); return {removed:S.students.find(s=>s.id==='st50b')?.removed, inList:DB.classStudents('cls_t50').some(s=>s.id==='st50b'), cards:document.querySelectorAll('.sign-card .stu-card').length, pills, rowMeta:row?.querySelector('.stu-meta')?.textContent||'', rowPresent:!!row};`);
+    assert(sd50a.removed === 1 && !sd50a.inList && sd50a.cards === 3 && sd50a.pills.join(',') === 'present:2,unmarked:0,leave:1,absent:0' && sd50a.rowMeta.includes('到课 2 / 3'), '软删除后已完成课次仍显示 3 张卡片，统计（已到 2 / 请假 1）与最近课次（到课 2 / 3）一致 ' + JSON.stringify(sd50a));
+
+    await ev(`return (async()=>{ const DB=window.__YS.DB; const d=new Date(Date.now()-2*86400000); const y=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); await DB.put('sessions', { id:'ses_t50_old', classId:'cls_t50', course:'历史课', date:y, startTime:'09:00', endTime:'', room:'', teacherName:'张明', status:'finished', startedAt:1, finishedAt:2, rosterSnapshot:['st50a','st50b','st50c'], unmarkedPolicy:'' }); await DB.put('attendance', { key:'ses_t50_old:st50b', sessionId:'ses_t50_old', studentId:'st50b', status:'present', markType:'normal', markedAt:1, lateMinutes:'', leaveType:'', leaveReason:'', recorder:'张明', modifiedAt:1 }); window.__YS.render(); return true; })()`);
+    await sleep(150);
+    await ev(`document.querySelector('.section-fold:not(.trash-fold) .stu-row-main[data-id="ses_t50_old"]').click(); return true;`);
+    await wait(`window.__YS.V.sub==='session' && window.__YS.V.sid==='ses_t50_old'`, '打开含已删学生的历史课次', 40);
+    await sleep(100);
+    const sd50c = await ev(`return {cards:document.querySelectorAll('.sign-card .stu-card').length, names:[...document.querySelectorAll('.sign-card .stu-card .stu-name')].map(x=>x.textContent.trim()), pills:[...document.querySelectorAll('.sign-card .stat-pill')].map(x=>x.dataset.key+':'+x.querySelector('b').textContent), ro:document.querySelector('#view .ro-tag')?.textContent||''};`);
+    assert(sd50c.cards === 3 && sd50c.names.includes('李小红') && sd50c.pills.join(',') === 'present:1,unmarked:2,leave:0,absent:0' && sd50c.ro === '历史 · 只读', '历史课次仍显示已删除学生：3 张卡片、已到 1 / 未标记 2 与名单快照一致 ' + JSON.stringify(sd50c));
+    await ev(`document.querySelector('#btn-back').click(); return true;`);
+    await sleep(150);
+
+    const exp50 = await ev(`const EX=window.__YS.EX; const XLSX=window.XLSX; const sheet50=EX.sessionSheet(window.__sid50); const aoa=XLSX?XLSX.utils.sheet_to_json(sheet50,{header:1,defval:''}):[]; const oldSheet=EX.sessionSheet('ses_t50_old'); const aoaOld=XLSX?XLSX.utils.sheet_to_json(oldSheet,{header:1,defval:''}):[]; return {sub:aoa[2]?aoa[2][0]:'', names:aoa.slice(5).map(r=>r[4]), subOld:aoaOld[2]?aoaOld[2][0]:'', namesOld:aoaOld.slice(5).map(r=>r[4])};`);
+    assert(exp50.sub.includes('应到 3 人') && exp50.names.includes('李小红') && exp50.subOld.includes('应到 3 人') && exp50.namesOld.includes('李小红'), '签到表导出按课次名单快照生成，已删除学生不丢失 ' + JSON.stringify(exp50));
+
+    const oj50 = await ev(`const Y=window.__YS, DB=Y.DB; const r=await Y.OJ.applyMembers('9501', { className:'名单同步测试班', students:[{ojUsername:'li50', name:'李小红', userId:'u50'}] }, 'cls_t50'); const stu=DB.state.students.find(s=>s.id==='st50b'); return {ret:r, removed:stu?.removed||0, inList:DB.classStudents('cls_t50').some(s=>s.id==='st50b'), n:DB.classStudents('cls_t50').length};`);
+    assert(oj50.removed === 0 && oj50.inList && oj50.n === 3, 'OJ 名单再次出现同一账号时已删除学生自动恢复进本班名单 ' + JSON.stringify(oj50));
+
+    /* 清理第 50 组数据 */
+    await ev(`return (async()=>{ const DB=window.__YS.DB, S=DB.state;
+      const before=window.__auditBefore50||new Set();
+      for (const s of S.students.filter(x=>x.classId==='cls_t50')) await DB.del('students', s.id);
+      for (const se of S.sessions.filter(x=>x.classId==='cls_t50')) await DB.del('sessions', se.id);
+      for (const a of S.attendance.filter(x=>x.sessionId==='ses_t50_old'||x.sessionId===window.__sid50).slice()) await DB.del('attendance', a.key);
+      for (const p of S.performance.filter(x=>x.sessionId==='ses_t50_old'||x.sessionId===window.__sid50).slice()) await DB.del('performance', p.key);
+      for (const t of S.trash.filter(x=>x.classId==='cls_t50').slice()) await DB.del('trash', t.id);
+      for (const m of S.ojMembers.filter(x=>String(x.classNo)==='9501').slice()) await DB.del('ojMembers', m.key);
+      for (const lg of S.audit.filter(x=>!before.has(x.id)).slice()) await DB.del('audit', lg.id);
+      await DB.del('classes','cls_t50');
+      S.ui.activeClassId = (window.__prevActive50 && S.classes.some(c=>c.id===window.__prevActive50)) ? window.__prevActive50 : (S.classes[0]?S.classes[0].id:'');
+      const ac=S.classes.find(c=>c.id===S.ui.activeClassId); S.ui.ojClassNo = ac?String(ac.ojClassNo||''):'';
+      await DB.saveUi();
+      window.__YS.V.tab='home'; window.__YS.V.sub=null; window.__YS.V.sid=null; window.__YS.V.correctSid=''; window.__YS.V.filter='all'; window.__YS.V.q=''; window.__YS.V.stuQ='';
       window.__YS.render(); return true; })()`);
     await sleep(150);
 

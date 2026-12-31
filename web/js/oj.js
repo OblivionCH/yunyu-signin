@@ -315,7 +315,7 @@ window.OJ = (() => {
       if (!siteName) blankName++;
       let local = cid ? st.students.find(s => s.classId === cid && s.ojAccount === acc) : null;
       if (!local && cid && siteName) {
-        const cand = st.students.find(s => s.classId === cid && !s.ojAccount && s.name === siteName);
+        const cand = st.students.find(s => s.classId === cid && !s.ojAccount && !s.removed && s.name === siteName);
         if (cand) local = cand;
       }
       if (cid && !local) {
@@ -329,6 +329,8 @@ window.OJ = (() => {
         await DB.put('students', local);
       } else if (cid && local) {
         let dirty = false;
+        /* 曾被删除（软删除）的学生在 OJ 名单再次出现同一账号时自动恢复进本班名单 */
+        if (local.removed) { local.removed = 0; local.removedAt = 0; dirty = true; }
         if (!local.ojAccount) { local.ojAccount = acc; dirty = true; }
         if (local.ojMissing) { local.ojMissing = 0; dirty = true; }
         if (!local.ojUserId && row.userId) { local.ojUserId = row.userId; dirty = true; }
@@ -370,7 +372,7 @@ window.OJ = (() => {
       }
     }
     if (cid) {
-      for (const local of st.students.filter(s => s.classId === cid && s.ojAccount)) {
+      for (const local of st.students.filter(s => s.classId === cid && s.ojAccount && !s.removed)) {
         if (!now.has(local.ojAccount)) {
           missing++;
           if (!local.ojMissing) { local.ojMissing = 1; await DB.put('students', local); }

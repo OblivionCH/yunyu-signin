@@ -253,7 +253,10 @@
    * 历史记录不提供删除，误操作需要走「更正模式」显式解锁并留痕；当天误删可从「最近删除」恢复。 */
   function sessionLocked(s) { return !!s && String(s.date || '') < U.today(); }
   function correctedCount(sid) {
-    return S.attendance.filter(a => a.sessionId === sid && a.correctedAt).length
+    const s = DB.sessionOf(sid);
+    /* 课次级更正（历史未完成课次在更正模式下补做「完成签到」）同样计入留痕处数 */
+    return (s && s.correctedAt ? 1 : 0)
+      + S.attendance.filter(a => a.sessionId === sid && a.correctedAt).length
       + S.performance.filter(p => p.sessionId === sid && p.correctedAt).length;
   }
   /* 最近删除：保留最近 7 天内、每班最近 5 条（独立 store，不进备份与共享快照） */
@@ -398,10 +401,10 @@
         <button type="button" class="foot-btn finish-btn" data-act="finish-panel">完成签到</button>
       </div>
       <details class="course-fold">
-        <summary>课次设置（默认今天，可不改）</summary>
+        <summary>课次设置（日期固定今天，其余可不改）</summary>
         <div class="form-grid">
           <div class="full"><label class="label">课程名称</label><input class="input" id="ss-course" value="${U.esc(c.name)}课堂" placeholder="例如：信息学入门"></div>
-          <div><label class="label">日期</label><input class="input" id="ss-date" type="date" value="${U.today()}"></div>
+          <div><label class="label">日期 <span class="label-note">固定今天</span></label><input class="input ro-lock" id="ss-date" type="date" value="${U.today()}" min="${U.today()}" max="${U.today()}" readonly tabindex="-1" aria-readonly="true" title="签到记录只能记在今天"></div>
           <div><label class="label">开始时间</label><input class="input" id="ss-start" type="time" value="${U.nowTime()}"></div>
           <div><label class="label">结束时间</label><input class="input" id="ss-end" type="time"></div>
           <div><label class="label">教室 / 备注</label><input class="input" id="ss-room" placeholder="可选"></div>
@@ -419,7 +422,8 @@
     if (!stus.length) { U.toast('请先拉取或添加学生'); return null; }
     const running = S.sessions.filter(s => s.classId === c.id && s.status === 'in_progress' && s.date === U.today()).sort((a, b) => b.startedAt - a.startedAt)[0];
     if (running) { V.sid = running.id; return running.id; }
-    const date = ($('#ss-date') && $('#ss-date').value) || U.today();
+    /* 签到记录只能记在今天：忽略日期输入框的任何值，避免误建过去或未来课次（历史记录只读、一天一次） */
+    const date = U.today();
     const existing = findSessionOn(c.id, date);
     if (existing) {
       V.sid = existing.id;
@@ -694,7 +698,8 @@
       });
     });
   }
-  function askLeave(sid, stuid) {
+  /* draft 可选：从表现弹窗进入时携带未保存的表现草稿，取消或确定后都回到表现弹窗并保留草稿 */
+  function askLeave(sid, stuid, draft) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
     const initial = (String(st?.name || '').trim() || '假').slice(0, 1);
@@ -705,10 +710,11 @@
       <label class="label">请假类型</label><select class="input" id="lv-type"><option>病假</option><option>事假</option><option>公假</option></select>
       <label class="label">原因（可选）</label><input class="input" id="lv-reason" placeholder="例如：感冒发烧">
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>确定</button></div>`, m => {
-      m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelector('[data-close]').onclick = () => { if (draft) openStudentPerf(sid, stuid, draft); else U.closeModal(); };
       m.querySelector('[data-ok]').onclick = () => {
         U.closeModal();
         setStatus(sid, stuid, 'leave', { leaveType: m.querySelector('#lv-type').value, leaveReason: m.querySelector('#lv-reason').value.trim(), markType: 'manual' });
+        if (draft) openStudentPerf(sid, stuid, draft);
       };
     });
   }
@@ -896,16 +902,28 @@
     if (hasAcc) loadPa(false);
   }
 
+  /* 读取表现弹窗当前未保存的草稿：切到快速编辑 / 请假弹窗再回来时携带，避免草稿丢失 */
+  function perfDraftOf(m) {
+    const sc = m.querySelector('[data-score]'), cm = m.querySelector('[data-comment]');
+    return {
+      tags: [...m.querySelectorAll('[data-tag].active')].map(b => b.dataset.tag),
+      score: sc ? sc.value : '',
+      comment: cm ? cm.value : ''
+    };
+  }
   /* 点学生卡片：查看/记录该学生的上课表现；右上角「⋯」可修改本次点到状态。
-   * 历史记录（早于今天）默认只读：仅展示档案与已记录的表现；解锁「更正」后才可编辑并留痕。 */
-  function openStudentPerf(sid, stuid) {
+   * 历史记录（早于今天）默认只读：仅展示档案与已记录的表现；解锁「更正」后才可编辑并留痕。
+   * draft 可选：从快速编辑 / 请假弹窗返回时带回来的未保存表现草稿（优先于数据库记录）。 */
+  function openStudentPerf(sid, stuid, draft) {
     const st = S.students.find(x => x.id === stuid);
     const s = DB.sessionOf(sid);
     if (!st || !s) return;
     const locked = sessionLocked(s);
     if (locked && V.correctSid !== sid) { openStudentPerfReadonly(s, st, sid, stuid); return; }
     let curStatus = DB.attOf(sid, stuid)?.status || 'unmarked';
-    const p = DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' };
+    const p = draft
+      ? { tags: Array.isArray(draft.tags) ? draft.tags : [], score: draft.score ?? '', comment: draft.comment || '' }
+      : (DB.perfOf(sid, stuid) || { tags: [], score: '', comment: '' });
     const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
     const statusOpts = SIGN_STATUS_OPTS.slice();
     if (s.status === 'in_progress') statusOpts.push(['unmarked', '清除为未标记']);
@@ -937,13 +955,19 @@
       const box = m.querySelector('[data-status-box]');
       bindPerfInfo(m, st, info);
       const qeBtn = m.querySelector('[data-quick-edit]');
-      if (qeBtn) qeBtn.onclick = () => openQuickProfile(st, () => { render(); openStudentPerf(sid, stuid); });
+      if (qeBtn) qeBtn.onclick = () => {
+        const d = perfDraftOf(m);
+        openQuickProfile(st, {
+          onSaved: () => { render(); openStudentPerf(sid, stuid, d); },
+          onCancel: () => openStudentPerf(sid, stuid, d)
+        });
+      };
       m.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => b.classList.toggle('active'));
       m.querySelector('[data-perf-status-btn]').onclick = () => box.classList.toggle('hidden');
       m.querySelectorAll('[data-perf-st]').forEach(b => b.onclick = () => {
         const k = b.dataset.perfSt;
         if (k === curStatus) { box.classList.add('hidden'); return; }
-        if (k === 'leave') { U.closeModal(); askLeave(sid, stuid); return; }
+        if (k === 'leave') { askLeave(sid, stuid, perfDraftOf(m)); return; }
         setStatus(sid, stuid, k, { markType: k === 'late' ? 'makeup' : 'manual' });
         curStatus = k;
         m.querySelector('.perf-sbadge').innerHTML = U.statusBadge(k);
@@ -1208,16 +1232,19 @@
   }
 
   /* ---------- 学生档案（通过「设置 → 打开学生档案」进入，也可从点名页卡片直接编辑） ---------- */
+  /* 删除学生采用软删除：保留学生记录并标记 removed，历史课次的名单快照仍能正常显示该生与统计；
+   * 班级名单 / 统计 / 导出等通过 DB.classStudents 过滤掉已删除学生；OJ 名单再次出现同一账号时自动恢复。
+   * 进行中的课次同步剔除该学生及其本次签到/表现；已完成课次保留历史记录。 */
   async function removeStudent(st) {
-    const name = U.stuName(st);
-    /* 进行中的课次同步剔除该学生及其本次签到/表现；已完成的课次保留历史记录 */
-    for (const ses of S.sessions.filter(x => x.classId === st.classId && x.status === 'in_progress' && x.date === U.today() && x.rosterSnapshot.includes(st.id))) {
-      ses.rosterSnapshot = ses.rosterSnapshot.filter(x => x !== st.id);
+    const cur = S.students.find(x => x.id === st.id) || st;
+    const name = U.stuName(cur);
+    for (const ses of S.sessions.filter(x => x.classId === cur.classId && x.status === 'in_progress' && x.date === U.today() && x.rosterSnapshot.includes(cur.id))) {
+      ses.rosterSnapshot = ses.rosterSnapshot.filter(x => x !== cur.id);
       await DB.put('sessions', ses);
-      const a = DB.attOf(ses.id, st.id); if (a) await DB.del('attendance', a.key);
-      const p = DB.perfOf(ses.id, st.id); if (p) await DB.del('performance', p.key);
+      const a = DB.attOf(ses.id, cur.id); if (a) await DB.del('attendance', a.key);
+      const p = DB.perfOf(ses.id, cur.id); if (p) await DB.del('performance', p.key);
     }
-    await DB.del('students', st.id);
+    await DB.put('students', Object.assign({}, cur, { removed: 1, removedAt: Date.now() }));
     await DB.log('删除学生', name);
   }
   function confirmDeleteStudent(st, fromForm) {
@@ -1225,9 +1252,9 @@
     const name = U.stuName(st);
     U.modal(`<div class="modal-hd">
         <span class="modal-avatar danger">删</span>
-        <div class="grow"><h3>删除该学生</h3><div class="modal-sub">删除后无法恢复</div></div>
+        <div class="grow"><h3>删除该学生</h3><div class="modal-sub">从本班名单移除，历史记录保留</div></div>
       </div>
-      <p class="confirm-text">确定删除「<b>${U.esc(name)}</b>」？该学生将从本班名单中移除，进行中的点名会同步剔除；已完成的签到记录仍保留。</p>
+      <p class="confirm-text">确定删除「<b>${U.esc(name)}</b>」？该学生将从本班名单中移除，进行中的点名会同步剔除；已完成的签到记录仍保留显示。以后从 OJ 名单重新拉取到该账号时会自动恢复。</p>
       <div class="modal-foot">
         <button type="button" class="btn secondary" data-no>${fromForm ? '返回' : '取消'}</button>
         <button type="button" class="btn danger" data-yes>确认删除</button>
@@ -1275,8 +1302,10 @@
     return closeDds;
   }
 
-  /* 快速编辑（性别 / 电话）：从上课表现弹窗档案信息行的「编辑」进入，保存后回到原弹窗 */
-  function openQuickProfile(stu, onDone) {
+  /* 快速编辑（性别 / 电话）：从上课表现弹窗档案信息行的「编辑」进入；
+   * opts.onSaved 保存后回调（由调用方决定是否重绘并回到原弹窗），opts.onCancel 取消时回调，缺省关闭弹窗 */
+  function openQuickProfile(stu, opts) {
+    const o = typeof opts === 'function' ? { onSaved: opts } : (opts || {});
     const st = S.students.find(x => x.id === stu.id) || stu;
     const acct = st.ojAccount ? 'OJ:' + st.ojAccount : '';
     U.modal(`<div class="modal-hd">
@@ -1287,14 +1316,14 @@
         <div class="sf-field"><label class="label">电话</label><input class="input" id="qf-phone" type="tel" inputmode="tel" value="${U.esc(st.phone || '')}" placeholder="手机号"></div>
       </div>
       <div class="modal-foot"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn" data-ok>保存</button></div>`, m => {
-      m.querySelector('[data-close]').onclick = U.closeModal;
+      m.querySelector('[data-close]').onclick = () => { if (o.onCancel) o.onCancel(); else U.closeModal(); };
       bindSfDds(m);
       m.querySelector('[data-ok]').onclick = async () => {
         const rec = Object.assign({}, st, { gender: m.querySelector('#qf-gender').value, phone: m.querySelector('#qf-phone').value.trim() });
         await DB.put('students', rec);
         DB.log('编辑学生', `${U.stuName(rec)}（更新性别 / 电话）`);
         U.toast('已保存');
-        if (onDone) onDone(); else { U.closeModal(); render(); }
+        if (o.onSaved) o.onSaved(); else { U.closeModal(); render(); }
       };
     });
   }
@@ -2189,7 +2218,7 @@
   /* 删除班级弹窗：合并原「解除绑定」入口（已绑定时可只解绑、保留本机数据），并列出删除影响面 */
   function openDeleteClassDialog(c) {
     const id = c.id;
-    const stus = S.students.filter(x => x.classId === id);
+    const stus = DB.classStudents(id);
     const sess = S.sessions.filter(x => x.classId === id);
     const no = String(c.ojClassNo || '');
     const bind = no ? S.ojClasses.find(b => b.id === no) : S.ojClasses.find(b => b.localClassId === id);
@@ -2854,6 +2883,34 @@
     statsSyncTimer = setTimeout(() => { runAutoSync({ trigger: 'stats' }).catch(() => {}); }, 500);
   }
 
+  /* 搜索框：中文输入法组合期间不重渲染，避免输入框被重建打断拼音上屏；组合结束后再筛选 */
+  function bindLiveSearch(id, key) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let composing = false;
+    const apply = () => {
+      const v = el.value.trim();
+      if (V[key] === v) return;
+      V[key] = v;
+      render();
+      const nq = document.getElementById(id);
+      if (nq) {
+        nq.focus();
+        try { nq.setSelectionRange(nq.value.length, nq.value.length); } catch (_) {}
+      }
+    };
+    el.addEventListener('compositionstart', () => { composing = true; });
+    el.addEventListener('compositionend', () => {
+      composing = false;
+      /* 放到下一轮再筛选：等浏览器把组合文本提交完，避免同步重绘把刚上屏的字吞掉 */
+      setTimeout(apply, 0);
+    });
+    el.addEventListener('input', e => {
+      if (composing || e.isComposing) return;
+      apply();
+    });
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bindView() {
     const act = async (el) => {
@@ -2882,17 +2939,24 @@
       else if (a === 'open-students') { pushNav(); V.sub = 'students'; V.stuQ = ''; render(); }
       else if (a === 'open-session') { pushNav(); V.sub = 'session'; V.sid = id; V.correctSid = ''; V.filter = 'all'; V.q = ''; render(); }
       else if (a === 'tap-student') {
-        const sid = V.sid || await ensureDraftSession();
-        if (!sid) return;
-        const s = DB.sessionOf(sid);
-        if (!s) return;
-        const cur = DB.attOf(sid, id)?.status || 'unmarked';
-        /* 历史记录只读：点卡片只打开只读档案弹窗（不看签到/表现编辑） */
-        if (sessionLocked(s) && V.correctSid !== sid) { openStudentPerf(sid, id); return; }
-        /* 点到阶段（进行中）：点卡片选中「到课」，再点取消；其它状态或已完成课次点卡片 → 该学生的上课表现（右上角「⋯」改签到状态） */
-        if (s.status === 'in_progress' && cur === 'unmarked') { setStatus(sid, id, 'present', { markType: 'normal' }); return; }
-        if (s.status === 'in_progress' && cur === 'present') { setStatus(sid, id, 'unmarked', { markType: 'undo' }); return; }
-        openStudentPerf(sid, id);
+        /* 防抖：首次点卡需异步创建课次，期间连点同一张卡会重复触发（建课后立刻被第二次点击取消） */
+        if (el.dataset.busy) return;
+        el.dataset.busy = '1';
+        try {
+          const sid = V.sid || await ensureDraftSession();
+          if (!sid) return;
+          const s = DB.sessionOf(sid);
+          if (!s) return;
+          const cur = DB.attOf(sid, id)?.status || 'unmarked';
+          /* 历史记录只读：点卡片只打开只读档案弹窗（不看签到/表现编辑） */
+          if (sessionLocked(s) && V.correctSid !== sid) { openStudentPerf(sid, id); return; }
+          /* 点到阶段（进行中）：点卡片选中「到课」，再点取消；其它状态或已完成课次点卡片 → 该学生的上课表现（右上角「⋯」改签到状态） */
+          if (s.status === 'in_progress' && cur === 'unmarked') { setStatus(sid, id, 'present', { markType: 'normal' }); return; }
+          if (s.status === 'in_progress' && cur === 'present') { setStatus(sid, id, 'unmarked', { markType: 'undo' }); return; }
+          openStudentPerf(sid, id);
+        } finally {
+          delete el.dataset.busy;
+        }
       }
       else if (a === 'status-menu') {
         const sid = V.sid || await ensureDraftSession();
@@ -3260,8 +3324,8 @@
     VIEW_ACT = act;
     document.querySelectorAll('#view [data-act], #class-bar [data-act], #landscape-root [data-act], #reader-root [data-act]')
       .forEach(el => el.onclick = e => { e.stopPropagation(); act(el); });
-    const q = $('#ss-q'); if (q) q.oninput = e => { V.q = e.target.value.trim(); render(); const nq = $('#ss-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
-    const stuq = $('#stu-q'); if (stuq) stuq.oninput = e => { V.stuQ = e.target.value.trim(); render(); const nq = $('#stu-q'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
+    bindLiveSearch('ss-q', 'q');
+    bindLiveSearch('stu-q', 'stuQ');
   }
 
   /* 系统返回键（由 MainActivity 调用）：弹窗 → 子页 → 非首页 tab 回首页；首页需连续按两次才退出 */

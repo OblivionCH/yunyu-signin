@@ -133,7 +133,7 @@ window.DB = (() => {
     return out;
   };
   const activeClass = () => state.classes.find(c => c.id === state.ui.activeClassId) || state.classes[0] || null;
-  const classStudents = cid => state.students.filter(s => s.classId === cid && s.status !== '退学');
+  const classStudents = cid => state.students.filter(s => s.classId === cid && s.status !== '退学' && !s.removed);
   const sessionAttendance = sid => state.attendance.filter(a => a.sessionId === sid);
   const attOf = (sid, stuid) => state.attendance.find(a => a.key === sid + ':' + stuid) || null;
   const perfOf = (sid, stuid) => state.performance.find(p => p.key === sid + ':' + stuid) || null;

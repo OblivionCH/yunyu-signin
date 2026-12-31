@@ -258,6 +258,8 @@ textarea.input{min-height:70px;resize:vertical}
 .course-fold summary::after{content:" ›";font-size:13px}
 .course-fold[open] summary::after{content:" ⌄"}
 .course-fold .form-grid{margin-top:6px}
+.course-fold .input.ro-lock{background:var(--gray-soft);color:var(--sub);pointer-events:none}
+.label-note{font-weight:400;color:var(--sub);font-size:11px;margin-left:3px}
 
 /* ---------- 列表项（学生档案 / 最近课次 / OJ 绑定） ---------- */
 .student-list{display:flex;flex-direction:column;gap:7px}
